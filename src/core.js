@@ -1,0 +1,582 @@
+/*
+ * Delivery Desk core helpers.
+ * Pure functions with no DOM access, shared by the app (browser) and the unit tests (Node).
+ * Dates are handled as local calendar dates in "YYYY-MM-DD" form, never as UTC instants.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.DDCore = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const DAY_MS = 864e5;
+  const pad = (n) => String(n).padStart(2, '0');
+
+  /* ---------- dates ---------- */
+
+  /** Local Date -> "YYYY-MM-DD". */
+  const iso = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+
+  /** Today's local date at midnight. Always computed fresh so long-open tabs roll over at midnight. */
+  function todayDate(now) {
+    const d = now ? new Date(now) : new Date();
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
+  const todayISO = (now) => iso(todayDate(now));
+
+  /** Add n days to a local date (or today) and return "YYYY-MM-DD". */
+  function addDays(n, from) {
+    const d = from ? parseDate(from) : todayDate();
+    d.setDate(d.getDate() + n);
+    return iso(d);
+  }
+
+  /** "YYYY-MM" for the month n months from the current month. */
+  function monthFromNow(n, now) {
+    const t = todayDate(now);
+    const d = new Date(t.getFullYear(), t.getMonth() + n, 1);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1);
+  }
+
+  /** "YYYY-MM-DD" -> local Date, or null when empty or malformed. */
+  function parseDate(s) {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    // Reject calendar-invalid dates such as 2026-02-30 instead of rolling them over.
+    if (isNaN(d) || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+    return d;
+  }
+
+  const isDate = (s) => parseDate(s) !== null;
+
+  /**
+   * Whole days from a to b (b - a). Returns NaN when either date is missing or invalid,
+   * so callers never compare against 1970.
+   */
+  function daysBetween(a, b) {
+    const da = parseDate(a), db = parseDate(b);
+    if (!da || !db) return NaN;
+    return Math.round((db - da) / DAY_MS);
+  }
+
+  /** Short display date, e.g. "Dec 7". Empty string for missing dates. */
+  function fmtDate(s) {
+    const d = parseDate(s);
+    return d ? d.toLocaleDateString('en-CA', { day: 'numeric', month: 'short' }) : '';
+  }
+
+  /** Excel serial date -> {y, m, d}, honouring the 1904 date system. Uses SheetJS SSF when present. */
+  function excelSerialToISO(v, date1904, SSF) {
+    if (typeof v !== 'number' || !isFinite(v)) return '';
+    if (SSF && SSF.parse_date_code) {
+      const p = SSF.parse_date_code(v, { date1904: !!date1904 });
+      if (!p || !p.y) return '';
+      return p.y + '-' + pad(p.m) + '-' + pad(p.d);
+    }
+    // Fallback without SheetJS: whole-day arithmetic in UTC so no timezone shift applies.
+    const base = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    const d = new Date(base + Math.floor(v) * DAY_MS);
+    return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate());
+  }
+
+  /**
+   * Any cell value -> "YYYY-MM-DD" or ''.
+   * Handles Excel serials, ISO dates, "YYYY-MM" (first of month) and other strings parsed as local dates.
+   */
+  function toISODate(v, opts) {
+    opts = opts || {};
+    if (v === '' || v == null) return '';
+    if (typeof v === 'number') return excelSerialToISO(v, opts.date1904, opts.SSF);
+    if (v instanceof Date) return isNaN(v) ? '' : iso(v);
+    const s = String(v).trim();
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
+    if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+    m = /^(\d{4})-(\d{1,2})$/.exec(s);
+    if (m) return m[1] + '-' + pad(m[2]) + '-01';
+    // Other text such as "11/17/2026" or "Nov 17 2026": Date() parses these as local time.
+    const d = new Date(s);
+    return isNaN(d) ? '' : iso(d);
+  }
+
+  /** Any cell value -> "YYYY-MM" or ''. */
+  function toMonth(v, opts) {
+    const d = toISODate(v, opts);
+    return d ? d.slice(0, 7) : '';
+  }
+
+  /* ---------- text and numbers ---------- */
+
+  const esc = (s) =>
+    String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const norm = (x) => String(x == null ? '' : x).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  /** Only http(s) links are ever rendered as hrefs. */
+  const safeUrl = (u) => (/^https:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '');
+
+  /**
+   * Parse a number typed by people or exported from finance systems.
+   * Handles "$1,200", "(5,000)", "-5000", "Rs. 5000", "1.200.000" and "1.234,56". Returns 0 for nothing usable.
+   */
+  function parseNumber(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    let s = String(v == null ? '' : v).trim();
+    if (!s) return 0;
+    let neg = false;
+    // Accounting negatives: "(5,000)", "$(5,000)", "(5,000) USD".
+    const paren = /^([^\d(]*)\((.*)\)(.*)$/.exec(s);
+    if (paren) { neg = true; s = (paren[1] + paren[2] + paren[3]).trim(); }
+    // A minus sign anywhere before the first digit, e.g. "-5000", "-Rs. 5000", "Rs. -5000".
+    const leadM = /^[^\d]*?(?=[\d.,]*\d)/.exec(s);
+    if (!leadM) return 0;
+    const lead = leadM[0];
+    if (lead.includes('-')) neg = !neg;
+    s = s.slice(lead.length).replace(/^[.,](?=\d)/, '0.'); // keep a leading decimal point ("$.50")
+    s = s.replace(/[^\d.,]/g, '');
+    if (!/\d/.test(s)) return 0;
+    const dots = (s.match(/\./g) || []).length, commas = (s.match(/,/g) || []).length;
+    if (dots && commas) {
+      // The separator that appears last is the decimal point.
+      if (s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.');
+      else s = s.replace(/,/g, '');
+    } else if (commas) {
+      s = commas > 1 || /,\d{3}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+    } else if (dots > 1) {
+      s = s.replace(/\./g, '');
+    }
+    const n = Number(s);
+    if (!isFinite(n)) return 0;
+    return neg ? -n : n;
+  }
+
+  /** Whole dollars, e.g. "$1,200" or "-$500". */
+  function money(n) {
+    n = Math.round(Number(n) || 0);
+    return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US');
+  }
+
+  /** Compact dollars for figures, e.g. "$575k", "$1.2M", "$450", "-$12k". */
+  function moneyShort(n) {
+    n = Number(n) || 0;
+    const a = Math.abs(n), sign = n < 0 ? '-' : '';
+    if (a >= 1e6) return sign + '$' + (a / 1e6).toFixed(1) + 'M';
+    if (a >= 1e3) return sign + '$' + Math.round(a / 1e3) + 'k';
+    return sign + '$' + Math.round(a);
+  }
+
+  /* ---------- choice values ---------- */
+
+  const OPTIONS = {
+    actionType: ['Action', 'Decision', 'Issue', 'Dependency', 'Request'],
+    severity: ['Critical', 'High', 'Medium', 'Low'],
+    urgency: ['High', 'Medium', 'Low'],
+    actionStatus: ['Open', 'In progress', 'Done', 'Cancelled'],
+    side: ['Internal', 'Customer'],
+    billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
+    revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
+    milestoneStatus: ['Not started', 'In progress', 'Complete', 'Delayed'],
+    riskArea: ['Revenue', 'Billing', 'Schedule', 'Scope', 'Quality', 'Resourcing'],
+    level: ['High', 'Medium', 'Low'],
+    riskStatus: ['Open', 'Mitigating', 'Closed'],
+    delayArea: ['Milestone', 'Billing', 'Revenue', 'Action', 'Other'],
+    delayReason: ['Not set', 'Customer dependency', 'Internal resourcing', 'Scope change', 'Technical', 'Third party', 'Commercial / approvals'],
+    projectType: ['POC', 'CC/Manual', 'Ratable'],
+    health: ['Green', 'Amber', 'Red'],
+  };
+
+  // Common words people use for each option. Only used when that option exists in the list.
+  const SYNONYMS = {
+    'Done': ['done', 'closed', 'complete', 'completed', 'finished', 'resolved'],
+    'Complete': ['complete', 'completed', 'done', 'finished', 'closed'],
+    'In progress': ['inprogress', 'wip', 'ongoing', 'started', 'active'],
+    'Invoiced': ['invoiced', 'billed', 'done', 'complete', 'completed'],
+    'Paid': ['paid', 'received', 'collected'],
+    'Cancelled': ['cancelled', 'canceled', 'dropped'],
+    'Recognized': ['recognized', 'recognised', 'booked'],
+    'Customer': ['customer', 'client', 'external'],
+    'Internal': ['internal', 'us', 'ours', 'vendor'],
+  };
+
+  /** Map a free-text value onto one of opts, or return def. Never returns a value outside opts. */
+  function pick(v, opts, def) {
+    const n = norm(v);
+    if (!n) return def;
+    const exact = opts.find((o) => norm(o) === n);
+    if (exact) return exact;
+    for (const o of opts) if ((SYNONYMS[o] || []).includes(n)) return o;
+    const prefix = opts.find((o) => norm(o).startsWith(n));
+    return prefix || def;
+  }
+
+  /* ---------- workbook parsing ---------- */
+
+  const BILLING_HEADERS = {
+    name: ['milestone', 'billingmilestone', 'name', 'description', 'item'],
+    amount: ['amount', 'value', 'billingamount', 'invoiceamount'],
+    planned: ['planned', 'planneddate', 'plannedbilldate', 'baseline', 'baselinedate', 'plan'],
+    forecast: ['forecast', 'forecastdate', 'forecastbilldate'],
+    actual: ['actual', 'actualdate', 'invoiced', 'invoicedate', 'invoicedon', 'actualbilldate', 'billedon'],
+    status: ['status', 'state'],
+    owner: ['owner', 'billingowner'],
+    ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
+  };
+  const REVENUE_HEADERS = {
+    period: ['month', 'period'],
+    planned: ['planned', 'plannedrevenue', 'plan', 'budget'],
+    forecast: ['forecast', 'forecastrevenue'],
+    actual: ['actual', 'actualrevenue', 'recognized'],
+    status: ['status', 'state'],
+  };
+  const ACTION_HEADERS = {
+    title: ['action', 'actionitem', 'actionitems', 'item', 'description', 'task', 'title', 'subject'],
+    type: ['type', 'itemtype', 'category'],
+    severity: ['severity', 'sev', 'impact'],
+    urgency: ['urgency', 'priority', 'urgent'],
+    owner: ['owner', 'assignedto', 'assignee', 'responsible', 'actionowner'],
+    ownerEmail: ['owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail'],
+    side: ['side', 'party', 'customerinternal', 'ownedby'],
+    created: ['created', 'createddate', 'creationdate', 'dateraised', 'raised', 'raisedon', 'opened', 'dateopened', 'datecreated'],
+    due: ['due', 'duedate', 'targetdate', 'deadline', 'dueon', 'target'],
+    status: ['status', 'state'],
+  };
+
+  /** Match sheet headers to fields. Returns {map: header->field, rows: [{field: value}], unused: [header]}. */
+  function mapRows(rows, headers) {
+    const hs = Object.keys((rows && rows[0]) || {});
+    const map = {};
+    const used = new Set();
+    for (const h of hs) {
+      const n = norm(h);
+      for (const [field, aliases] of Object.entries(headers)) {
+        if (!used.has(field) && aliases.includes(n)) { map[h] = field; used.add(field); break; }
+      }
+    }
+    const out = (rows || []).map((r) => {
+      const o = {};
+      for (const [h, field] of Object.entries(map)) o[field] = r[h];
+      return o;
+    });
+    return { map, rows: out, fields: used, unused: hs.filter((h) => !map[h]) };
+  }
+
+  const isBlank = (v) => v === '' || v == null;
+
+  /** A trimmed email address, or '' when the value doesn't look like one. */
+  const emailOrBlank = (v) => { const e = String(v == null ? '' : v).trim(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; };
+
+  /**
+   * Parse a project's Billing and Revenue sheets into new rows without touching app state.
+   * sheets: {billing: rows|null, revenue: rows|null} from sheet_to_json({raw:true, defval:''}).
+   * Throws an Error with a readable message when a sheet is unusable.
+   */
+  function parseFinancials(sheets, opts) {
+    opts = opts || {};
+    const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
+    const result = { billing: null, revenue: null };
+    if (!sheets.billing && !sheets.revenue) throw new Error('No sheet named Billing or Revenue was found');
+    if (sheets.billing) {
+      const m = mapRows(sheets.billing, BILLING_HEADERS);
+      if (sheets.billing.length && !m.fields.has('name')) throw new Error('The Billing sheet needs a Milestone column');
+      result.billing = m.rows
+        .filter((o) => String(o.name == null ? '' : o.name).trim())
+        .map((o) => {
+          const planned = toISODate(o.planned, dateOpts);
+          const actual = toISODate(o.actual, dateOpts);
+          return {
+            name: String(o.name).trim(),
+            amount: parseNumber(o.amount),
+            planned,
+            forecast: toISODate(o.forecast, dateOpts) || planned,
+            actual,
+            owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
+            ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
+            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
+          };
+        });
+      result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
+    }
+    if (sheets.revenue) {
+      const m = mapRows(sheets.revenue, REVENUE_HEADERS);
+      if (sheets.revenue.length && !m.fields.has('period')) throw new Error('The Revenue sheet needs a Month column');
+      result.revenue = m.rows
+        .map((o) => {
+          const period = toMonth(o.period, dateOpts);
+          if (!period) return null;
+          const planned = parseNumber(o.planned), forecast = parseNumber(o.forecast);
+          const actual = isBlank(o.actual) ? '' : parseNumber(o.actual);
+          const status = !isBlank(o.status)
+            ? pick(o.status, OPTIONS.revenueStatus, 'On track')
+            : actual !== '' ? 'Recognized' : forecast < planned ? 'At risk' : 'On track';
+          return { period, planned, forecast, actual, status };
+        })
+        .filter(Boolean);
+    }
+    return result;
+  }
+
+  /** Parse an action-item sheet. Returns {items, map, unused}. */
+  function parseActions(rows, opts) {
+    opts = opts || {};
+    const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
+    const m = mapRows(rows, ACTION_HEADERS);
+    if (!m.fields.has('title')) throw new Error('No column called Action, Item, Task or Description was found');
+    const today = opts.today || todayISO();
+    const items = m.rows
+      .filter((o) => String(o.title == null ? '' : o.title).trim())
+      .map((o) => ({
+        title: String(o.title).trim(),
+        type: pick(o.type, OPTIONS.actionType, 'Action'),
+        severity: pick(o.severity, OPTIONS.severity, 'Medium'),
+        urgency: pick(o.urgency, OPTIONS.urgency, 'Medium'),
+        owner: String(o.owner == null ? '' : o.owner).trim(),
+        ownerEmail: emailOrBlank(o.ownerEmail),
+        side: pick(o.side, OPTIONS.side, 'Internal'),
+        created: toISODate(o.created, dateOpts) || today,
+        due: toISODate(o.due, dateOpts),
+        status: pick(o.status, OPTIONS.actionStatus, 'Open'),
+      }));
+    return { items, map: m.map, unused: m.unused };
+  }
+
+  /**
+   * Compare old and new billing rows and return delay entries for forecasts that moved later.
+   * Rows are matched by name and by occurrence, so two rows with the same name are compared in order.
+   */
+  function billingDelays(oldRows, newRows, info) {
+    const seen = new Map();
+    const byName = new Map();
+    for (const r of oldRows) {
+      const k = norm(r.name);
+      if (!byName.has(k)) byName.set(k, []);
+      byName.get(k).push(r);
+    }
+    const out = [];
+    for (const r of newRows) {
+      const k = norm(r.name);
+      const i = seen.get(k) || 0;
+      seen.set(k, i + 1);
+      const prev = (byName.get(k) || [])[i];
+      if (!prev || !isDate(prev.forecast) || !isDate(r.forecast)) continue;
+      if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
+      if (daysBetween(prev.forecast, r.forecast) > 0) {
+        out.push({ kind: 'Billing', item: r.name, from: prev.forecast, to: r.forecast, reason: 'Not set',
+          detail: info && info.file ? 'Forecast moved in ' + info.file : '', impact: r.amount || 0, owner: r.owner || '', recovery: '' });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Merge uploaded billing rows into a project's existing rows. Rows are matched by name and occurrence (as in
+   * billingDelays). A matched row takes only the fields the sheet has columns for, so a sheet without, say, an
+   * Owner email column never blanks existing emails. Unmatched uploaded rows are added; existing rows that are
+   * not in the sheet are kept. Returns [{ prev, row }] where prev is the matched existing row or null.
+   */
+  function mergeBilling(oldRows, newRows, fields) {
+    const has = new Set(fields || []);
+    if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
+    const seen = new Map();
+    const byName = new Map();
+    for (const r of oldRows) {
+      const k = norm(r.name);
+      if (!byName.has(k)) byName.set(k, []);
+      byName.get(k).push(r);
+    }
+    return newRows.map((r) => {
+      const k = norm(r.name);
+      const i = seen.get(k) || 0;
+      seen.set(k, i + 1);
+      const prev = (byName.get(k) || [])[i] || null;
+      if (!prev) return { prev: null, row: r };
+      const row = {};
+      for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
+      return { prev, row };
+    });
+  }
+
+  /* ---------- business rules ---------- */
+
+  const isOpenBilling = (b) => !b.actual && b.status !== 'Invoiced' && b.status !== 'Paid';
+  const isOpenMilestone = (m) => m.status !== 'Complete' && !m.actual;
+  const isOpenAction = (a) => a.status === 'Open' || a.status === 'In progress';
+
+  /** Days a forecast sits past its plan, for open items with both dates. 0 otherwise. */
+  function slipDays(item, isOpen) {
+    if (!isOpen(item)) return 0;
+    const d = daysBetween(item.planned, item.forecast);
+    return d > 0 ? d : 0;
+  }
+
+  /** True when an open item's forecast date is before today. */
+  function isOverdue(item, isOpen, today) {
+    return isOpen(item) && isDate(item.forecast) && item.forecast < today;
+  }
+
+  /** Revenue shortfall: plan minus actual when known, else plan minus forecast. Never negative. */
+  function revenueGap(r) {
+    const planned = Number(r.planned) || 0;
+    if (!isBlank(r.actual)) return Math.max(0, planned - (Number(r.actual) || 0));
+    if (r.status === 'Recognized') return 0;
+    return Math.max(0, planned - (Number(r.forecast) || 0));
+  }
+
+  /**
+   * Billing completed versus revenue recognized, as percentages of their totals.
+   * Billed = amount of billing items that are invoiced or paid. Recognized = actual revenue, or the forecast for a
+   * month marked Recognized without an actual. variance = billPct - revPct (percentage points): positive means
+   * billing is ahead of revenue (billed, not yet earned); negative means revenue is ahead (earned, not yet billed).
+   */
+  function billingVsRevenue(billing, revenue) {
+    const num = (v) => (isBlank(v) ? 0 : Number(v) || 0);
+    let billTotal = 0, billed = 0, revTotal = 0, recognized = 0;
+    for (const b of billing || []) { billTotal += num(b.amount); if (!isOpenBilling(b)) billed += num(b.amount); }
+    for (const r of revenue || []) {
+      revTotal += num(r.planned);
+      recognized += !isBlank(r.actual) ? num(r.actual) : r.status === 'Recognized' ? num(r.forecast) : 0;
+    }
+    const billPct = billTotal > 0 ? (billed / billTotal) * 100 : null;
+    const revPct = revTotal > 0 ? (recognized / revTotal) * 100 : null;
+    const variance = billPct != null && revPct != null ? billPct - revPct : null;
+    const abs = variance == null ? 0 : Math.abs(variance);
+    return { billTotal, billed, billPct, revTotal, recognized, revPct, variance,
+      unbilled: Math.max(0, recognized - billed), unearned: Math.max(0, billed - recognized),
+      level: variance == null ? '' : abs >= 10 ? 'bad' : abs >= 5 ? 'amb' : 'ok' };
+  }
+
+  /** Days of delay recorded in a delay entry, or 0 when its dates are missing. */
+  function delayDays(d) {
+    const n = daysBetween(d.from, d.to);
+    return n > 0 ? n : 0;
+  }
+
+  /** Timeline bounds for a set of items with planned and forecast dates, in days from today. */
+  function runwayBounds(items, today) {
+    const offs = [];
+    for (const it of items) {
+      for (const k of ['planned', 'forecast']) {
+        const n = daysBetween(today, it[k]);
+        if (isFinite(n)) offs.push(n);
+      }
+    }
+    const lo = Math.min(-14, ...offs) - 3;
+    const hi = Math.max(60, ...offs) + 8;
+    return { lo, hi, span: hi - lo };
+  }
+
+  /** Reminder schedule rules. Returns a reminder kind or ''. */
+  function actionReminder(daysToDue) {
+    if (!isFinite(daysToDue)) return '';
+    if (daysToDue === 2 || daysToDue === 0) return 'due';
+    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
+    return '';
+  }
+  function dueReminder(daysToDue) {
+    if (!isFinite(daysToDue)) return '';
+    if (daysToDue === 7 || daysToDue === 2) return 'due';
+    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
+    return '';
+  }
+
+  /** Join recipients without dangling commas. */
+  const recipients = (...xs) => xs.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+
+  /* ---------- state ---------- */
+
+  const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts'];
+
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], users: [], next: 1, rev: 0 });
+
+  /* ---------- sign-in accounts and audit log ---------- */
+
+  /** Keep only well-formed accounts, one per email (lower case). */
+  function normalizeUsers(list) {
+    const out = [], seen = new Set();
+    for (const u of Array.isArray(list) ? list : []) {
+      if (!u || typeof u !== 'object') continue;
+      const email = emailOrBlank(u.email).toLowerCase();
+      if (!email || seen.has(email) || !/^[0-9a-f]{32,128}$/.test(String(u.hash)) || !/^[0-9a-f]{16,64}$/.test(String(u.salt))) continue;
+      seen.add(email);
+      out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
+        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
+    }
+    // There is always at least one admin: if none is marked, the earliest account is.
+    if (out.length && !out.some((u) => u.admin)) {
+      out.slice().sort((a, b) => (a.created || '~').localeCompare(b.created || '~'))[0].admin = true;
+    }
+    return out;
+  }
+
+  /** Each person appends to their own audit file, so two laptops never write the same file at once. */
+  const auditFile = (email) => String(email || 'unknown').toLowerCase().replace('@', '_at_').replace(/[^a-z0-9._-]/g, '_') + '.jsonl';
+
+  /** Parse one audit file (one JSON object per line). Broken lines, e.g. from a half-synced file, are skipped. */
+  function parseAudit(text) {
+    const out = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e && typeof e === 'object' && typeof e.at === 'string' && typeof e.action === 'string') {
+          out.push({ at: e.at, user: String(e.user || ''), name: String(e.name || ''), action: e.action, project: String(e.project || ''), detail: String(e.detail || '') });
+        }
+      } catch (err) { /* skip */ }
+    }
+    return out;
+  }
+
+  /** Audit entries as CSV, with formula-looking cells defused for Excel. */
+  function auditCsv(entries) {
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = [['When (UTC)', 'User', 'Email', 'Action', 'Project', 'Detail']]
+      .concat(entries.map((e) => [e.at, e.name, e.user, e.action, e.project, e.detail]));
+    return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  }
+
+  /**
+   * Make loaded data safe to use: integer ids, known collections only, child rows pointing at real projects,
+   * and a `next` id above every existing id (so edits from other tools can't cause id collisions).
+   */
+  function normalizeState(raw) {
+    const s = blankState();
+    if (raw && typeof raw === 'object') {
+      for (const k of COLLECTIONS) if (Array.isArray(raw[k])) s[k] = raw[k].filter((x) => x && typeof x === 'object');
+      s.rev = Number.isInteger(raw.rev) ? raw.rev : 0;
+      if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
+      s.users = normalizeUsers(raw.users);
+    }
+    let max = 0;
+    for (const k of COLLECTIONS) {
+      const seen = new Set(); // ids are unique within each collection
+      s[k] = s[k].filter((x) => {
+        const id = Number(x.id);
+        if (!Number.isInteger(id) || id <= 0 || seen.has(id)) return false;
+        seen.add(id);
+        x.id = id;
+        if (k !== 'projects') x.pid = Number(x.pid);
+        max = Math.max(max, id);
+        return true;
+      });
+    }
+    const pids = new Set(s.projects.map((p) => p.id));
+    for (const k of COLLECTIONS) if (k !== 'projects') s[k] = s[k].filter((x) => pids.has(x.pid));
+    const n = raw && Number.isInteger(raw.next) ? raw.next : 1;
+    s.next = Math.max(n, max + 1);
+    return s;
+  }
+
+  return {
+    pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
+    excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
+    OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
+    isOpenBilling, isOpenMilestone, isOpenAction, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
+    BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
+  };
+});

@@ -1,0 +1,211 @@
+// Unit tests for src/core.js. Run with: node --test tests/*.test.js
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../src/core.js');
+
+test('daysBetween returns NaN for missing dates instead of counting from 1970', () => {
+  assert.ok(Number.isNaN(C.daysBetween('', '2026-12-07')));
+  assert.ok(Number.isNaN(C.daysBetween('2026-12-07', null)));
+  assert.equal(C.daysBetween('2026-12-01', '2026-12-07'), 6);
+  assert.equal(C.daysBetween('2026-03-07', '2026-03-09'), 2); // across a daylight saving change
+});
+
+test('toISODate keeps the calendar date in every timezone', () => {
+  assert.equal(C.toISODate('2026-11'), '2026-11-01');
+  assert.equal(C.toISODate('2027-01'), '2027-01-01');
+  assert.equal(C.toISODate('2026-11-17'), '2026-11-17');
+  assert.equal(C.toISODate(46343), '2026-11-17'); // Excel serial
+  assert.equal(C.toISODate(46343, { date1904: true }), '2030-11-18');
+  assert.equal(C.toISODate(''), '');
+  assert.equal(C.toMonth(46343), '2026-11');
+  assert.equal(C.toMonth('2026-11'), '2026-11');
+});
+
+test('parseNumber handles finance formats', () => {
+  assert.equal(C.parseNumber('$1,200'), 1200);
+  assert.equal(C.parseNumber('(5,000)'), -5000);
+  assert.equal(C.parseNumber('-5000'), -5000);
+  assert.equal(C.parseNumber('Rs. 5000'), 5000);
+  assert.equal(C.parseNumber('1.200.000'), 1200000);
+  assert.equal(C.parseNumber('1.234,56'), 1234.56);
+  assert.equal(C.parseNumber('1,234.56'), 1234.56);
+  assert.equal(C.parseNumber(NaN), 0);
+  assert.equal(C.parseNumber(''), 0);
+  assert.equal(C.parseNumber('TBD'), 0);
+});
+
+test('pick never returns a value outside the options', () => {
+  const billing = C.OPTIONS.billingStatus;
+  assert.equal(C.pick('WIP', billing, 'Not started'), 'Not started');
+  assert.equal(C.pick('Completed', billing, 'Not started'), 'Invoiced');
+  assert.equal(C.pick('WIP', C.OPTIONS.actionStatus, 'Open'), 'In progress');
+  assert.equal(C.pick('closed', C.OPTIONS.actionStatus, 'Open'), 'Done');
+  assert.equal(C.pick('', billing, 'Not started'), 'Not started');
+  for (const v of ['wip', 'done', 'xyz', 'paid', 'complete']) assert.ok(billing.includes(C.pick(v, billing, 'Not started')));
+});
+
+test('money formatting', () => {
+  assert.equal(C.moneyShort(450), '$450');
+  assert.equal(C.moneyShort(-12000), '-$12k');
+  assert.equal(C.moneyShort(1250000), '$1.3M');
+  assert.equal(C.money(-500), '-$500');
+});
+
+test('safeUrl only allows https links', () => {
+  assert.equal(C.safeUrl('javascript:alert(1)'), '');
+  assert.equal(C.safeUrl(' JavaScript:alert(1)'), '');
+  assert.equal(C.safeUrl('https://x.sharepoint.com/a.xlsx'), 'https://x.sharepoint.com/a.xlsx');
+});
+
+test('esc escapes attribute breakouts', () => {
+  assert.equal(C.esc('1" onmouseover="x'), '1&quot; onmouseover=&quot;x');
+});
+
+test('parseFinancials parses both sheets before changing anything, and rejects bad sheets', () => {
+  const res = C.parseFinancials({
+    billing: [{ Milestone: 'A', Amount: '$1,000', 'Planned date': 46343, 'Forecast date': '2026-12-01', 'Invoiced on': '', Status: '' }],
+    revenue: [{ Month: '2026-11', Planned: 100, Forecast: 80, Actual: '' }, { Month: 46343, Planned: 50, Forecast: 50, Actual: 50 }],
+  });
+  assert.deepEqual(res.billing[0], { name: 'A', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
+  assert.equal(res.revenue[0].period, '2026-11');
+  assert.equal(res.revenue[0].status, 'At risk');
+  assert.equal(res.revenue[1].status, 'Recognized');
+  assert.throws(() => C.parseFinancials({ billing: [{ Amount: 1 }], revenue: null }), /Milestone column/);
+  assert.throws(() => C.parseFinancials({ billing: null, revenue: [{ Planned: 1 }] }), /Month column/);
+  assert.throws(() => C.parseFinancials({ billing: null, revenue: null }), /No sheet/);
+});
+
+test('billingDelays matches duplicate names by position and skips invoiced rows', () => {
+  const old = [
+    { name: 'Phase', forecast: '2026-12-01', status: 'Not started' },
+    { name: 'Phase', forecast: '2027-01-01', status: 'Not started' },
+    { name: 'Done one', forecast: '2026-10-01', status: 'Invoiced' },
+  ];
+  const now = [
+    { name: 'Phase', forecast: '2026-12-01', amount: 1 },
+    { name: 'Phase', forecast: '2027-01-11', amount: 2 },
+    { name: 'Done one', forecast: '2026-11-01', amount: 3 },
+  ];
+  const d = C.billingDelays(old, now, { file: 'x.xlsx' });
+  assert.equal(d.length, 1);
+  assert.equal(d[0].from, '2027-01-01');
+  assert.equal(d[0].to, '2027-01-11');
+  // Running the same comparison again with unchanged data logs nothing.
+  assert.equal(C.billingDelays(now, now).length, 0);
+});
+
+test('business rules respect actual dates and amounts', () => {
+  assert.equal(C.isOpenBilling({ status: 'Not started', actual: '2026-12-01' }), false);
+  assert.equal(C.revenueGap({ planned: 100, forecast: 50, actual: 100, status: 'On track' }), 0);
+  assert.equal(C.revenueGap({ planned: 100, forecast: 100, actual: 60, status: 'Recognized' }), 40);
+  assert.equal(C.revenueGap({ planned: 100, forecast: 70, actual: '', status: 'At risk' }), 30);
+  assert.equal(C.delayDays({ from: '', to: '2026-12-01' }), 0);
+  assert.equal(C.isOverdue({ status: 'Open', forecast: '' }, () => true, '2026-12-07'), false);
+});
+
+test('runwayBounds ignores missing dates and covers both planned and forecast', () => {
+  const b = C.runwayBounds([{ planned: '', forecast: C.addDays(10) }, { planned: C.addDays(-40), forecast: C.addDays(200) }], C.todayISO());
+  assert.equal(b.lo, -43);
+  assert.equal(b.hi, 208);
+});
+
+test('reminder schedules', () => {
+  assert.equal(C.actionReminder(2), 'due');
+  assert.equal(C.actionReminder(-3), 'overdue');
+  assert.equal(C.actionReminder(-1), '');
+  assert.equal(C.actionReminder(NaN), '');
+  assert.equal(C.dueReminder(7), 'due');
+  assert.equal(C.recipients('', 'A', ' ', 'CC x'), 'A, CC x');
+});
+
+test('normalizeState makes ids safe and keeps next above every id', () => {
+  const s = C.normalizeState({
+    projects: [{ id: '3', name: 'P' }, { id: '3"><x', name: 'bad' }],
+    billing: [{ id: 9, pid: 3 }, { id: 10, pid: 99 }],
+    next: 2,
+    rev: 4,
+  });
+  assert.deepEqual(s.projects.map((p) => p.id), [3]);
+  assert.deepEqual(s.billing.map((b) => b.id), [9]); // orphan row dropped
+  assert.equal(s.next, 11); // above every id seen, including dropped rows
+  assert.equal(s.rev, 4);
+});
+
+test('parseNumber handles accounting negatives, signs before currency and leading decimals', () => {
+  assert.equal(C.parseNumber('$(5,000)'), -5000);
+  assert.equal(C.parseNumber('(5,000) USD'), -5000);
+  assert.equal(C.parseNumber('-Rs. 5000'), -5000);
+  assert.equal(C.parseNumber('Rs. -5000'), -5000);
+  assert.equal(C.parseNumber('$.50'), 0.5);
+  assert.equal(C.parseNumber('Rs. 5000'), 5000);
+  assert.equal(C.parseNumber('(5,000)'), -5000);
+  assert.equal(C.parseNumber('1.234,56'), 1234.56);
+});
+
+test('parseDate rejects calendar-invalid dates', () => {
+  assert.equal(C.parseDate('2026-02-30'), null);
+  assert.equal(C.parseDate('2026-13-01'), null);
+  assert.ok(C.parseDate('2028-02-29'));
+});
+
+test('billingDelays ignores invoiced rows and odd milestone names', () => {
+  const old = [{ name: 'toString', forecast: '2026-12-01', status: 'Not started' }, { name: 'B', forecast: '2026-12-01', status: 'Not started' }];
+  const now = [{ name: 'toString', forecast: '2026-12-10', status: 'Not started' }, { name: 'B', forecast: '2026-12-10', status: 'Invoiced' }];
+  const d = C.billingDelays(old, now);
+  assert.deepEqual(d.map((x) => x.item), ['toString']);
+});
+
+test('owner emails are validated and default to the delivery manager', () => {
+  assert.equal(C.emailOrBlank(' a.b@co.com '), 'a.b@co.com');
+  assert.equal(C.emailOrBlank('not an email'), '');
+  assert.equal(C.emailOrBlank(null), '');
+  const res = C.parseFinancials(
+    { billing: [{ Milestone: 'M1', Amount: 10, 'Owner email': 'x@co.com' }, { Milestone: 'M2', Amount: 5, Email: 'bad' }], revenue: null },
+    { defaultOwnerEmail: 'dm@co.com' },
+  );
+  assert.deepEqual(res.billing.map((b) => b.ownerEmail), ['x@co.com', 'dm@co.com']);
+  const acts = C.parseActions([{ Action: 'Do it', 'Owner email': 'o@co.com' }]);
+  assert.equal((acts.items || acts)[0].ownerEmail, 'o@co.com');
+});
+
+test('mergeBilling updates matching names with only the columns present, and adds new ones', () => {
+  const old = [{ id: 1, name: 'Design', amount: 10, forecast: '2026-12-01', ownerEmail: 'keep@co.com' }, { id: 2, name: 'Build', amount: 20 }];
+  const res = C.parseFinancials({ billing: [{ Milestone: 'design', Amount: 15, 'Forecast date': '2026-12-20' }, { Milestone: 'Go-live', Amount: 30 }], revenue: null });
+  const out = C.mergeBilling(old, res.billing, res.billingColumns.fields);
+  assert.equal(out[0].prev, old[0]);
+  assert.deepEqual(out[0].row, { name: 'design', amount: 15, forecast: '2026-12-20' });
+  assert.equal(out[1].prev, null);
+  assert.equal(out[1].row.name, 'Go-live');
+});
+
+test('accounts are validated and audit lines parsed safely', () => {
+  const ok = { email: 'A.Patel@Co.com', name: 'Asha', salt: 'ab'.repeat(16), hash: 'cd'.repeat(32), iter: 150000 };
+  const users = C.normalizeUsers([ok, { ...ok }, { email: 'bad', salt: 'ab'.repeat(16), hash: 'cd'.repeat(32) }, { email: 'x@co.com', salt: 'zz', hash: 'cd'.repeat(32) }]);
+  assert.deepEqual(users.map((u) => u.email), ['a.patel@co.com']);
+  assert.deepEqual(C.normalizeState({ projects: [], users: [ok] }).users.length, 1);
+  assert.equal(C.auditFile('A.Patel@Co.com'), 'a.patel_at_co.com.jsonl');
+  const lines = '{"at":"2026-12-07T05:00:00Z","user":"a@co.com","action":"Signed in"}\n{broken\n\n{"at":1}';
+  assert.equal(C.parseAudit(lines).length, 1);
+  assert.equal(C.auditCsv([{ at: 't', name: 'n', user: 'u', action: 'a', project: 'p', detail: '=HYPERLINK("x")' }]).split('\r\n')[1], 't,n,u,a,p,"\'=HYPERLINK(""x"")"');
+});
+
+test('billingVsRevenue compares billed share with recognized share', () => {
+  const v = C.billingVsRevenue(
+    [{ amount: 100, actual: '2026-11-01' }, { amount: 100, status: 'Paid' }, { amount: 200, status: 'Not started' }],
+    [{ planned: 100, actual: 90 }, { planned: 100, forecast: 80, status: 'Recognized' }, { planned: 200, forecast: 200 }],
+  );
+  assert.equal(v.billPct, 50);
+  assert.equal(v.revPct, 42.5);
+  assert.equal(v.variance, 7.5);
+  assert.equal(v.level, 'amb');
+  assert.equal(v.unearned, 30);
+  assert.equal(C.billingVsRevenue([], []).variance, null);
+});
+
+test('the earliest account becomes admin when none is marked', () => {
+  const base = { salt: 'ab'.repeat(16), hash: 'cd'.repeat(32) };
+  const u = C.normalizeUsers([{ ...base, email: 'b@co.com', created: '2026-12-02' }, { ...base, email: 'a@co.com', created: '2026-12-01' }]);
+  assert.deepEqual(u.map((x) => x.admin), [false, true]);
+  const v = C.normalizeUsers([{ ...base, email: 'b@co.com', created: '2026-12-02', admin: true }, { ...base, email: 'a@co.com', created: '2026-12-01' }]);
+  assert.deepEqual(v.map((x) => x.admin), [true, false]);
+});

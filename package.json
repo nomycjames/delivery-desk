@@ -1,0 +1,10 @@
+{
+  "name": "delivery-desk",
+  "private": true,
+  "description": "Delivery management tool for billing, revenue, milestones, actions, risks and delays",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "python3 build.py"
+  },
+  "license": "UNLICENSED"
+}
