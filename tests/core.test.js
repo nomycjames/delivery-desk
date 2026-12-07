@@ -177,3 +177,14 @@ test('mergeBilling updates matching names with only the columns present, and add
   assert.equal(out[1].prev, null);
   assert.equal(out[1].row.name, 'Go-live');
 });
+
+test('accounts are validated and audit lines parsed safely', () => {
+  const ok = { email: 'A.Patel@Co.com', name: 'Asha', salt: 'ab'.repeat(16), hash: 'cd'.repeat(32), iter: 150000 };
+  const users = C.normalizeUsers([ok, { ...ok }, { email: 'bad', salt: 'ab'.repeat(16), hash: 'cd'.repeat(32) }, { email: 'x@co.com', salt: 'zz', hash: 'cd'.repeat(32) }]);
+  assert.deepEqual(users.map((u) => u.email), ['a.patel@co.com']);
+  assert.deepEqual(C.normalizeState({ projects: [], users: [ok] }).users.length, 1);
+  assert.equal(C.auditFile('A.Patel@Co.com'), 'a.patel_at_co.com.jsonl');
+  const lines = '{"at":"2026-12-07T05:00:00Z","user":"a@co.com","action":"Signed in"}\n{broken\n\n{"at":1}';
+  assert.equal(C.parseAudit(lines).length, 1);
+  assert.equal(C.auditCsv([{ at: 't', name: 'n', user: 'u', action: 'a', project: 'p', detail: '=HYPERLINK("x")' }]).split('\r\n')[1], 't,n,u,a,p,"\'=HYPERLINK(""x"")"');
+});

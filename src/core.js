@@ -464,7 +464,53 @@
 
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays'];
 
-  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], next: 1, rev: 0 });
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], users: [], next: 1, rev: 0 });
+
+  /* ---------- sign-in accounts and audit log ---------- */
+
+  /** Keep only well-formed accounts, one per email (lower case). */
+  function normalizeUsers(list) {
+    const out = [], seen = new Set();
+    for (const u of Array.isArray(list) ? list : []) {
+      if (!u || typeof u !== 'object') continue;
+      const email = emailOrBlank(u.email).toLowerCase();
+      if (!email || seen.has(email) || !/^[0-9a-f]{32,128}$/.test(String(u.hash)) || !/^[0-9a-f]{16,64}$/.test(String(u.salt))) continue;
+      seen.add(email);
+      out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
+        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || '') });
+    }
+    return out;
+  }
+
+  /** Each person appends to their own audit file, so two laptops never write the same file at once. */
+  const auditFile = (email) => String(email || 'unknown').toLowerCase().replace('@', '_at_').replace(/[^a-z0-9._-]/g, '_') + '.jsonl';
+
+  /** Parse one audit file (one JSON object per line). Broken lines, e.g. from a half-synced file, are skipped. */
+  function parseAudit(text) {
+    const out = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e && typeof e === 'object' && typeof e.at === 'string' && typeof e.action === 'string') {
+          out.push({ at: e.at, user: String(e.user || ''), name: String(e.name || ''), action: e.action, project: String(e.project || ''), detail: String(e.detail || '') });
+        }
+      } catch (err) { /* skip */ }
+    }
+    return out;
+  }
+
+  /** Audit entries as CSV, with formula-looking cells defused for Excel. */
+  function auditCsv(entries) {
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = [['When (UTC)', 'User', 'Email', 'Action', 'Project', 'Detail']]
+      .concat(entries.map((e) => [e.at, e.name, e.user, e.action, e.project, e.detail]));
+    return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  }
 
   /**
    * Make loaded data safe to use: integer ids, known collections only, child rows pointing at real projects,
@@ -476,6 +522,7 @@
       for (const k of COLLECTIONS) if (Array.isArray(raw[k])) s[k] = raw[k].filter((x) => x && typeof x === 'object');
       s.rev = Number.isInteger(raw.rev) ? raw.rev : 0;
       if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
+      s.users = normalizeUsers(raw.users);
     }
     let max = 0;
     for (const k of COLLECTIONS) {
@@ -502,7 +549,7 @@
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
     isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
   };
 });

@@ -56,6 +56,8 @@ th{text-align:left;font-weight:600;color:var(--mut);font-size:13px;padding:8px 6
 td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
 #s-delays table{min-width:1300px}#s-delays td input:not([type=date]),#s-delays td select{min-width:7.5em}
 .tl{color:var(--blue);background:transparent;border:0;padding:4px 0;min-height:32px;text-decoration:underline;font-weight:600;white-space:nowrap}
+.authbox{max-width:30em;margin:24px auto}.auth{display:grid;gap:12px}.auth input{width:100%}
+.auditf{align-items:end}.auditf label{display:grid;gap:4px;font-weight:600}
 .reset{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.reset input{max-width:12em}
 tr.hist td{background:var(--bg);padding:4px 10px 10px}.hlist{margin:0;padding:0;list-style:none;display:grid;gap:3px}
 td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -596,7 +598,53 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
 
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays'];
 
-  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], next: 1, rev: 0 });
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], users: [], next: 1, rev: 0 });
+
+  /* ---------- sign-in accounts and audit log ---------- */
+
+  /** Keep only well-formed accounts, one per email (lower case). */
+  function normalizeUsers(list) {
+    const out = [], seen = new Set();
+    for (const u of Array.isArray(list) ? list : []) {
+      if (!u || typeof u !== 'object') continue;
+      const email = emailOrBlank(u.email).toLowerCase();
+      if (!email || seen.has(email) || !/^[0-9a-f]{32,128}$/.test(String(u.hash)) || !/^[0-9a-f]{16,64}$/.test(String(u.salt))) continue;
+      seen.add(email);
+      out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
+        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || '') });
+    }
+    return out;
+  }
+
+  /** Each person appends to their own audit file, so two laptops never write the same file at once. */
+  const auditFile = (email) => String(email || 'unknown').toLowerCase().replace('@', '_at_').replace(/[^a-z0-9._-]/g, '_') + '.jsonl';
+
+  /** Parse one audit file (one JSON object per line). Broken lines, e.g. from a half-synced file, are skipped. */
+  function parseAudit(text) {
+    const out = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line);
+        if (e && typeof e === 'object' && typeof e.at === 'string' && typeof e.action === 'string') {
+          out.push({ at: e.at, user: String(e.user || ''), name: String(e.name || ''), action: e.action, project: String(e.project || ''), detail: String(e.detail || '') });
+        }
+      } catch (err) { /* skip */ }
+    }
+    return out;
+  }
+
+  /** Audit entries as CSV, with formula-looking cells defused for Excel. */
+  function auditCsv(entries) {
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = [['When (UTC)', 'User', 'Email', 'Action', 'Project', 'Detail']]
+      .concat(entries.map((e) => [e.at, e.name, e.user, e.action, e.project, e.detail]));
+    return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  }
 
   /**
    * Make loaded data safe to use: integer ids, known collections only, child rows pointing at real projects,
@@ -608,6 +656,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       for (const k of COLLECTIONS) if (Array.isArray(raw[k])) s[k] = raw[k].filter((x) => x && typeof x === 'object');
       s.rev = Number.isInteger(raw.rev) ? raw.rev : 0;
       if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
+      s.users = normalizeUsers(raw.users);
     }
     let max = 0;
     for (const k of COLLECTIONS) {
@@ -634,7 +683,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
     isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
   };
 });
@@ -775,10 +824,127 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
   const stamp = () => today + ' ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+  /* ---------- sign-in ----------
+   * Accounts live in the shared data file as { email, name, salt, hash } (PBKDF2-SHA-256). This identifies who is
+   * making changes; it is not access control. Anyone who can edit the SharePoint folder can edit the files, so
+   * folder permissions decide who gets in, and SharePoint version history is the tamper-proof record. */
+  let me = null;                      // { email, name, ws } of the person signed in on this tab
+  let authMode = 'signin';            // 'signin' | 'register'
+  let authMsg = '';
+  let failCount = 0, lockUntil = 0;
+  const wsKey = () => 'dd-me-' + (S.wsId || 'local');
+  const findUser = (email) => (S.users || []).find((u) => u.email === String(email || '').trim().toLowerCase());
+  const byName = () => (me ? me.name : '');
+  const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  async function pinHash(pin, saltHex, iter) {
+    const salt = new Uint8Array(saltHex.match(/../g).map((h) => parseInt(h, 16)));
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
+  }
+  function signedIn() {
+    if (me && (me.ws !== wsKey() || !findUser(me.email))) me = null;
+    if (!me) {
+      let e = '';
+      try { e = sessionStorage.getItem(wsKey()) || ''; } catch (err) { /* storage blocked */ }
+      const u = e && findUser(e);
+      if (u) me = { email: u.email, name: u.name, ws: wsKey() };
+    }
+    return me;
+  }
+  function setMe(u) {
+    me = u ? { email: u.email, name: u.name, ws: wsKey() } : null;
+    try { if (u) sessionStorage.setItem(wsKey(), u.email); else sessionStorage.removeItem(wsKey()); } catch (err) { /* storage blocked */ }
+  }
+
+  /* ---------- audit log ----------
+   * Sample mode keeps it in this browser. In a workspace each person appends to audit/<their email>.jsonl in the
+   * shared folder, so laptops never write the same file at once; the Audit log screen merges every file. */
+  const AUDIT_DIR = 'audit';
+  const AUDIT_LOCAL = 'dd-audit-v1';
+  let auditQ = [], auditTimer = null, auditCache = null, auditLoading = false;
+  const auditFilter = { user: '', action: '', text: '' };
+  function audit(action, detail, pid, who) {
+    const u = who || me || {};
+    const p = pid ? proj(pid) : null;
+    const e = { at: new Date().toISOString(), user: u.email || '', name: u.name || '', action, project: p ? p.name : '', detail: detail || '' };
+    if (auditCache) auditCache.unshift(e);
+    if (!WS) {
+      try {
+        const list = JSON.parse(localStorage.getItem(AUDIT_LOCAL) || '[]');
+        list.push(e);
+        localStorage.setItem(AUDIT_LOCAL, JSON.stringify(list.slice(-5000)));
+      } catch (err) { /* storage blocked */ }
+      return;
+    }
+    auditQ.push(e);
+    clearTimeout(auditTimer);
+    auditTimer = setTimeout(() => { auditTimer = null; locked(flushAudit); }, 1000);
+  }
+  /** Append queued entries to each person's audit file. Runs inside the workspace lock. */
+  async function flushAudit() {
+    if (!WS || !auditQ.length) return;
+    const items = auditQ;
+    auditQ = [];
+    try {
+      const dir = await WS.getDirectoryHandle(AUDIT_DIR, { create: true });
+      const groups = new Map();
+      for (const e of items) {
+        const f = C.auditFile(e.user);
+        if (!groups.has(f)) groups.set(f, []);
+        groups.get(f).push(e);
+      }
+      for (const [name, list] of groups) {
+        const fh = await dir.getFileHandle(name, { create: true });
+        const size = (await fh.getFile()).size;
+        const w = await fh.createWritable({ keepExistingData: true });
+        try {
+          await w.seek(size);
+          await w.write(list.map((e) => JSON.stringify(e)).join('\n') + '\n');
+          await w.close();
+        } catch (err) {
+          await w.abort().catch(() => {});
+          throw err;
+        }
+      }
+    } catch (err) {
+      auditQ = items.concat(auditQ); // keep them and try again
+      clearTimeout(auditTimer);
+      auditTimer = setTimeout(() => { auditTimer = null; locked(flushAudit); }, 5000);
+    }
+  }
+  async function loadAudit() {
+    let list = [];
+    if (!WS) {
+      try { list = C.parseAudit((JSON.parse(localStorage.getItem(AUDIT_LOCAL) || '[]')).map((e) => JSON.stringify(e)).join('\n')); } catch (err) { list = []; }
+    } else {
+      await locked(async () => {
+        try {
+          const dir = await WS.getDirectoryHandle(AUDIT_DIR, { create: true });
+          for await (const [name, h] of dir.entries()) {
+            if (h.kind === 'file' && name.endsWith('.jsonl')) list = list.concat(C.parseAudit(await (await h.getFile()).text()));
+          }
+        } catch (err) { /* folder not synced yet */ }
+      });
+      list = list.concat(auditQ);
+    }
+    return list.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  }
+  function refreshAudit() {
+    if (auditLoading) return;
+    auditLoading = true;
+    loadAudit().then((list) => { auditCache = list; }, () => { auditCache = []; }).then(() => {
+      auditLoading = false;
+      if (location.hash === '#audit' && !typing()) rerender();
+    });
+  }
+  /** A short label for a row in an audit entry. */
+  const rowLabel = (coll, r) => String(r.name || r.title || r.item || r.period || ADD_LABEL[coll] || coll);
+  const auditVal = (v) => (v === '' || v == null ? '(blank)' : C.isDate(v) ? fmtDate(v) : String(v));
   const historyOf = (d) => (Array.isArray(d.history) ? d.history : (d.history = []));
   /** Add a delay entry, logged today, with the first line of its change history. */
   function addDelay(pid, d, what, note) {
-    S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d, { history: [{ at: stamp(), what, from: d.from, to: d.to, note: note || '' }] }));
+    S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d, { history: [{ at: stamp(), what, from: d.from, to: d.to, note: note || '', by: byName() }] }));
   }
 
   function save() {
@@ -876,7 +1042,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open' }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today,
-      history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.' }] }),
+      history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay' };
 
@@ -920,7 +1086,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         : `${esc(C.isDate(d.to) ? fmtDate(d.to) : '–')}<br><button class="tl" data-rsopen="${id}">Reset forecast</button>`;
       const hist = openHistory.has(d.id)
         ? `<tr class="hist"><td colspan="${span}"><ul class="hlist">${h.slice().reverse().map((x) => `<li><span class="sub">${esc(fmtAt(x.at))}</span> <b>${esc(x.what || '')}</b>`
-          + `${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? ` <span class="sub">· ${esc(x.note)}</span>` : ''}</li>`).join('') || '<li class="sub">No changes recorded.</li>'}</ul></td></tr>`
+          + `${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? ` <span class="sub">· ${esc(x.note)}</span>` : ''}${x.by ? ` <span class="sub">· by ${esc(x.by)}</span>` : ''}</li>`).join('') || '<li class="sub">No changes recorded.</li>'}</ul></td></tr>`
         : '';
       return `<tr><td data-l="Area">${inputCell('delays', d, col('kind'))}</td><td data-l="What slipped">${inputCell('delays', d, col('item'))}</td>`
         + `<td data-l="Original forecast">${inputCell('delays', d, col('from'))}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}</td>`
@@ -939,7 +1105,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   /** Move a delay's current forecast, record it, and move the milestone or billing row it came from too. */
   function resetForecast(d, to, note) {
     if (!C.isDate(to) || to === d.to) return '';
-    historyOf(d).push({ at: stamp(), what: 'Forecast reset', from: d.to, to, note: note || '' });
+    historyOf(d).push({ at: stamp(), what: 'Forecast reset', from: d.to, to, note: note || '', by: byName() });
     d.to = to;
     const src = d.srcId && (d.kind === 'Milestone' ? S.milestones : d.kind === 'Billing' ? S.billing : []).find((x) => x.id === d.srcId && x.pid === d.pid);
     if (src && !(d.kind === 'Billing' && linked(proj(d.pid)))) {
@@ -1199,14 +1365,60 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return null;
   }
 
+  function loginView() {
+    const first = !(S.users || []).length;
+    const reg = first || authMode === 'register';
+    const where = WS ? `the <b>${esc(wsName)}</b> workspace` : 'sample mode (this browser only)';
+    const msg = authMsg ? `<p class="sub err" role="alert">${esc(authMsg)}</p>` : '';
+    const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''} required></div>`;
+    const body = reg
+      ? `<h1>${first ? 'Create the first account' : 'Create your account'}</h1><p class="sub">Sign-in for ${where}. ${first ? 'No one has an account here yet.' : ''}</p>`
+        + `<form id="authform" data-mode="register" class="auth">${f('au-name', 'Your name', 'text', 'autocomplete="name"')}${f('au-email', 'Work email', 'email', 'autocomplete="email"')}`
+        + `${f('au-pin', 'PIN or password (at least 4 characters)', 'password', 'autocomplete="new-password" minlength="4"')}${f('au-pin2', 'Repeat it', 'password', 'autocomplete="new-password" minlength="4"')}`
+        + `${msg}<p class="up"><button class="pri" type="submit">Create account and sign in</button>${first ? '' : '<button type="button" id="au-tosignin">I already have an account</button>'}</p></form>`
+      : `<h1>Sign in</h1><p class="sub">Sign in to ${where}.</p>`
+        + `<form id="authform" data-mode="signin" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${f('au-pin', 'PIN or password', 'password', 'autocomplete="current-password"')}`
+        + `${msg}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
+    return `<section class="pnl authbox">${body}<p class="sub">Sign-in records who makes each change in the audit log. Who can open the tool at all is controlled by the SharePoint folder's permissions.</p></section>`;
+  }
+
+  function auditView() {
+    const all = auditCache || [];
+    const f = auditFilter, q = f.text.trim().toLowerCase();
+    const rows = all.filter((e) => (!f.user || e.user === f.user) && (!f.action || e.action === f.action)
+      && (!q || (e.name + ' ' + e.user + ' ' + e.action + ' ' + e.project + ' ' + e.detail).toLowerCase().includes(q)));
+    const users = [...new Set(all.map((e) => e.user).filter(Boolean))].sort();
+    const actions = [...new Set(all.map((e) => e.action))].sort();
+    const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+    const shown = rows.slice(0, 500);
+    const table = shown.map((e) => `<tr><td data-l="When">${esc(when(e.at))}</td><td data-l="Who">${esc(e.name || e.user || '–')}<div class="sub">${esc(e.user)}</div></td>`
+      + `<td data-l="Action">${pill(/fail|removed|deleted/i.test(e.action) ? 'p-bad' : /sign/i.test(e.action) ? 'p-ok' : 'p-amb', e.action)}</td><td data-l="Project">${esc(e.project || '–')}</td><td data-l="Detail">${esc(e.detail)}</td></tr>`).join('')
+      || `<tr><td class="empty" colspan="5">${auditCache ? 'No entries match.' : 'Loading…'}</td></tr>`;
+    const lastIn = (email) => { const e = all.find((x) => x.user === email && x.action === 'Signed in'); return e ? when(e.at) : '–'; };
+    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
+      + `<td data-l="">${me && u.email === me.email ? '<span class="sub">You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</td></tr>`).join('');
+    return `<div class="head"><div><h1>Audit log</h1><p class="sub">Every sign-in and change, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
+      + `<section class="pnl"><div class="up auditf"><label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>`
+      + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
+      + `<label style="flex:1 1 16em">Search <input id="af-text" type="search" value="${esc(f.text)}" placeholder="Project, field, value…"></label></div>`
+      + `<p class="sub">${rows.length > shown.length ? `Showing the newest 500 of ${rows.length} entries. Download CSV for all of them.` : plural(rows.length, 'entry', 'entries')}</p>`
+      + `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Project</th><th>Detail</th></tr></thead><tbody>${table}</tbody></table></div></section>`
+      + `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Removing an account signs that person out. They can create a new one, for example to reset a forgotten PIN.</p>`
+      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
+  }
+
   function render() {
+    hdr();
+    if (!signedIn()) { nav.innerHTML = ''; app.innerHTML = loginView(); return; }
     let h = location.hash.slice(1) || 'portfolio';
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
-    if (!p && h !== 'reminders' && h !== 'delays') h = 'portfolio'; // unknown or deleted project: show the portfolio
+    if (!p && h !== 'reminders' && h !== 'delays' && h !== 'audit') h = 'portfolio'; // unknown or deleted project: show the portfolio
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
-    nav.innerHTML = navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders')
+    nav.innerHTML = navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('audit', 'Audit log')
       + `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${S.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
-    if (h === 'reminders') app.innerHTML = remindersView();
+    if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
+    else if (h === 'reminders') app.innerHTML = remindersView();
     else if (h === 'delays') app.innerHTML = delaysView();
     else if (p) app.innerHTML = project(p);
     else app.innerHTML = portfolio();
@@ -1219,7 +1431,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     window.scrollTo(0, y);
     if (key) {
       const el = document.querySelector(key);
-      if (el) el.focus({ preventScroll: true });
+      if (el) {
+        el.focus({ preventScroll: true });
+        if (el.type === 'search' || el.type === 'text') try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* not selectable */ }
+      }
     }
     if (pendingToast) { say(pendingToast); pendingToast = ''; }
   }
@@ -1262,13 +1477,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const prev = S.delays.find((d) => d.pid === r.pid && d.kind === kind && d.srcId === r.id && d.logged === today && d.reason === 'Not set' && d.to === oldVal);
     if (prev) {
       if (daysBetween(prev.from, newVal) > 0) {
-        historyOf(prev).push({ at: stamp(), what: 'Forecast moved', from: prev.to, to: newVal, note: `${kind} forecast edited` });
+        historyOf(prev).push({ at: stamp(), what: 'Forecast moved', from: prev.to, to: newVal, note: `${kind} forecast edited`, by: byName() });
         prev.to = newVal; return `Updated the delay for “${r.name}” to ${daysBetween(prev.from, newVal)} days.`; }
       S.delays = S.delays.filter((d) => d !== prev);
       if (kind === 'Milestone' && r.status === 'Delayed' && prev.prevStatus) r.status = prev.prevStatus;
       return `“${r.name}” is back on its earlier date, so its delay entry was removed.`;
     }
     if (daysBetween(oldVal, newVal) <= 0) return '';
+    audit('Delay logged', `${kind} “${r.name}” moved ${auditVal(oldVal)} → ${auditVal(newVal)}`, r.pid);
     addDelay(r.pid, { srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
       impact: +r.amount || 0, owner: r.owner || '', recovery: '', prevStatus: r.status }, 'Logged automatically', `${kind} forecast moved later`);
     if (kind === 'Milestone' && r.status !== 'Complete') r.status = 'Delayed';
@@ -1281,9 +1497,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (!r) return;
     const old = r[k];
     r[k] = el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
-    if (coll === 'delays' && String(old == null ? '' : old) !== String(r[k])) {
-      const col = SCHEMA.delays.find((c) => c.k === k);
-      historyOf(r).push({ at: stamp(), what: (col ? col.l : k) + ' changed', from: old == null ? '' : old, to: r[k] });
+    if (String(old == null ? '' : old) !== String(r[k])) {
+      const col = (SCHEMA[coll] || []).find((c) => c.k === k);
+      const lab = document.querySelector(`label[for="${el.id}"]`);
+      const field = col ? col.l : lab ? lab.textContent : el.getAttribute('aria-label') || k;
+      if (coll === 'delays') historyOf(r).push({ at: stamp(), what: field + ' changed', from: old == null ? '' : old, to: r[k], by: byName() });
+      audit('Changed', `${coll === 'projects' ? 'Project details' : ADD_LABEL[coll] + ' “' + rowLabel(coll, r) + '”'}: ${field} ${auditVal(old)} → ${auditVal(r[k])}`, coll === 'projects' ? r.id : r.pid);
     }
     if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
       const msg = logForecastMove(coll === 'billing' ? 'Billing' : 'Milestone', r, old, r[k]);
@@ -1358,6 +1577,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     p.srcFile = file.name;
     p.srcRead = fmtDate(today) + ', ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     save();
+    audit('Workbook read', `${notes.join(' and ')} from ${file.name}` + (delays.length ? `, ${delays.length} delay${delays.length > 1 ? 's' : ''} logged` : ''), pid);
     return `Read ${notes.join(' and ')} from ${file.name}.` + (delays.length ? ` Logged ${delays.length} new billing delay${delays.length > 1 ? 's' : ''}.` : '');
   }
 
@@ -1390,6 +1610,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       }
       for (const d of delays) addDelay(pid, d, 'Logged automatically', 'Forecast moved in ' + file.name);
       save();
+      audit('Uploaded billing', `${file.name}: ${added} added, ${updated} updated`, pid);
       pendingToast = `Billing from ${file.name}: ${added} added, ${updated} updated`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '')
         + `. Matched columns: ${Object.entries(cols.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${cols.unused.join(', ') || 'none'}.`;
@@ -1409,6 +1630,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const res = C.parseActions(data, Object.assign({ today }, opts));
       for (const it of res.items) S.actions.push(Object.assign({ id: nextId(), pid }, it));
       save();
+      audit('Uploaded actions', `${res.items.length} action items from ${file.name}`, pid);
       pendingToast = `Imported ${res.items.length} action items from ${file.name}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
       queueRender();
     } catch (err) {
@@ -1473,6 +1695,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     hdr();
   }
 
+  function flushAuditNow() {
+    if (!WS || !auditQ.length) return Promise.resolve();
+    clearTimeout(auditTimer); auditTimer = null;
+    return locked(flushAudit);
+  }
+
   function flushNow() {
     if (!WS || !dirty) return Promise.resolve();
     clearTimeout(writeTimer);
@@ -1527,6 +1755,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     await locked(async () => {
       // Finish writing the old workspace before switching, so its edits can't land in the new folder.
       if (WS && dirty) { clearTimeout(writeTimer); writeTimer = null; await writeWS(); }
+      if (WS && auditQ.length) { clearTimeout(auditTimer); auditTimer = null; await flushAudit(); }
       clearTimeout(writeTimer); writeTimer = null;
       let state;
       try {
@@ -1536,7 +1765,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         state = C.blankState();
         state.wsId = newWsId();
       }
-      WS = dir; wsName = dir.name; pendingWS = null;
+      WS = dir; wsName = dir.name; pendingWS = null; auditCache = null; auditQ = [];
       S = state; wsRev = state.rev; dirty = !state.rev; wsSaved = '';
       for (const k of Object.keys(srcErr)) delete srcErr[k];
       await kvSet('ws', dir);
@@ -1650,6 +1879,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   function hdr() {
     const bar = document.getElementById('wsbar');
     if (!bar) return;
+    hdrBar(bar);
+    if (me) bar.insertAdjacentHTML('beforeend', ` · Signed in as <b>${esc(me.name)}</b> <button class="hb" id="signout">Sign out</button>`);
+  }
+  function hdrBar(bar) {
     if (WS) {
       const state = dirty ? 'saving…' : wsSaved ? 'saved ' + wsSaved : 'up to date';
       bar.innerHTML = `Workspace: <b>${esc(wsName)}</b>, shared through SharePoint sync · ${esc(state)} <button class="hb" id="wspick">Change folder</button>`;
@@ -1681,9 +1914,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }, POLL_MS);
 
   window.addEventListener('beforeunload', (e) => {
+    flushAuditNow();
     if (WS && (dirty || writeTimer)) { flushNow(); e.preventDefault(); e.returnValue = ''; }
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { flushNow(); flushAuditNow(); } });
 
   /* ---------- events ---------- */
 
@@ -1691,6 +1925,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const el = e.target.closest('button');
     if (!el) return;
     try {
+      if (el.id === 'signout') { audit('Signed out', ''); setMe(null); authMode = 'signin'; authMsg = ''; await flushAuditNow(); rerender(); return; }
       if (el.id === 'wspick') await openWS(await window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }));
       if (el.id === 'wsre' && pendingWS && (await pendingWS.requestPermission({ mode: 'readwrite' })) === 'granted') await openWS(pendingWS);
     } catch (err) {
@@ -1709,6 +1944,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => { if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.'; });
       return;
     }
+    if (el.id === 'af-user') { auditFilter.user = el.value; rerender(); return; }
+    if (el.id === 'af-action') { auditFilter.action = el.value; rerender(); return; }
+    if (el.id === 'af-text') return;
     if (el.dataset.k) onFieldChange(el);
   });
 
@@ -1720,6 +1958,50 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return false;
   }
 
+  app.addEventListener('submit', async (e) => {
+    if (e.target.id !== 'authform') return;
+    e.preventDefault();
+    const v = (id) => (document.getElementById(id) || {}).value || '';
+    const email = C.emailOrBlank(v('au-email')).toLowerCase(), pin = v('au-pin');
+    const fail = (m) => { authMsg = m; rerender(); };
+    if (!email) return fail('Enter a valid work email.');
+    if (e.target.dataset.mode === 'register') {
+      const name = v('au-name').trim();
+      if (!name) return fail('Enter your name.');
+      if (pin.length < 4) return fail('Use at least 4 characters for the PIN or password.');
+      if (pin !== v('au-pin2')) return fail('The two PINs don’t match.');
+      if (findUser(email)) { authMode = 'signin'; return fail('There is already an account for that email. Sign in instead.'); }
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 150000;
+      const u = { email, name, salt, iter, hash: await pinHash(pin, salt, iter), created: new Date().toISOString() };
+      if (findUser(email)) return fail('There is already an account for that email.');
+      S.users = (S.users || []).concat(u);
+      setMe(u); authMsg = ''; failCount = 0;
+      save();
+      audit('Account created', name + ' <' + email + '>');
+      audit('Signed in', '');
+      rerender(); return;
+    }
+    if (Date.now() < lockUntil) return fail('Too many attempts. Wait 30 seconds and try again.');
+    const u = findUser(email);
+    const okPin = u && (await pinHash(pin, u.salt, u.iter)) === u.hash;
+    if (!okPin) {
+      failCount++;
+      if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
+      audit('Failed sign-in', u ? 'Wrong PIN' : 'No account for this email', null, { email, name: u ? u.name : '' });
+      return fail('That email and PIN don’t match an account here.');
+    }
+    setMe(u); authMsg = ''; failCount = 0;
+    audit('Signed in', '');
+    rerender();
+  });
+
+  app.addEventListener('input', (e) => {
+    if (e.target.id !== 'af-text') return;
+    auditFilter.text = e.target.value;
+    clearTimeout(app._afTimer);
+    app._afTimer = setTimeout(rerender, 200);
+  });
+
   app.addEventListener('click', (e) => {
     const el = e.target.closest('button,tr[data-go]');
     if (!el) return;
@@ -1729,6 +2011,26 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (d.pt) { ptype = d.pt; rerender(); return; }
     if (d.pickfin) { pickFin(Number(d.pickfin)); return; }
     if (d.readfin) { readFin(Number(d.readfin)); return; }
+    if (el.id === 'au-toreg') { authMode = 'register'; authMsg = ''; rerender(); return; }
+    if (el.id === 'au-tosignin') { authMode = 'signin'; authMsg = ''; rerender(); return; }
+    if (el.id === 'au-refresh') { auditCache = null; refreshAudit(); rerender(); return; }
+    if (el.id === 'au-csv') {
+      loadAudit().then((list) => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(['\ufeff' + C.auditCsv(list)], { type: 'text/csv' }));
+        a.download = 'delivery-desk-audit-' + today + '.csv';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      return;
+    }
+    if (d.rmuser) {
+      if (!confirmed(el, 'Click again to remove')) return;
+      const u = findUser(d.rmuser);
+      if (!u || (me && u.email === me.email)) return;
+      S.users = S.users.filter((x) => x !== u);
+      save(); audit('Account removed', u.name + ' <' + u.email + '>'); rerender(); return;
+    }
     if (d.hist) { const id = Number(d.hist); if (openHistory.has(id)) openHistory.delete(id); else openHistory.add(id); rerender(); return; }
     if (d.rsopen) { resetOpen.add(Number(d.rsopen)); rerender(); const i = document.getElementById('rs-date-' + d.rsopen); if (i) i.focus(); return; }
     if (d.rscancel) { resetOpen.delete(Number(d.rscancel)); rerender(); return; }
@@ -1740,22 +2042,26 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!C.isDate(to)) { say('Choose a date for the new forecast.'); return; }
       const msg = resetForecast(r, to, note || (d.rsorig ? 'Back to the original forecast' : ''));
       resetOpen.delete(id);
-      if (msg) { pendingToast = msg; save(); }
+      if (msg) { pendingToast = msg; save(); audit('Forecast reset', `Delay “${r.item || 'untitled'}”: ${auditVal(r.history[r.history.length - 1].from)} → ${auditVal(to)}${note ? ' (' + note + ')' : ''}`, r.pid); }
       rerender(); return;
     }
     if (d.add) {
       const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
       if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
-      S[d.add].push(r); save(); rerender(); return;
+      S[d.add].push(r); save(); audit('Added', `${ADD_LABEL[d.add]} “${rowLabel(d.add, r)}”`, pid); rerender(); return;
     }
     if (d.del) {
       if (!confirmed(el, 'Confirm delete')) return;
-      S[d.del] = S[d.del].filter((x) => x.id !== Number(d.id)); save(); rerender(); return;
+      const gone = S[d.del].find((x) => x.id === Number(d.id));
+      S[d.del] = S[d.del].filter((x) => x.id !== Number(d.id)); save();
+      if (gone) audit('Deleted', `${ADD_LABEL[d.del] || d.del} “${rowLabel(d.del, gone)}”`, gone.pid);
+      rerender(); return;
     }
     if (d.delp) {
       if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
       const id = Number(d.delp);
+      audit('Deleted project', (proj(id) || {}).name || '', id);
       for (const k of C.COLLECTIONS) S[k] = S[k].filter((x) => (k === 'projects' ? x.id : x.pid) !== id);
       delete srcErr[id];
       idb('readwrite', (st) => st.delete(handleKey(id))).catch(() => {});
@@ -1766,7 +2072,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!/^https:\/\/[^/]+\.sharepoint\.com\//i.test(v)) { m.textContent = 'Paste a link that starts with https:// and points to a sharepoint.com site.'; return; }
       if (!/\.(xlsx|xlsm|xls)(\?|$)/i.test(v) && !/:x:/i.test(v)) { m.textContent = 'That link does not look like an Excel file. Use the file’s link, not a folder.'; return; }
       if (p.src !== v) { p.srcRead = ''; p.srcFile = ''; }
-      p.src = v; p.srcEdit = false; save();
+      p.src = v; p.srcEdit = false; save(); audit('Linked workbook', v, p.id);
       pendingToast = 'Linked. Select Refresh from file to read it.'; rerender(); return;
     }
     if (d.srcedit) { proj(d.srcedit).srcEdit = true; rerender(); return; }
@@ -1775,7 +2081,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!confirmed(el, 'Click again to unlink')) return;
       const p = proj(d.unlink);
       Object.assign(p, { src: '', srcRead: '', srcFile: '', srcRel: '', srcLocal: false, srcMod: 0 });
-      delete srcErr[p.id]; save();
+      delete srcErr[p.id]; save(); audit('Unlinked workbook', '', p.id);
       pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
     }
     if (el.id === 'fintpl') {
@@ -1790,15 +2096,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const h = 'Action\tType\tSeverity\tUrgency\tOwner\tOwner email\tSide\tCreated\tDue date\tStatus';
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
-    if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev }); save(); rerender(); return; }
+    if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
       S.projects.push({ id, name: 'New project', customer: '', dm: '', dmEmail: '', ptype: ptype === 'All' ? '' : ptype, oracle: '', dyn: '', funding: '', health: 'Green', value: '', start: today, end: t(180), stake: '' });
-      save(); location.hash = 'p-' + id; return;
+      save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
     }
     if (el.id === 'reset' && !WS) {
       if (!confirmed(el, 'Click again to replace all data with the samples')) return;
-      S = sample(false); save(); rerender();
+      S = Object.assign(sample(false), { users: S.users }); save(); audit('Reset sample data', ''); rerender();
     }
   });
 
@@ -1809,7 +2115,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
 
   nav.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
-  window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); app.focus({ preventScroll: true }); });
+  window.addEventListener('hashchange', () => { if (location.hash === '#audit') auditCache = null; render(); window.scrollTo(0, 0); app.focus({ preventScroll: true }); });
 
   /* ---------- start ---------- */
 
