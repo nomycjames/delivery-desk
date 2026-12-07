@@ -46,7 +46,7 @@
       [3, 'Cedar Health data platform', 'Cedar Health', 'M. Okafor', 'Green', 650000, 'POC'],
       [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual'],
     ].map(([id, name, customer, dm, health, value, ptype]) => ({
-      id, name, customer, dm, health, value, ptype,
+      id, name, customer, dm, health, value, ptype, dmEmail: dm.replace(/[^A-Za-z]+/g, '.').replace(/^\.|\.$/g, '').toLowerCase() + '@company.com',
       start: t(-120), end: t(150), stake: 'finance@company.com; sponsor@company.com',
       oracle: 'PRJ-' + (24010 + id * 37), dyn: 'OPP-' + (88120 + id * 211), funding: Math.round(value * 0.92),
       // The demo link only makes sense outside a workspace, where links are SharePoint URLs.
@@ -55,6 +55,7 @@
       srcRead: !forWorkspace && id === 1 ? fmtDate(t(-1)) + ', 8:05 AM' : '',
     }));
     const dm = (pid) => P[pid - 1].dm;
+    const dmEmail = (pid) => P[pid - 1].dmEmail;
     let i = 101;
     const B = [
       [1, 'Phase 1 sign-off', 120000, -20, -20, 'Invoiced', -18], [1, 'UAT complete', 180000, 5, 19, 'Not started'],
@@ -63,7 +64,7 @@
       [3, 'Sprint 4 acceptance', 75000, 7, 7, 'Ready to bill'], [3, 'Platform live', 140000, 40, 40, 'Not started'],
       [4, 'Store pilot', 50000, 2, 2, 'Ready to bill'], [4, 'Rollout wave 1', 95000, 30, 37, 'Not started'],
     ].map(([pid, name, amount, a, b, status, inv]) => ({
-      id: i++, pid, name, amount, planned: t(a), forecast: t(b), actual: inv == null ? '' : t(inv), status, owner: dm(pid),
+      id: i++, pid, name, amount, planned: t(a), forecast: t(b), actual: inv == null ? '' : t(inv), status, owner: dm(pid), ownerEmail: dmEmail(pid),
     }));
     const R = [];
     [[1, [140, 160, 180], [140, 120, 150]], [2, [110, 130, 90], [80, 95, 90]], [3, [70, 80, 80], [70, 80, 85]], [4, [40, 50, 60], [40, 50, 48]]]
@@ -83,6 +84,7 @@
       [4, 'Return pilot store feedback form', 'Lakeside ops', 'Customer', 2, 'Open', 'Request', 'Low', 'Medium', 7],
     ].map(([pid, title, owner, side, d, status, type, severity, urgency, age]) => ({
       id: i++, pid, title, type, severity, urgency, created: t(-age), owner, side, due: t(d), status,
+      ownerEmail: side === 'Customer' ? owner.split(' ')[0].toLowerCase() + '.pm@' + P[pid - 1].customer.split(' ')[0].toLowerCase() + '.example' : dmEmail(pid),
     }));
     const M = [
       [1, 'Design', 'Solution design approved', -40, -40, -38, 'Complete'], [1, 'Build', 'UAT complete', 5, 19, null, 'Delayed'],
@@ -91,7 +93,7 @@
       [3, 'Deploy', 'Platform live', 40, 40, null, 'Not started'], [4, 'Pilot', 'Store pilot live', 2, 2, null, 'In progress'],
       [4, 'Rollout', 'Wave 1 stores live', 30, 37, null, 'Not started'],
     ].map(([pid, phase, name, a, b, c, status]) => ({
-      id: i++, pid, phase, name, planned: t(a), forecast: t(b), actual: c == null ? '' : t(c), status, owner: dm(pid),
+      id: i++, pid, phase, name, planned: t(a), forecast: t(b), actual: c == null ? '' : t(c), status, owner: dm(pid), ownerEmail: dmEmail(pid),
     }));
     const D = [
       [1, 'Milestone', 'UAT complete', 5, 19, 'Customer dependency', 'UAT test data arrived 2 weeks late', 180000, 'Masked production extract as fallback', -4],
@@ -167,7 +169,7 @@
     milestones: [
       { k: 'phase', l: 'Phase' }, { k: 'name', l: 'Milestone' }, { k: 'planned', l: 'Planned', t: 'date' },
       { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Actual', t: 'date' },
-      { k: 'status', l: 'Status', o: O.milestoneStatus }, { k: 'owner', l: 'Owner' },
+      { k: 'status', l: 'Status', o: O.milestoneStatus }, { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' },
       { l: 'Variance', c: (m) => {
         if (!C.isOpenMilestone(m)) {
           const late = daysBetween(m.planned, m.actual);
@@ -181,7 +183,7 @@
     billing: [
       { k: 'name', l: 'Milestone' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
       { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' },
-      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' },
+      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' },
       { l: 'Slip', c: (b) => {
         if (!C.isOpenBilling(b)) return pill('p-mut', 'Done');
         if (billLate(b)) return pill('p-bad', `Overdue ${daysBetween(b.forecast, today)}d`);
@@ -196,7 +198,7 @@
     ],
     actions: [
       { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
-      { k: 'urgency', l: 'Urgency', o: O.urgency }, { k: 'owner', l: 'Owner' }, { k: 'side', l: 'Side', o: O.side },
+      { k: 'urgency', l: 'Urgency', o: O.urgency }, { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'side', l: 'Side', o: O.side },
       { k: 'created', l: 'Created', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
       { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
         : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
@@ -216,11 +218,11 @@
   };
 
   const BLANK = {
-    billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '' }),
+    billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
-    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, owner: '', side: 'Internal', due: t(7), status: 'Open' }),
+    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'Open' }),
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open' }),
-    milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '' }),
+    milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     delays: () => ({ kind: 'Milestone', item: '', from: today, to: t(7), reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today }),
   };
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay' };
@@ -386,7 +388,7 @@
       + `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xl" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tpl">Copy column headers</button></div></div><p id="xlmsg" class="sub" role="status"></p>${editTable('actions', p.id)}</section>`
       + `<section class="pnl" id="s-risks"><h2>Risks</h2>${editTable('risks', p.id)}</section>`
       + `<section class="pnl" id="s-delays"><h2>Delay tracker</h2><p class="sub" style="margin-top:0">Moving an open milestone or billing forecast date later adds an entry here automatically. Fill in the root cause and recovery action.</p>${editTable('delays', p.id)}</section>`
-      + `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${field('dm', 'Delivery manager')}`
+      + `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}`
       + `${select('health', 'Health', O.health)}${select('ptype', 'Project type', O.projectType, 'Choose…')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
       + `${field('value', 'Contract value', 'number')}${field('funding', 'Delivery funding', 'number')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}</div>`
       + `<p><button class="x" data-delp="${esc(p.id)}">Delete project</button></p></section>`;
@@ -419,45 +421,63 @@
       + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Value at risk</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="8">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
   }
 
+  /**
+   * Reminder preview. Mirrors the Power Automate flow: daily emails for actions, billing and milestones,
+   * and a Monday digest per project for billing and revenue slip.
+   */
   function remindersView() {
-    const out = [];
-    const add = (kind, cls, to, subject) => out.push({ kind, cls, to, subject });
-    const cc = (x) => (String(x || '').trim() ? 'CC ' + String(x).trim() : '');
+    const daily = [];
+    let missing = 0;
+    const who = (email, name) => {
+      if (String(email || '').includes('@')) return String(email).trim();
+      missing++;
+      return (name || 'owner') + ' (no email)';
+    };
+    const ccList = (to, ...parts) => {
+      const seen = new Set([String(to || '').toLowerCase()]);
+      return parts.join(';').split(/[;,]/).map((x) => x.trim()).filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase())).join('; ');
+    };
+    const add = (kind, cls, to, cc, subject) => daily.push({ kind, cls, to, cc: ccList(to, cc || ''), subject });
     for (const a of S.actions.filter(C.isOpenAction)) {
       const p = proj(a.pid); if (!p) continue;
       const d = daysBetween(today, a.due), r = C.actionReminder(d);
       if (!r) continue;
-      const to = a.side === 'Customer' ? C.recipients(a.owner && a.owner + ' (customer)', cc(p.dm)) : C.recipients(a.owner || p.dm);
-      add(r === 'overdue' ? 'Overdue action' : 'Action due', 'p-amb', to, `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
+      add(r === 'overdue' ? 'Overdue action' : 'Action due', r === 'overdue' ? 'p-bad' : 'p-amb', who(a.ownerEmail, a.owner),
+        a.side === 'Customer' ? p.dmEmail : '', `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
     }
     for (const b of S.billing.filter(C.isOpenBilling)) {
       const p = proj(b.pid); if (!p) continue;
       const d = daysBetween(today, b.forecast), r = C.dueReminder(d);
-      if (r === 'due') add('Billing due', 'p-amb', C.recipients(b.owner, cc(p.dm)), `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
-      if (r === 'overdue') add('Billing overdue', 'p-bad', C.recipients(b.owner, p.dm, cc(p.stake)), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
-      if (billSlip(b) > 0) add('Billing slip', 'p-bad', C.recipients(p.dm, cc(p.stake)), `Billing slip: ${b.name} (${p.name}) moved ${billSlip(b)} days`);
+      if (r === 'due') add('Billing due', 'p-amb', who(b.ownerEmail, b.owner), p.dmEmail, `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
+      if (r === 'overdue') add('Billing overdue', 'p-bad', who(b.ownerEmail, b.owner), C.recipients(p.dmEmail, p.stake), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
     }
     for (const m of S.milestones.filter(C.isOpenMilestone)) {
       const p = proj(m.pid); if (!p) continue;
       const d = daysBetween(today, m.forecast), r = C.dueReminder(d);
-      if (r === 'due') add('Milestone due', 'p-amb', C.recipients(m.owner || p.dm), `Milestone in ${d} days: ${m.name} (${p.name})`);
-      if (r === 'overdue') add('Milestone overdue', 'p-bad', C.recipients(m.owner || p.dm, cc(p.stake)), `OVERDUE milestone: ${m.name} (${p.name})`);
+      if (r === 'due') add('Milestone due', 'p-amb', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), '', `Milestone in ${d} days: ${m.name} (${p.name})`);
+      if (r === 'overdue') add('Milestone overdue', 'p-bad', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), p.stake, `OVERDUE milestone: ${m.name} (${p.name})`);
     }
-    for (const r of S.revenue) {
-      const p = proj(r.pid);
-      if (p && C.revenueGap(r) > 0) add('Revenue slip', 'p-bad', C.recipients(p.dm, cc(p.stake)), `Revenue slip: ${p.name} ${r.period} down ${money(C.revenueGap(r))}`);
-    }
-    const queue = out.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><b>${esc(r.subject)}</b><div class="to">To ${esc(r.to || 'no recipient set')}</div></div></div>`).join('');
+    const digests = S.projects.map((p) => {
+      const lines = [];
+      for (const b of S.billing.filter((x) => x.pid === p.id && billSlip(x) > 0)) lines.push(`Billing slip: ${b.name} moved ${billSlip(b)} days (${money(b.amount)})`);
+      for (const r of S.revenue.filter((x) => x.pid === p.id && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
+      return lines.length ? { p, lines, to: who(p.dmEmail, p.dm) } : null;
+    }).filter(Boolean);
+    const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><b>${esc(r.subject)}</b><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
+    const digestHtml = digests.map((g) => `<div class="rem">${pill('p-bad', 'Slip digest')}<div><b>${esc(g.p.name)}: ${g.lines.length} item${g.lines.length > 1 ? 's' : ''} below plan</b><div class="to">To ${esc(g.to)}${ccList(g.to, g.p.stake || '') ? ' · CC ' + esc(ccList(g.to, g.p.stake || '')) : ''}</div><div class="to">${g.lines.map(esc).join('<br>')}</div></div></div>`).join('');
     const rule = (a, b, c) => `<tr><td data-l="Reminder">${a}</td><td data-l="When">${b}</td><td data-l="Who">${c}</td></tr>`;
-    return `<div class="head"><div><h1>${out.length} reminder${out.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the reminder emails, using the rules below.</p></div></div>`
-      + `<section class="pnl"><h2>Today's queue</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
+    return `<div class="head"><div><h1>${daily.length} reminder${daily.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the emails the Power Automate reminder flow sends, using the rules below.</p></div></div>`
+      + (missing ? `<p class="sub err" role="alert">${missing} recipient${missing > 1 ? 's have' : ' has'} no email address, so ${missing > 1 ? 'those emails' : 'that email'} won't be sent. Add owner emails on the project pages.</p>` : '')
+      + `<section class="pnl"><h2>Today's emails</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
+      + `<section class="pnl"><h2>Monday slip digest</h2><p class="sub" style="margin-top:0">Sent each Monday to the delivery manager, with stakeholders in CC.</p>${digestHtml || '<p class="empty">No billing or revenue slip.</p>'}</section>`
       + '<section class="pnl"><h2>Rules</h2><div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>When</th><th>Who</th></tr></thead><tbody>'
-      + rule('Action due', '2 days before, on the day, then every 3 days overdue', 'Owner; customer owners with the manager in CC')
-      + rule('Billing due', '7 and 2 days before the forecast date', 'Billing owner, manager in CC')
-      + rule('Billing overdue', 'Every 3 days past the forecast date, until invoiced', 'Billing owner, manager, stakeholders')
-      + rule('Billing slip', 'While the forecast is past the planned date', 'Manager, stakeholders')
-      + rule('Milestone due', '7 and 2 days before, then every 3 days overdue', 'Milestone owner; stakeholders when overdue')
-      + rule('Revenue slip', 'While the forecast or actual is below plan', 'Manager, stakeholders')
+      + rule('Action due', '2 days before and on the due date', 'Owner email; manager in CC for customer-owned actions')
+      + rule('Action overdue', 'Every 3 days while overdue', 'Owner email; manager in CC for customer-owned actions')
+      + rule('Billing due', '7 and 2 days before the forecast date', 'Billing owner email, manager in CC')
+      + rule('Billing overdue', 'Every 3 days past the forecast date, until invoiced', 'Billing owner email, manager and stakeholders in CC')
+      + rule('Milestone due', '7 and 2 days before the forecast date', 'Milestone owner email (or the manager)')
+      + rule('Milestone overdue', 'Every 3 days past the forecast date', 'Milestone owner email, stakeholders in CC')
+      + rule('Slip digest', 'Mondays, for any billing slip or revenue below plan', 'Manager, stakeholders in CC')
       + `</tbody></table></div>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
   }
 
@@ -595,7 +615,7 @@
     if (!billingName && !revenueName) throw new Error('No sheet named Billing or Revenue. Sheets found: ' + wb.SheetNames.join(', '));
     const parsed = C.parseFinancials(
       { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
-      Object.assign({ defaultOwner: p.dm || '' }, opts),
+      Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, opts),
     );
     // Everything parsed: now commit in one go.
     const notes = [];
@@ -928,6 +948,7 @@
     if (d.add) {
       const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
+      if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
       S[d.add].push(r); save(); rerender(); return;
     }
     if (d.del) {
@@ -958,17 +979,17 @@
       pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
     }
     if (el.id === 'fintpl') {
-      const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
+      const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
       copyText(h, 'Sheet headers copied.'); return;
     }
     if (el.id === 'tpl') {
-      const h = 'Action\tType\tSeverity\tUrgency\tOwner\tSide\tCreated\tDue date\tStatus';
+      const h = 'Action\tType\tSeverity\tUrgency\tOwner\tOwner email\tSide\tCreated\tDue date\tStatus';
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev }); save(); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
-      S.projects.push({ id, name: 'New project', customer: '', dm: '', ptype: ptype === 'All' ? '' : ptype, oracle: '', dyn: '', funding: '', health: 'Green', value: '', start: today, end: t(180), stake: '' });
+      S.projects.push({ id, name: 'New project', customer: '', dm: '', dmEmail: '', ptype: ptype === 'All' ? '' : ptype, oracle: '', dyn: '', funding: '', health: 'Green', value: '', start: today, end: t(180), stake: '' });
       save(); location.hash = 'p-' + id; return;
     }
     if (el.id === 'reset' && !WS) {

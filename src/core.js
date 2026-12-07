@@ -213,6 +213,7 @@
     actual: ['actual', 'actualdate', 'invoiced', 'invoicedate', 'invoicedon', 'actualbilldate', 'billedon'],
     status: ['status', 'state'],
     owner: ['owner', 'billingowner'],
+    ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
   };
   const REVENUE_HEADERS = {
     period: ['month', 'period'],
@@ -227,6 +228,7 @@
     severity: ['severity', 'sev', 'impact'],
     urgency: ['urgency', 'priority', 'urgent'],
     owner: ['owner', 'assignedto', 'assignee', 'responsible', 'actionowner'],
+    ownerEmail: ['owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail'],
     side: ['side', 'party', 'customerinternal', 'ownedby'],
     created: ['created', 'createddate', 'creationdate', 'dateraised', 'raised', 'raisedon', 'opened', 'dateopened', 'datecreated'],
     due: ['due', 'duedate', 'targetdate', 'deadline', 'dueon', 'target'],
@@ -254,6 +256,9 @@
 
   const isBlank = (v) => v === '' || v == null;
 
+  /** A trimmed email address, or '' when the value doesn't look like one. */
+  const emailOrBlank = (v) => { const e = String(v == null ? '' : v).trim(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; };
+
   /**
    * Parse a project's Billing and Revenue sheets into new rows without touching app state.
    * sheets: {billing: rows|null, revenue: rows|null} from sheet_to_json({raw:true, defval:''}).
@@ -279,6 +284,7 @@
             forecast: toISODate(o.forecast, dateOpts) || planned,
             actual,
             owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
+            ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
             status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
           };
         });
@@ -317,6 +323,7 @@
         severity: pick(o.severity, OPTIONS.severity, 'Medium'),
         urgency: pick(o.urgency, OPTIONS.urgency, 'Medium'),
         owner: String(o.owner == null ? '' : o.owner).trim(),
+        ownerEmail: emailOrBlank(o.ownerEmail),
         side: pick(o.side, OPTIONS.side, 'Internal'),
         created: toISODate(o.created, dateOpts) || today,
         due: toISODate(o.due, dateOpts),
@@ -453,7 +460,7 @@
 
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
-    excelSerialToISO, toISODate, toMonth, esc, norm, safeUrl, parseNumber, money, moneyShort,
+    excelSerialToISO, toISODate, toMonth, esc, norm, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
     isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, escapeInlineScript,

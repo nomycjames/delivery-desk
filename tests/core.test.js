@@ -66,7 +66,7 @@ test('parseFinancials parses both sheets before changing anything, and rejects b
     billing: [{ Milestone: 'A', Amount: '$1,000', 'Planned date': 46343, 'Forecast date': '2026-12-01', 'Invoiced on': '', Status: '' }],
     revenue: [{ Month: '2026-11', Planned: 100, Forecast: 80, Actual: '' }, { Month: 46343, Planned: 50, Forecast: 50, Actual: 50 }],
   });
-  assert.deepEqual(res.billing[0], { name: 'A', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', status: 'Not started' });
+  assert.deepEqual(res.billing[0], { name: 'A', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
   assert.equal(res.revenue[0].period, '2026-11');
   assert.equal(res.revenue[0].status, 'At risk');
   assert.equal(res.revenue[1].status, 'Recognized');
@@ -133,4 +133,17 @@ test('normalizeState makes ids safe and keeps next above every id', () => {
 
 test('escapeInlineScript', () => {
   assert.equal(C.escapeInlineScript('a</script>b</SCRIPT'), 'a<\\/script>b<\\/SCRIPT');
+});
+
+test('owner emails are validated and default to the delivery manager', () => {
+  assert.equal(C.emailOrBlank(' a.b@co.com '), 'a.b@co.com');
+  assert.equal(C.emailOrBlank('not an email'), '');
+  assert.equal(C.emailOrBlank(null), '');
+  const res = C.parseFinancials(
+    { billing: [{ Milestone: 'M1', Amount: 10, 'Owner email': 'x@co.com' }, { Milestone: 'M2', Amount: 5, Email: 'bad' }], revenue: null },
+    { defaultOwnerEmail: 'dm@co.com' },
+  );
+  assert.deepEqual(res.billing.map((b) => b.ownerEmail), ['x@co.com', 'dm@co.com']);
+  const acts = C.parseActions([{ Action: 'Do it', 'Owner email': 'o@co.com' }]);
+  assert.equal((acts.items || acts)[0].ownerEmail, 'o@co.com');
 });
