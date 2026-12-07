@@ -131,8 +131,28 @@ test('normalizeState makes ids safe and keeps next above every id', () => {
   assert.equal(s.rev, 4);
 });
 
-test('escapeInlineScript', () => {
-  assert.equal(C.escapeInlineScript('a</script>b</SCRIPT'), 'a<\\/script>b<\\/SCRIPT');
+test('parseNumber handles accounting negatives, signs before currency and leading decimals', () => {
+  assert.equal(C.parseNumber('$(5,000)'), -5000);
+  assert.equal(C.parseNumber('(5,000) USD'), -5000);
+  assert.equal(C.parseNumber('-Rs. 5000'), -5000);
+  assert.equal(C.parseNumber('Rs. -5000'), -5000);
+  assert.equal(C.parseNumber('$.50'), 0.5);
+  assert.equal(C.parseNumber('Rs. 5000'), 5000);
+  assert.equal(C.parseNumber('(5,000)'), -5000);
+  assert.equal(C.parseNumber('1.234,56'), 1234.56);
+});
+
+test('parseDate rejects calendar-invalid dates', () => {
+  assert.equal(C.parseDate('2026-02-30'), null);
+  assert.equal(C.parseDate('2026-13-01'), null);
+  assert.ok(C.parseDate('2028-02-29'));
+});
+
+test('billingDelays ignores invoiced rows and odd milestone names', () => {
+  const old = [{ name: 'toString', forecast: '2026-12-01', status: 'Not started' }, { name: 'B', forecast: '2026-12-01', status: 'Not started' }];
+  const now = [{ name: 'toString', forecast: '2026-12-10', status: 'Not started' }, { name: 'B', forecast: '2026-12-10', status: 'Invoiced' }];
+  const d = C.billingDelays(old, now);
+  assert.deepEqual(d.map((x) => x.item), ['toString']);
 });
 
 test('owner emails are validated and default to the delivery manager', () => {

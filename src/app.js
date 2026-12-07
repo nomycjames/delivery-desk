@@ -250,10 +250,11 @@
     const rows = S[e].filter((r) => r.pid === pid);
     const cols = SCHEMA[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
-    const head = cols.map((c) => `<th>${esc(c.l)}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
-    const body = rows.map((r) => `<tr>${cols.map((c) => `<td data-l="${esc(c.l)}">${c.c ? c.c(r) : ro ? readOnlyCell(r, c) : inputCell(e, r, c)}</td>`).join('')}`
-      + `<td data-l="">${ro ? '' : `<button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}" aria-label="Delete row">Delete</button>`}</td></tr>`).join('')
-      || `<tr><td class="empty" colspan="${cols.length + 1}">Nothing yet.</td></tr>`;
+    const num = (c) => (ro && c.t === 'num' ? ' class="n"' : '');
+    const head = cols.map((c) => `<th${num(c)}>${esc(c.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Actions</span></th>');
+    const body = rows.map((r) => `<tr>${cols.map((c) => `<td data-l="${esc(c.l)}"${num(c)}>${c.c ? c.c(r) : ro ? readOnlyCell(r, c) : inputCell(e, r, c)}</td>`).join('')}`
+      + (ro ? '' : `<td data-l=""><button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}" aria-label="Delete row">Delete</button></td>`) + '</tr>').join('')
+      || `<tr><td class="empty" colspan="${cols.length + (ro ? 0 : 1)}">Nothing yet.</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
       : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${esc(ADD_LABEL[e])}</button></p>`;
@@ -305,10 +306,11 @@
       + fg(st.gap, moneyShort(st.gap), 'revenue below plan')
       + fg(st.msLate, String(st.msLate), `milestones late of ${st.msOpen} open`)
       + fg(st.actOver, String(st.actOver), `overdue actions of ${st.actOpen} open`)
-      + fg(false, st.delDays + 'd', `total delay logged (${st.delN} entries)`)
+      + fg(false, st.delDays + 'd', `total delay logged (${plural(st.delN, 'entry', 'entries')})`)
       + '</div>';
   }
 
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
   const healthClass = (h) => (h === 'Red' ? 'p-bad' : h === 'Amber' ? 'p-amb' : 'p-ok');
 
   function portfolio() {
@@ -332,7 +334,7 @@
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td></tr>`;
     }).join('');
-    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}: ${shown.length} projects · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
       + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${figs(st)}`
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>`
       + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>Manager</th><th>Health</th><th>Billing slipped</th><th>Revenue gap</th><th>Overdue actions</th><th>High risks</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="8">No projects of this type.</td></tr>'}</tbody></table></div></section>`;
@@ -397,7 +399,7 @@
   function delaysView() {
     const D = S.delays.filter((d) => proj(d.pid));
     const total = D.reduce((s, d) => s + C.delayDays(d), 0);
-    const by = {};
+    const by = Object.create(null);
     for (const d of D) {
       const r = d.reason || 'Not set';
       by[r] = by[r] || { n: 0, days: 0, val: 0 };
@@ -416,7 +418,7 @@
         + `<td class="n" data-l="Value at risk">${d.impact ? esc(money(d.impact)) : '–'}</td><td data-l="Recovery action">${esc(d.recovery) || '–'}</td></tr>`;
     }).join('');
     const value = D.reduce((s, d) => s + (+d.impact || 0), 0);
-    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${D.length} delay entries across ${new Set(D.map((d) => d.pid)).size} projects · ${esc(money(value))} value at risk</p></div></div>`
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(value))} value at risk</p></div></div>`
       + `<section class="pnl"><h2>Days of delay by root cause</h2><div class="bars">${bars || '<p class="empty">Nothing yet.</p>'}</div></section>`
       + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Value at risk</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="8">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
   }
@@ -460,7 +462,7 @@
     const digests = S.projects.map((p) => {
       const lines = [];
       for (const b of S.billing.filter((x) => x.pid === p.id && billSlip(x) > 0)) lines.push(`Billing slip: ${b.name} moved ${billSlip(b)} days (${money(b.amount)})`);
-      for (const r of S.revenue.filter((x) => x.pid === p.id && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
+      for (const r of S.revenue.filter((x) => x.pid === p.id && x.status !== 'Recognized' && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
       return lines.length ? { p, lines, to: who(p.dmEmail, p.dm) } : null;
     }).filter(Boolean);
     const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><b>${esc(r.subject)}</b><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
@@ -495,8 +497,9 @@
   }
 
   function render() {
-    const h = location.hash.slice(1) || 'portfolio';
+    let h = location.hash.slice(1) || 'portfolio';
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
+    if (!p && h !== 'reminders' && h !== 'delays') h = 'portfolio'; // unknown or deleted project: show the portfolio
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
     nav.innerHTML = navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders')
       + `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${S.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
@@ -519,12 +522,24 @@
   }
 
   // Re-render after the browser has moved focus (a change event fires before focus moves on Tab).
-  let renderQueued = false;
+  // While a mouse button or finger is down, wait for it to lift: re-rendering mid-click would remove the button
+  // being clicked, and the browser would then never send the click.
+  let renderQueued = false, pressing = false, renderAfterPress = false;
   function queueRender() {
+    if (pressing) { renderAfterPress = true; return; }
     if (renderQueued) return;
     renderQueued = true;
     setTimeout(() => { renderQueued = false; rerender(); }, 0);
   }
+  document.addEventListener('pointerdown', () => { pressing = true; }, true);
+  const pressEnded = () => {
+    if (!pressing) return;
+    pressing = false;
+    // The click event follows pointerup in the same task, so a zero-delay render runs after it.
+    if (renderAfterPress) { renderAfterPress = false; queueRender(); }
+  };
+  document.addEventListener('pointerup', pressEnded, true);
+  document.addEventListener('pointercancel', pressEnded, true);
 
   const typing = () => {
     const a = document.activeElement;
@@ -545,11 +560,12 @@
     if (prev) {
       if (daysBetween(prev.from, newVal) > 0) { prev.to = newVal; return `Updated the delay for “${r.name}” to ${daysBetween(prev.from, newVal)} days.`; }
       S.delays = S.delays.filter((d) => d !== prev);
+      if (kind === 'Milestone' && r.status === 'Delayed' && prev.prevStatus) r.status = prev.prevStatus;
       return `“${r.name}” is back on its earlier date, so its delay entry was removed.`;
     }
     if (daysBetween(oldVal, newVal) <= 0) return '';
     S.delays.push({ id: nextId(), pid: r.pid, srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
-      impact: +r.amount || 0, owner: r.owner || '', recovery: '', logged: today });
+      impact: +r.amount || 0, owner: r.owner || '', recovery: '', logged: today, prevStatus: r.status });
     if (kind === 'Milestone' && r.status !== 'Complete') r.status = 'Delayed';
     return `Logged a ${daysBetween(oldVal, newVal)}-day delay for “${r.name}” in the delay tracker.`;
   }
@@ -570,12 +586,11 @@
 
   /* ---------- Excel reading ---------- */
 
-  // Newest first; the older copies are only fallbacks until SheetJS 0.20.3 is fetched (see build.py).
-  // The CDN copy is pinned with Subresource Integrity, so a changed file is refused by the browser.
+  // The offline build inlines SheetJS, so this only runs from src/ or the online preview. Both sources are
+  // SheetJS 0.20.3; the CDN copy is pinned with Subresource Integrity, so a changed file is refused.
   const SHEETJS_FILES = [
     { src: 'vendor/xlsx-0.20.3.full.min.js' },
-    { src: 'vendor/xlsx-0.18.5.full.min.js' },
-    { src: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', integrity: 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw' },
+    { src: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js', integrity: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT' },
   ];
   function loadScript(file) {
     return new Promise((resolve, reject) => {
@@ -662,6 +677,7 @@
   let wsRev = 0;            // revision of the data file we last loaded or wrote
   let wsSaved = '';
   let dirty = false;        // local edits not yet written
+  let editSeq = 0;          // bumped on every edit, so a save only clears `dirty` for the edits it wrote
   let writeTimer = null;
   let pendingWS = null;     // remembered folder waiting for permission
   const srcErr = {};
@@ -703,6 +719,7 @@
   }
 
   function scheduleWrite() {
+    editSeq++;
     dirty = true;
     clearTimeout(writeTimer);
     writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, SAVE_DEBOUNCE_MS);
@@ -736,11 +753,21 @@
       }
       S.wsId = S.wsId || (current && current.wsId) || newWsId();
       S.rev = wsRev + 1;
+      const seq = editSeq;
+      const text = JSON.stringify(S);
       const fh = await dir.getFileHandle(DATA_FILE, { create: true });
       const w = await fh.createWritable();
-      await w.write(JSON.stringify(S));
-      await w.close();
-      wsRev = S.rev; dirty = false; wsSaved = clock();
+      try {
+        await w.write(text);
+        await w.close();
+      } catch (e) {
+        await w.abort().catch(() => {});
+        throw e;
+      }
+      wsRev = S.rev; wsSaved = clock();
+      // An edit made while the file was being written is still unsaved: keep it dirty so the next write picks it up.
+      if (editSeq === seq) dirty = false;
+      else if (!writeTimer) writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, SAVE_DEBOUNCE_MS);
       hdr();
     } catch (e) {
       say('Could not save to the workspace folder (' + e.message + '). Retrying shortly.');
@@ -786,7 +813,7 @@
   async function syncSources() {
     if (!WS) return;
     let changed = false;
-    const setErr = (id, msg) => { if (srcErr[id] !== msg) { changed = true; if (msg) srcErr[id] = msg; else delete srcErr[id]; } };
+    const setErr = (id, msg) => { if ((srcErr[id] || '') !== msg) { changed = true; if (msg) srcErr[id] = msg; else delete srcErr[id]; } };
     for (const p of S.projects) {
       if (!p.srcRel && !p.srcLocal) continue;
       try {
@@ -813,7 +840,7 @@
   }
 
   async function pickFin(pid) {
-    const p = proj(pid), msg = document.getElementById('finmsg');
+    const msg = document.getElementById('finmsg');
     let fh;
     try {
       [fh] = await window.showOpenFilePicker({
@@ -828,14 +855,19 @@
       return;
     }
     await locked(async () => {
+      // Look the project up again: another manager's save may have replaced the data while the picker was open.
+      const p = proj(pid);
+      if (!WS || !p) return;
       try {
         const rel = await WS.resolve(fh);
+        const f = await fh.getFile();
+        // Read the workbook first, so a file that fails to parse never becomes the project's link.
+        const note = await importFin(f, pid);
         if (rel) { p.srcRel = rel.join('/'); p.srcLocal = false; }
         else { p.srcRel = ''; p.srcLocal = true; await kvSet(handleKey(pid), fh); }
         p.src = ''; p.srcFile = fh.name;
-        const f = await fh.getFile();
-        pendingToast = await importFin(f, pid);
         p.srcMod = f.lastModified;
+        pendingToast = note;
         delete srcErr[pid];
         save();
       } catch (e) {
@@ -846,12 +878,15 @@
   }
 
   async function readFin(pid) {
-    const p = proj(pid);
+    const start = proj(pid);
+    if (!start) return;
     try {
-      const fh = await srcHandle(p);
+      const fh = await srcHandle(start);
       if (!fh) throw new Error('This file was linked on another laptop. Select Change file to choose it here.');
       if (fh.requestPermission && (await fh.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission to read the file was not given');
       await locked(async () => {
+        const p = proj(pid); // the data may have been reloaded while the permission prompt was open
+        if (!WS || !p) return;
         const f = await fh.getFile();
         pendingToast = await importFin(f, pid);
         p.srcMod = f.lastModified;
@@ -859,6 +894,7 @@
         save();
       });
     } catch (e) {
+      const p = proj(pid) || start;
       srcErr[pid] = e.name === 'NotFoundError' ? `Can’t find ${p.srcRel || p.srcFile}.` : e.message;
     }
     queueRender();
@@ -959,6 +995,8 @@
       if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
       const id = Number(d.delp);
       for (const k of C.COLLECTIONS) S[k] = S[k].filter((x) => (k === 'projects' ? x.id : x.pid) !== id);
+      delete srcErr[id];
+      idb('readwrite', (st) => st.delete(handleKey(id))).catch(() => {});
       save(); location.hash = 'portfolio'; return;
     }
     if (d.srcsave) {

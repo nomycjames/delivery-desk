@@ -52,7 +52,7 @@ python3 build.py --fetch        # download SheetJS 0.20.3, pin its checksum, bui
 python3 build.py                # rebuild dist/ once SheetJS 0.20.3 is in src/vendor/
 ```
 
-The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`. Newer SheetJS versions are published only on cdn.sheetjs.com, not npm. If `python3 build.py --fetch` gets HTTP 403, download the file with curl into `src/vendor/` and run `python3 build.py --fetch` again to pin and build. The 0.18.5 copy stays only as a fallback for the online preview. It has known issues (CVE-2023-30533, CVE-2024-22363), and the build refuses it unless `--allow-old-sheetjs` is passed.
+The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`. Newer SheetJS versions are published only on cdn.sheetjs.com, not npm. If `python3 build.py --fetch` gets HTTP 403, download the file with curl into `src/vendor/` and run `python3 build.py --fetch` again to pin and build. The older 0.18.5 release (the last on npm) has known issues (CVE-2023-30533, CVE-2024-22363) and is not used.
 
 ## Known limits
 

@@ -19,3 +19,18 @@ Each finding from `CODE_REVIEW.md` and what changed. File references are to the 
 | 13 | Readability, tests, IndexedDB connections | Fixed | The code is split into readable `core.js` and `app.js`. `tests/core.test.js` has 14 Node tests covering dates, numbers, parsing, delays, rules and state. Each IndexedDB call closes its connection. |
 
 Browser checks (headless Chrome, simulated folder pickers) covered: focus after Tab, delay coalescing, empty due dates, cleared numbers, demo import, blocked `javascript:` links, reset confirmation, a new empty workspace, relative-path linking, first-save-wins conflicts, flushing on folder switch, picking up a changed workbook, and ignoring an older one.
+
+## Follow-up review (comment on PR 2, reviewed at `4f7c2f3`)
+
+| # | Finding | Status | What changed |
+|---|---------|--------|--------------|
+| 1 | Edit lost when made while a save is finishing | Fixed | Each edit bumps `editSeq`. A save only clears `dirty` if no edit arrived while it was writing; otherwise another write is queued. A failed write calls `abort()` on the stream. |
+| 2 | 20 s check re-renders when nothing changed | Fixed | `setErr` compares `(srcErr[id] \|\| '')`, so a clean pass changes nothing. |
+| 3 | Stale project across `await`; link set before the workbook is read | Fixed | `pickFin` and `readFin` look the project up again inside the lock. `pickFin` reads the workbook first and only then stores the link, so a bad file is never linked. |
+| 4 | Click lost right after editing a field | Fixed | While a pointer is down, re-rendering waits for `pointerup` (or `pointercancel`), so the click reaches its button. |
+| 5 | Recognized months stay in the revenue slip digest | Fixed | The digest skips `Recognized` months. The revenue table and KPIs still show the variance. The Power Automate guide uses the same rule. |
+| 6 | `billingDelays`, `parseNumber`, `parseDate` edge cases | Fixed | Invoiced or paid rows log no delay. Grouping uses `Map` / `Object.create(null)`. `$(5,000)`, `(5,000) USD`, `-Rs. 5000` and `$.50` parse correctly. Calendar-invalid dates such as `2026-02-30` return `null`. |
+| 7 | SheetJS 0.18.5 still vendored | Fixed | Removed from `src/vendor/`, `SHA256SUMS` and `build.py` (`--allow-old-sheetjs` is gone). The online-preview fallback now loads 0.20.3 from cdn.sheetjs.com with an SRI hash. |
+| 8 | Dead code and polish | Fixed | Unused `escapeInlineScript` removed. Read-only tables drop the empty Actions column and right-align amounts. Undoing a same-day milestone move restores its earlier status. Deleting a project clears its error and stored file handle. Counts read "1 project" / "1 delay entry". An unknown project link shows Portfolio as active. PR 1 can be closed once this merges. |
+
+Tests: 17 Node tests pass. Browser checks added for a click right after an edit, an unreadable workbook not being linked, an edit made during a slow save being written, and no re-render on an unchanged 20 s check.

@@ -45,7 +45,9 @@
     const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || '').trim());
     if (!m) return null;
     const d = new Date(+m[1], +m[2] - 1, +m[3]);
-    return isNaN(d) ? null : d;
+    // Reject calendar-invalid dates such as 2026-02-30 instead of rolling them over.
+    if (isNaN(d) || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) return null;
+    return d;
   }
 
   const isDate = (s) => parseDate(s) !== null;
@@ -124,9 +126,15 @@
     let s = String(v == null ? '' : v).trim();
     if (!s) return 0;
     let neg = false;
-    if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
-    s = s.replace(/^[^\d-]+/, ''); // drop a currency prefix such as "Rs. " or "$"
-    if (s.startsWith('-')) { neg = !neg; s = s.slice(1); }
+    // Accounting negatives: "(5,000)", "$(5,000)", "(5,000) USD".
+    const paren = /^([^\d(]*)\((.*)\)(.*)$/.exec(s);
+    if (paren) { neg = true; s = (paren[1] + paren[2] + paren[3]).trim(); }
+    // A minus sign anywhere before the first digit, e.g. "-5000", "-Rs. 5000", "Rs. -5000".
+    const leadM = /^[^\d]*?(?=[\d.,]*\d)/.exec(s);
+    if (!leadM) return 0;
+    const lead = leadM[0];
+    if (lead.includes('-')) neg = !neg;
+    s = s.slice(lead.length).replace(/^[.,](?=\d)/, '0.'); // keep a leading decimal point ("$.50")
     s = s.replace(/[^\d.,]/g, '');
     if (!/\d/.test(s)) return 0;
     const dots = (s.match(/\./g) || []).length, commas = (s.match(/,/g) || []).length;
@@ -337,16 +345,21 @@
    * Rows are matched by name and by occurrence, so two rows with the same name are compared in order.
    */
   function billingDelays(oldRows, newRows, info) {
-    const seen = {};
-    const byName = {};
-    for (const r of oldRows) (byName[norm(r.name)] = byName[norm(r.name)] || []).push(r);
+    const seen = new Map();
+    const byName = new Map();
+    for (const r of oldRows) {
+      const k = norm(r.name);
+      if (!byName.has(k)) byName.set(k, []);
+      byName.get(k).push(r);
+    }
     const out = [];
     for (const r of newRows) {
       const k = norm(r.name);
-      const i = (seen[k] = (seen[k] || 0) + 1) - 1;
-      const prev = (byName[k] || [])[i];
+      const i = seen.get(k) || 0;
+      seen.set(k, i + 1);
+      const prev = (byName.get(k) || [])[i];
       if (!prev || !isDate(prev.forecast) || !isDate(r.forecast)) continue;
-      if (r.actual || !isOpenBilling(prev)) continue;
+      if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
       if (daysBetween(prev.forecast, r.forecast) > 0) {
         out.push({ kind: 'Billing', item: r.name, from: prev.forecast, to: r.forecast, reason: 'Not set',
           detail: info && info.file ? 'Forecast moved in ' + info.file : '', impact: r.amount || 0, owner: r.owner || '', recovery: '' });
@@ -455,15 +468,12 @@
     return s;
   }
 
-  /** Escape "</script" so inlined JavaScript can't close its own script tag. */
-  const escapeInlineScript = (js) => js.replace(/<\/(script)/gi, '<\\/$1');
-
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
     isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, escapeInlineScript,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
   };
 });

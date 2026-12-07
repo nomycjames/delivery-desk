@@ -5,8 +5,8 @@
                                 # saved in src/vendor/), pin its checksum, then build
     python3 build.py            # build with the SheetJS 0.20.3 file already in src/vendor/
 
-SheetJS 0.18.5 (the last version on npm) has known security issues (CVE-2023-30533, CVE-2024-22363),
-so the build refuses it unless --allow-old-sheetjs is passed.
+Only SheetJS 0.20.3 is used: 0.18.5, the last version on npm, has known security issues
+(CVE-2023-30533, CVE-2024-22363).
 Every vendor file is checked against src/vendor/SHA256SUMS before it is inlined.
 """
 import argparse
@@ -22,7 +22,6 @@ VENDOR = SRC / 'vendor'
 DIST = ROOT / 'dist'
 SUMS_FILE = VENDOR / 'SHA256SUMS'
 CURRENT = '0.20.3'
-OLD = '0.18.5'
 FETCH_URL = f'https://cdn.sheetjs.com/xlsx-{CURRENT}/package/dist/xlsx.full.min.js'
 
 
@@ -101,15 +100,12 @@ def script_tag(js, label):
     return f'<script>/* {label} */\n{safe}\n</script>'
 
 
-def build(allow_old):
+def build():
     for f in (SRC / 'index.html', SRC / 'core.js', SRC / 'app.js'):
         if not f.exists():
             fail(f'missing {f.relative_to(ROOT)}')
     if vendor_file(CURRENT).exists():
         version = CURRENT
-    elif allow_old and vendor_file(OLD).exists():
-        version = OLD
-        print(f'WARNING: building with SheetJS {OLD}, which has known security issues. Run: python3 build.py --fetch')
     else:
         fail(f'src/vendor/{vendor_file(CURRENT).name} is missing. Run: python3 build.py --fetch')
     sheetjs = load_vendor(version)
@@ -133,11 +129,10 @@ def build(allow_old):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--fetch', action='store_true', help=f'download SheetJS {CURRENT} into src/vendor/ before building')
-    ap.add_argument('--allow-old-sheetjs', action='store_true', help=f'build with SheetJS {OLD} when {CURRENT} is not in src/vendor/')
     args = ap.parse_args()
     if args.fetch:
         fetch()
-    build(args.allow_old_sheetjs)
+    build()
 
 
 if __name__ == '__main__':
