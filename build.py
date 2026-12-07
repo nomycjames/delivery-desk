@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build dist/Delivery Desk.html, a single offline file, from src/.
 
-    python3 build.py --fetch    # download SheetJS 0.20.3 from cdn.sheetjs.com, pin its checksum, then build
+    python3 build.py --fetch    # download SheetJS 0.20.3 from cdn.sheetjs.com (or use one already
+                                # saved in src/vendor/), pin its checksum, then build
     python3 build.py            # build with the SheetJS 0.20.3 file already in src/vendor/
 
 SheetJS 0.18.5 (the last version on npm) has known security issues (CVE-2023-30533, CVE-2024-22363),
@@ -47,23 +48,40 @@ def pinned_sums():
     return sums
 
 
-def fetch():
-    target = vendor_file(CURRENT)
-    print(f'Downloading SheetJS {CURRENT} from {FETCH_URL}')
-    with urllib.request.urlopen(FETCH_URL, timeout=60) as r:
-        data = r.read()
+def check_and_pin(target, data):
     if not data.startswith(b'/*! xlsx.js') or CURRENT.encode() not in data:
-        fail('the download does not look like SheetJS ' + CURRENT)
+        fail(f'{target.name} does not look like SheetJS {CURRENT}')
     digest = sha256(data)
     sums = pinned_sums()
-    if target.name in sums and sums[target.name] != digest:
-        fail(f'checksum mismatch: src/vendor/SHA256SUMS has {sums[target.name]}, the download is {digest}')
+    if target.name in sums:
+        if sums[target.name] != digest:
+            fail(f'checksum mismatch: src/vendor/SHA256SUMS has {sums[target.name]}, the file is {digest}')
+        return
+    with SUMS_FILE.open('a') as f:
+        f.write(f'{digest}  {target.name}\n')
+    print(f'Pinned {target.name} in src/vendor/SHA256SUMS: {digest}')
+
+
+def fetch():
+    target = vendor_file(CURRENT)
     VENDOR.mkdir(exist_ok=True)
+    if target.exists():
+        # Already downloaded by hand (for example with curl): just check and pin it.
+        print(f'Using the existing {target.relative_to(ROOT)}')
+        check_and_pin(target, target.read_bytes())
+        return
+    print(f'Downloading SheetJS {CURRENT} from {FETCH_URL}')
+    # The CDN refuses Python's default User-Agent, so identify as curl, which it accepts.
+    req = urllib.request.Request(FETCH_URL, headers={'User-Agent': 'curl/8.7.1', 'Accept': '*/*'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+    except Exception as e:  # noqa: BLE001 - show a usable next step for any network error
+        fail(f'download failed ({e}). Download it by hand instead:\n'
+             f'  curl -fL -o "{target.relative_to(ROOT)}" {FETCH_URL}\n'
+             f'then run: python3 build.py --fetch')
+    check_and_pin(target, data)
     target.write_bytes(data)
-    if target.name not in sums:
-        with SUMS_FILE.open('a') as f:
-            f.write(f'{digest}  {target.name}\n')
-        print(f'Pinned {target.name} in src/vendor/SHA256SUMS: {digest}')
 
 
 def load_vendor(version):
