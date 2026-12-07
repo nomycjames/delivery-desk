@@ -188,3 +188,16 @@ test('accounts are validated and audit lines parsed safely', () => {
   assert.equal(C.parseAudit(lines).length, 1);
   assert.equal(C.auditCsv([{ at: 't', name: 'n', user: 'u', action: 'a', project: 'p', detail: '=HYPERLINK("x")' }]).split('\r\n')[1], 't,n,u,a,p,"\'=HYPERLINK(""x"")"');
 });
+
+test('billingVsRevenue compares billed share with recognized share', () => {
+  const v = C.billingVsRevenue(
+    [{ amount: 100, actual: '2026-11-01' }, { amount: 100, status: 'Paid' }, { amount: 200, status: 'Not started' }],
+    [{ planned: 100, actual: 90 }, { planned: 100, forecast: 80, status: 'Recognized' }, { planned: 200, forecast: 200 }],
+  );
+  assert.equal(v.billPct, 50);
+  assert.equal(v.revPct, 42.5);
+  assert.equal(v.variance, 7.5);
+  assert.equal(v.level, 'amb');
+  assert.equal(v.unearned, 30);
+  assert.equal(C.billingVsRevenue([], []).variance, null);
+});

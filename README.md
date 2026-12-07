@@ -34,6 +34,14 @@ Billing milestones can also be uploaded once from Excel, for projects that have 
 
 Action items can be uploaded from any Excel or CSV sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
 
+## Reporting and search
+
+- **Billing vs revenue**: on the portfolio and each project, the share of billing invoiced against the share of planned revenue recognized. The variance (billing % minus revenue %) is amber at 5 points and red at 10.
+- **Summary**: pick a project (or all) and any of Billing, Revenue, Action item register and Delay tracker. **Copy for email** puts formatted tables on the clipboard for Outlook; **Print** prints only the summary.
+- **Export to Excel**: Action items, Risks, Delay tracker (with a Change history sheet) and Customer stakeholders, per project; all delays from the Delays page; and filtered search results.
+- **Search**: action items across projects filtered by owner, project, status and keyword, or a keyword search across every part of one project or all of them.
+- **Customer stakeholders**: name, designation, email, contact number and time zone, with their local time.
+
 ## Sign-in and audit log
 
 Everyone signs in with their work email and a PIN or password. The first person in a workspace creates the first account; others choose **Create your account**. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.

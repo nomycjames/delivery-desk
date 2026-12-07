@@ -423,6 +423,29 @@
     return Math.max(0, planned - (Number(r.forecast) || 0));
   }
 
+  /**
+   * Billing completed versus revenue recognized, as percentages of their totals.
+   * Billed = amount of billing items that are invoiced or paid. Recognized = actual revenue, or the forecast for a
+   * month marked Recognized without an actual. variance = billPct - revPct (percentage points): positive means
+   * billing is ahead of revenue (billed, not yet earned); negative means revenue is ahead (earned, not yet billed).
+   */
+  function billingVsRevenue(billing, revenue) {
+    const num = (v) => (isBlank(v) ? 0 : Number(v) || 0);
+    let billTotal = 0, billed = 0, revTotal = 0, recognized = 0;
+    for (const b of billing || []) { billTotal += num(b.amount); if (!isOpenBilling(b)) billed += num(b.amount); }
+    for (const r of revenue || []) {
+      revTotal += num(r.planned);
+      recognized += !isBlank(r.actual) ? num(r.actual) : r.status === 'Recognized' ? num(r.forecast) : 0;
+    }
+    const billPct = billTotal > 0 ? (billed / billTotal) * 100 : null;
+    const revPct = revTotal > 0 ? (recognized / revTotal) * 100 : null;
+    const variance = billPct != null && revPct != null ? billPct - revPct : null;
+    const abs = variance == null ? 0 : Math.abs(variance);
+    return { billTotal, billed, billPct, revTotal, recognized, revPct, variance,
+      unbilled: Math.max(0, recognized - billed), unearned: Math.max(0, billed - recognized),
+      level: variance == null ? '' : abs >= 10 ? 'bad' : abs >= 5 ? 'amb' : 'ok' };
+  }
+
   /** Days of delay recorded in a delay entry, or 0 when its dates are missing. */
   function delayDays(d) {
     const n = daysBetween(d.from, d.to);
@@ -462,9 +485,9 @@
 
   /* ---------- state ---------- */
 
-  const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays'];
+  const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts'];
 
-  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], users: [], next: 1, rev: 0 });
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], users: [], next: 1, rev: 0 });
 
   /* ---------- sign-in accounts and audit log ---------- */
 
@@ -548,7 +571,7 @@
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
-    isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
   };

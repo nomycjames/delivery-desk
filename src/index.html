@@ -61,6 +61,13 @@ td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
 .tl{color:var(--blue);background:transparent;border:0;padding:4px 0;min-height:32px;text-decoration:underline;font-weight:600;white-space:nowrap}
 .authbox{max-width:30em;margin:24px auto}.auth{display:grid;gap:12px}.auth input{width:100%}
 .auditf{align-items:end}.auditf label{display:grid;gap:4px;font-weight:600}
+.bvr-bad{border-left:4px solid var(--acc)}.bvr-amb{border-left:4px solid var(--amb)}.bvr-ok{border-left:4px solid var(--ok)}
+.bvr .bars{display:grid;gap:8px}
+.chk{display:flex;gap:6px;align-items:center;font-weight:600;min-height:44px}
+.hits{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}.hits li{border-bottom:1px solid var(--line);padding-bottom:6px}
+mark{background:#ffe27a;color:#111;border-radius:2px}
+#sumdoc{background:#fff;color:#111}
+@media print{header,nav,.noprint,#toast{display:none!important}body{background:#fff}main>*:not(.printable){display:none!important}.printable{border:0!important;box-shadow:none!important;padding:0!important}}
 .reset{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.reset input{max-width:12em}
 tr.hist td{background:var(--bg);padding:4px 10px 10px}.hlist{margin:0;padding:0;list-style:none;display:grid;gap:3px}
 td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
