@@ -74,7 +74,7 @@ The **Handover** tab holds each project's handover checklist, with a progress ba
 
 ## Customer view
 
-For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks and delays marked **Shared with customer**. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
+For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
 
 ## Exports
 
