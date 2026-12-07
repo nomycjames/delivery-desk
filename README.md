@@ -32,20 +32,46 @@ Dates can be real Excel dates, `YYYY-MM-DD` or `YYYY-MM` text. Amounts can use f
 
 Billing milestones can also be uploaded once from Excel, for projects that have no linked workbook. The upload uses the sheet named Billing, or else the first sheet, with the same columns as above. A row whose milestone name matches an existing one updates only the columns the sheet has, and a later forecast date is logged in the delay tracker. New names are added, and rows not in the sheet are kept. Projects with a linked workbook take billing from that file instead.
 
-Action items can be uploaded from any Excel or CSV sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
+Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Urgency, Owner organization, Responsible group, Responsible resource, Resource email, Created, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes.
+
+## Projects, people and health
+
+- Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
+- **Health** is changed only through **Update health**, which needs a comment. Every update is kept, newest first, in the project's **Health history** with its date, time and who made it.
+- **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab.
+
+## Action items
+
+Columns: action, type, severity, urgency, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **responsible resource** and email, created, due date, status, and **customer view** (Internal only, or Shared with customer).
+
+Statuses: New, Work in progress, Cancelled, Duplicate, Closed, Invalid, On hold. New, Work in progress and On hold count as open. Only New and Work in progress go late and get reminders. Older data is converted on load (Open → New, In progress → Work in progress, Done → Closed).
+
+## Customer view
+
+For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks and delays marked **Shared with customer**. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
+
+## Exports
+
+Each table's **Export** button exports what is on the page: the rows you ticked, or all rows shown when none are ticked (in customer view, only the shared rows, without internal columns). Choose **Download to this PC**, or **Save to SharePoint folder**.
+
+A page opened from a file on the PC cannot sign in to SharePoint, so it cannot upload there directly. **Save to SharePoint folder** writes the file into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it. In a shared workspace that is the `Exports` subfolder of the workspace folder; under **Settings** you can rename it, choose a different synced folder on your laptop, and add the SharePoint folder link that the tool offers to open after each export.
+
+## Look
+
+Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. The tab or sidebar item under the pointer is highlighted. Surfaces turn solid when the system asks for reduced transparency.
 
 ## Reporting and search
 
 - **Billing vs revenue**: on the portfolio and each project, the share of billing invoiced against the share of planned revenue recognized. The variance (billing % minus revenue %) is amber at 5 points and red at 10.
 - **Summary**: pick a project (or all) and any of Billing, Revenue, Action item register and Delay tracker. **Copy for email** puts formatted tables on the clipboard for Outlook; **Print** prints only the summary.
-- **Export to Excel**: Action items, Risks, Delay tracker (with a Change history sheet) and Customer stakeholders, per project; all delays from the Delays page; and filtered search results.
+- **Export to Excel**: Action items, Risks, Delay tracker (with a Change history sheet) and Customer stakeholders, per project; all delays from the Delays page; and filtered search results. See Exports above.
 - **Search**: action items across projects filtered by owner, project, status and keyword, or a keyword search across every part of one project or all of them.
 - **Customer stakeholders**: name, designation, email, contact number and time zone, with their local time.
 
 ## Screens and editing
 
-- **Sidebar:** views (Portfolio, Delays, Reminders, Search, Summary, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to give tables more room. On a phone it becomes a top bar with a project picker; ☰ opens the menu.
-- **Project page:** four headline cards (billing at risk, revenue vs billing, delivery and delays, actions and risks), then five tabs: Overview, Financials, Delivery, Actions & risks, and Stakeholders & details. A red badge on a tab counts what needs attention there.
+- **Sidebar:** views (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to give tables more room. On a phone it becomes a top bar with a project picker; ☰ opens the menu.
+- **Project page:** four headline cards (billing at risk, revenue vs billing, delivery and delays, actions and risks), then five tabs: Overview (health, billing vs revenue, overdue actions, high risks, runways), Financials, Delivery, Actions & risks, and Details & setup. A red badge on a tab counts what needs attention there.
 - **Tables** show formatted values (currency, dates) that wrap rather than scroll. Status stays editable in the row, and delays keep **Reset forecast** and **History** in the row. To edit anything else, click the row or **Edit**: a side drawer opens with every field. **+ Add** opens the drawer for the new row. Delete is at the bottom of the drawer. Esc or **Done** closes it.
 - **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes).
 
@@ -85,7 +111,8 @@ The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`
 
 ## Known limits
 
-- Reminder emails are previewed in the app but not sent. Sending them is planned as a Power Automate flow that reads `delivery-desk-data.json`.
+- Reminder emails are previewed in the app but sent by a Power Automate flow that reads `delivery-desk-data.json`. Its action filter must use the statuses New and Work in progress.
+- Exports reach SharePoint through OneDrive sync, not a direct upload.
 - Edits are not merged: when two people save at the same moment, the second person redoes their edit.
 
 SheetJS Community Edition is used under the Apache 2.0 licence.
