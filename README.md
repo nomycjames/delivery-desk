@@ -60,7 +60,20 @@ A page opened from a file on the PC cannot sign in to SharePoint, so it cannot u
 
 ## Look
 
-Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. The tab or sidebar item under the pointer is highlighted. Surfaces turn solid when the system asks for reduced transparency.
+The default look is light and compact: a grey sidebar, flat white sections, dense rows and small status pills. Status comes right after the item name. Tables are split into collapsible groups, each with a header showing its count, how many are done and how many are late:
+
+| Table | Grouped by |
+| --- | --- |
+| Portfolio | Project type |
+| Delivery milestones | Phase |
+| Action items | Responsible group |
+| Risks | Status |
+| Billing | To bill / invoiced and paid |
+| Delay tracker | Area |
+
+Folded groups are remembered in the browser. The tab or sidebar item under the pointer is highlighted.
+
+**Settings → Look** switches, per browser, to the Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. Surfaces turn solid when the system asks for reduced transparency.
 
 ## Reporting and search
 

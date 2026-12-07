@@ -206,58 +206,105 @@ label{font-size:12.5px;color:var(--mut);display:block}
 .err{color:var(--acc)}
 main:focus{outline:none}
 
+/* ===== Default look: light and compact =====
+   Flat white surfaces, a light grey sidebar, small status pills, compact rows, and collapsible groups with counts.
+   The Liquid Glass look below applies only when chosen in Settings (html data-look="glass"). */
+:root{--bg:light-dark(#fff,#0f141c);--side:light-dark(#f6f7f9,#151b26);--line:light-dark(#e5e7eb,#283142);--panel:light-dark(#fff,#121925);--solid:var(--panel);
+ --glass-line:var(--line);--glass-strong:light-dark(#fff,#1b2333);--glass-hi:transparent;--sw:220px}
+body{font-size:13.5px;line-height:1.45}
+h1{font-size:clamp(19px,2vw,22px)}h2{font-size:14.5px;margin-bottom:8px}
+.top{padding:10px 8px}.brand{font-size:15px}.brand::before{width:20px;height:20px;border-radius:5px}
+nav a{min-height:30px;padding:4px 10px;font-size:13.5px;border-radius:6px}
+nav a:hover{background:light-dark(#e9ecf1,#212a3a);color:var(--ink)}
+nav a.on{background:light-dark(#e6ecfb,#1d2a4b);color:var(--pri)}
+nav .navh{padding:12px 10px 3px;font-size:11px}
+main{padding:14px clamp(12px,2vw,24px) 48px}
+.head{margin-bottom:12px}.sub{margin-top:3px}
+.pnl{border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.figs{gap:10px;margin-bottom:12px}.fg{border-radius:8px;padding:9px 12px}.fg b{font-size:18px;margin:2px 0 1px}.fg em{font-size:11.5px}.fg span{font-size:12.5px}
+th{font-size:12px;padding:6px 8px}
+td{padding:4px 8px;font-size:13.5px}
+.pill{font-size:11.5px;padding:0 8px;line-height:19px;border-radius:5px}
+.p-mut,.st-grey{background:transparent!important;box-shadow:inset 0 0 0 1px light-dark(#cbd2dc,#3b4558)}
+select.st{min-height:22px;font-size:12px;padding:1px 22px 1px 8px;border-radius:5px;background-position:right 7px center!important}
+.kv{margin:0}
+button{font-size:13px;min-height:32px;padding:5px 12px;border-radius:6px}
+button.x{min-height:28px;padding:2px 9px}
+.btnlink{min-height:32px;padding:4px 11px;font-size:13px;border-radius:6px}
+.upb{min-height:32px;padding:5px 12px;font-size:13px}
+input,select,textarea{font-size:13.5px;min-height:30px;padding:4px 8px;border-radius:5px}
+.tabs{margin-bottom:12px}
+.tab{padding:6px 12px;min-height:34px;border-radius:6px 6px 0 0;transition:background .12s,color .12s}
+.tab:hover{background:light-dark(#eef1f6,#1e2636);color:var(--ink)}
+.tab.on:hover{color:var(--pri)}
+.mini li{padding:5px 0;font-size:13.5px}
+.xmenu summary{border-radius:6px;min-height:30px;font-size:13px}
+.xm{border-radius:8px}
+.fchip{min-height:26px;font-size:12.5px}
+/* collapsible group headers with counts */
+tr.gh td{background:transparent!important;padding:12px 4px 3px;border-bottom:1.5px solid color-mix(in srgb,var(--pri) 55%,transparent);position:static!important}
+tr.gh:hover td{background:transparent!important}
+.ghb{display:inline-flex;gap:8px;align-items:center;border:0;background:none;box-shadow:none;padding:1px 4px;min-height:26px;font-weight:650;font-size:13.5px;color:var(--ink);border-radius:5px}
+.ghb:hover{background:light-dark(#eef1f6,#1e2636);border:0}
+.ghb .chev{display:inline-block;width:7px;height:7px;border:solid var(--mut);border-width:0 1.6px 1.6px 0;transform:rotate(45deg) translate(-2px,-1px);transition:transform .12s}
+.ghb[aria-expanded=false] .chev{transform:rotate(-45deg)}
+.ghn{color:var(--mut);font-weight:500;font-size:12.5px}
+.ghb .pill{line-height:17px;font-size:11px}
+tr.grp td{padding:0!important}
+td select.st{width:auto}
+.ghb:focus:not(:focus-visible){background:none}
 /* ===== Liquid Glass layer =====
    Translucent, blurred surfaces over a soft colour field, rounded corners and light inner highlights.
    Falls back to solid surfaces when the browser can't blur or the person asks for reduced transparency. */
-:root{--line:light-dark(rgba(15,23,42,.10),rgba(255,255,255,.10));
+:root[data-look=glass]{--line:light-dark(rgba(15,23,42,.10),rgba(255,255,255,.10));
  --glass:light-dark(rgba(255,255,255,.60),rgba(22,31,52,.58));--glass-strong:light-dark(rgba(255,255,255,.88),rgba(20,28,46,.92));
  --glass-hi:light-dark(rgba(255,255,255,.9),rgba(255,255,255,.10));--glass-line:light-dark(rgba(255,255,255,.80),rgba(255,255,255,.09));
  --glass-shadow:light-dark(0 10px 30px rgba(30,41,90,.10),0 10px 30px rgba(0,0,0,.35));--blur:blur(22px) saturate(170%);
  --panel:light-dark(rgba(255,255,255,.72),rgba(30,41,64,.6));--solid:light-dark(#f7f9fd,#172036);--r:18px}
-body{background:radial-gradient(1100px 700px at 6% -8%,light-dark(#c7d2fe,#1e1b4b) 0,transparent 60%),radial-gradient(900px 620px at 100% 0%,light-dark(#fbcfe8,#3b0d2e) 0,transparent 55%),
+:root[data-look=glass] body{background:radial-gradient(1100px 700px at 6% -8%,light-dark(#c7d2fe,#1e1b4b) 0,transparent 60%),radial-gradient(900px 620px at 100% 0%,light-dark(#fbcfe8,#3b0d2e) 0,transparent 55%),
  radial-gradient(1000px 760px at 55% 112%,light-dark(#bae6fd,#082f49) 0,transparent 60%),light-dark(#eef1f8,#0b1120);background-attachment:fixed}
-.pnl,.fg,.top,.tabs,.drawer,.banner,#toast,.xm{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
-.pnl,.fg{background:var(--glass);border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.pnl{border-radius:var(--r);padding:18px 20px}.fg{border-radius:16px}
-.fg.bad{border-left:1px solid var(--glass-line);box-shadow:inset 3px 0 0 var(--s-red),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.fg.amb{border-left:1px solid var(--glass-line);box-shadow:inset 3px 0 0 var(--s-orange),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.bvr{border-left:1px solid var(--glass-line)}.bvr-bad{box-shadow:inset 4px 0 0 var(--s-red),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.bvr-amb{box-shadow:inset 4px 0 0 var(--s-orange),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}.bvr-ok{box-shadow:inset 4px 0 0 var(--s-green),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.top{background:var(--glass);border-right:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-@media(min-width:901px){.top{inset:12px auto 12px 12px;border-radius:22px;border:1px solid var(--glass-line)}main{margin-left:calc(var(--sw) + 24px)}body.navmin main{margin-left:80px}}
-.brand::before{border-radius:8px;background:linear-gradient(135deg,#818cf8,#4338ca 55%,#db2777);box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
-nav a{border-radius:10px;transition:background .15s,color .15s}
-nav a:hover{background:color-mix(in srgb,var(--pri) 12%,transparent);color:var(--pri)}
-nav a.on{background:var(--glass-strong);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.10)}
+:root[data-look=glass] .pnl,:root[data-look=glass] .fg,:root[data-look=glass] .top,:root[data-look=glass] .tabs,:root[data-look=glass] .drawer,:root[data-look=glass] .banner,:root[data-look=glass] #toast,:root[data-look=glass] .xm{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+:root[data-look=glass] .pnl,:root[data-look=glass] .fg{background:var(--glass);border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .pnl{border-radius:var(--r);padding:18px 20px}:root[data-look=glass] .fg{border-radius:16px}
+:root[data-look=glass] .fg.bad{border-left:1px solid var(--glass-line);box-shadow:inset 3px 0 0 var(--s-red),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .fg.amb{border-left:1px solid var(--glass-line);box-shadow:inset 3px 0 0 var(--s-orange),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .bvr{border-left:1px solid var(--glass-line)}:root[data-look=glass] .bvr-bad{box-shadow:inset 4px 0 0 var(--s-red),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .bvr-amb{box-shadow:inset 4px 0 0 var(--s-orange),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}:root[data-look=glass] .bvr-ok{box-shadow:inset 4px 0 0 var(--s-green),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .top{background:var(--glass);border-right:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+@media(min-width:901px){:root[data-look=glass] .top{inset:12px auto 12px 12px;border-radius:22px;border:1px solid var(--glass-line)}:root[data-look=glass] main{margin-left:calc(var(--sw) + 24px)}:root[data-look=glass] body.navmin main{margin-left:80px}}
+:root[data-look=glass] .brand::before{border-radius:8px;background:linear-gradient(135deg,#818cf8,#4338ca 55%,#db2777);box-shadow:inset 0 1px 0 rgba(255,255,255,.5)}
+:root[data-look=glass] nav a{border-radius:10px;transition:background .15s,color .15s}
+:root[data-look=glass] nav a:hover{background:color-mix(in srgb,var(--pri) 12%,transparent);color:var(--pri)}
+:root[data-look=glass] nav a.on{background:var(--glass-strong);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.10)}
 /* tabs: a glass segmented control; the tab under the pointer lights up */
-.tabs{display:flex;width:fit-content;max-width:100%;gap:4px;padding:4px;border:1px solid var(--glass-line);border-radius:14px;background:var(--glass);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-.tab{border:0;border-radius:10px;padding:7px 14px;min-height:36px;color:var(--mut);transition:background .15s,color .15s,box-shadow .15s}
-.tab:hover{background:color-mix(in srgb,var(--pri) 14%,transparent);color:var(--pri);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 30%,transparent)}
-.tab.on{background:var(--glass-strong);color:var(--pri);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.14)}
-.tab.on:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 35%,transparent),0 1px 4px rgba(15,23,42,.14)}
-button{border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi);transition:background .15s,border-color .15s}
-button:hover{background:light-dark(rgba(255,255,255,.92),rgba(255,255,255,.12));border-color:color-mix(in srgb,var(--pri) 45%,transparent)}
-button.pri{background:linear-gradient(180deg,#5b51e0,#4338ca);border-color:#4338ca;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 14px rgba(67,56,202,.28)}
-button.pri:hover{background:linear-gradient(180deg,#6359ea,#3f34c0)}
-button.ic,button.tl,#menu{box-shadow:none;background:transparent}
-.btnlink{border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi);cursor:pointer}
-.btnlink:hover{background:light-dark(rgba(255,255,255,.92),rgba(255,255,255,.12))}
-.upb{border-radius:12px;background:linear-gradient(180deg,#5b51e0,#4338ca)}
-input,select,textarea{border-radius:10px;background:light-dark(rgba(255,255,255,.75),rgba(15,23,42,.45));border-color:var(--line)}
-.scroll{background:none}
-table.ed td:first-child,table.ed th:first-child{background:var(--solid)}
-tbody tr:hover td,table.ed tbody tr:hover td:first-child{background:color-mix(in srgb,var(--pri) 7%,var(--solid))}
-tbody tr:hover td{background:color-mix(in srgb,var(--pri) 6%,transparent)}
-.pill,select.st{box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
-.drawer{background:var(--glass-strong);border-left:1px solid var(--glass-line);border-radius:22px 0 0 22px}
-.scrim{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
-#toast{background:rgba(15,23,42,.82);border:1px solid rgba(255,255,255,.12);border-radius:14px}
-#toast a{color:#c7d2fe;font-weight:600}
-.banner{border-radius:14px;background:color-mix(in srgb,var(--t-orange) 80%,transparent);border:1px solid var(--glass-line)}
-.chip{background:var(--glass-strong)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--glass:light-dark(#fff,#161e2e);--glass-strong:light-dark(#fff,#1b2436)}}
-@media(prefers-reduced-transparency:reduce){:root{--glass:light-dark(#fff,#161e2e);--glass-strong:light-dark(#fff,#1b2436);--panel:light-dark(#fff,#1b2436)}*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
-@media(prefers-reduced-motion:reduce){.tab,nav a,button{transition:none}}
+:root[data-look=glass] .tabs{display:flex;width:fit-content;max-width:100%;gap:4px;padding:4px;border:1px solid var(--glass-line);border-radius:14px;background:var(--glass);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .tab{border:0;border-radius:10px;padding:7px 14px;min-height:36px;color:var(--mut);transition:background .15s,color .15s,box-shadow .15s}
+:root[data-look=glass] .tab:hover{background:color-mix(in srgb,var(--pri) 14%,transparent);color:var(--pri);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 30%,transparent)}
+:root[data-look=glass] .tab.on{background:var(--glass-strong);color:var(--pri);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.14)}
+:root[data-look=glass] .tab.on:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pri) 35%,transparent),0 1px 4px rgba(15,23,42,.14)}
+:root[data-look=glass] button{border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi);transition:background .15s,border-color .15s}
+:root[data-look=glass] button:hover{background:light-dark(rgba(255,255,255,.92),rgba(255,255,255,.12));border-color:color-mix(in srgb,var(--pri) 45%,transparent)}
+:root[data-look=glass] button.pri{background:linear-gradient(180deg,#5b51e0,#4338ca);border-color:#4338ca;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 14px rgba(67,56,202,.28)}
+:root[data-look=glass] button.pri:hover{background:linear-gradient(180deg,#6359ea,#3f34c0)}
+:root[data-look=glass] button.ic,:root[data-look=glass] button.tl,:root[data-look=glass] #menu{box-shadow:none;background:transparent}
+:root[data-look=glass] .btnlink{border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi);cursor:pointer}
+:root[data-look=glass] .btnlink:hover{background:light-dark(rgba(255,255,255,.92),rgba(255,255,255,.12))}
+:root[data-look=glass] .upb{border-radius:12px;background:linear-gradient(180deg,#5b51e0,#4338ca)}
+:root[data-look=glass] input,:root[data-look=glass] select,:root[data-look=glass] textarea{border-radius:10px;background:light-dark(rgba(255,255,255,.75),rgba(15,23,42,.45));border-color:var(--line)}
+:root[data-look=glass] .scroll{background:none}
+:root[data-look=glass] table.ed td:first-child,:root[data-look=glass] table.ed th:first-child{background:var(--solid)}
+:root[data-look=glass] tbody tr:hover td,:root[data-look=glass] table.ed tbody tr:hover td:first-child{background:color-mix(in srgb,var(--pri) 7%,var(--solid))}
+:root[data-look=glass] tbody tr:hover td{background:color-mix(in srgb,var(--pri) 6%,transparent)}
+:root[data-look=glass] .pill,:root[data-look=glass] select.st{box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+:root[data-look=glass] .drawer{background:var(--glass-strong);border-left:1px solid var(--glass-line);border-radius:22px 0 0 22px}
+:root[data-look=glass] .scrim{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+:root[data-look=glass] #toast{background:rgba(15,23,42,.82);border:1px solid rgba(255,255,255,.12);border-radius:14px}
+:root[data-look=glass] #toast a{color:#c7d2fe;font-weight:600}
+:root[data-look=glass] .banner{border-radius:14px;background:color-mix(in srgb,var(--t-orange) 80%,transparent);border:1px solid var(--glass-line)}
+:root[data-look=glass] .chip{background:var(--glass-strong)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root[data-look=glass]{--glass:light-dark(#fff,#161e2e);--glass-strong:light-dark(#fff,#1b2436)}}
+@media(prefers-reduced-transparency:reduce){:root[data-look=glass]{--glass:light-dark(#fff,#161e2e);--glass-strong:light-dark(#fff,#1b2436);--panel:light-dark(#fff,#1b2436)}:root[data-look=glass] *{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
+@media(prefers-reduced-motion:reduce){:root[data-look=glass] .tab,:root[data-look=glass] nav a,:root[data-look=glass] button{transition:none}}
 /* new pieces */
 .shtag{display:inline-block;font-size:11px;font-weight:600;padding:0 7px;border-radius:99px;background:var(--t-blue);color:var(--f-blue);vertical-align:1px;white-space:nowrap}
 .cs i{font-style:normal;opacity:.8}
