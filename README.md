@@ -50,6 +50,28 @@ Owner organization and responsible group are separate columns. Above each projec
 
 Statuses: New, Work in progress, Cancelled, Duplicate, Closed, Invalid, On hold. New, Work in progress and On hold count as open. Only New and Work in progress go late and get reminders. Older data is converted on load (Open → New, In progress → Work in progress, Done → Closed).
 
+## Activities and versions
+
+The **Activities & versions** tab of each project has two parts.
+
+- **Activity tracker:** the work on each system (installation, configuration, testing, upgrades and so on), with owner, start, end and status. Rows are grouped by system, and each group header shows how many are done and how many are late. The systems are set per project under **Details & setup → Systems**, one per line, for example Lab, Staging, Production or DR. New projects start with Lab, Staging and Production. Activities can be marked **Shared with customer** and then show in customer view.
+- **Versions and upgrades:** the current version of each component on each system, taken from its latest upgrade. **History** opens every upgrade of that component in place. **Log upgrade** records the next one, with the from-version filled in. **Full upgrade history** lists every upgrade, newest first. **Export** writes an Excel file with two sheets: Current versions and Upgrade history. Versions never show in customer view.
+
+## Invoicing
+
+When an open billing milestone is due within the reminder window (7 days by default; **Settings → Invoice email**), the project page shows an amber bar listing it, and the top bar shows **N invoices due**. Nothing blocks the page.
+
+- **Create invoice email** opens a window filled from the invoice template. You can edit the To, CC, subject and message, then choose **Open in Outlook** (it starts a new email in your mail app), **Copy email**, or **Mark invoiced** (sets the status to Invoiced and the invoiced date to today).
+- **Remind me later** hides the bar until you open Delivery Desk in a new browser tab.
+- Billing rows also have an **Invoice** button.
+- The template, the default recipients and the reminder window are set in **Settings → Invoice email**. The template uses these placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}.
+- Each project can set its customer PO number and its own recipients under **Details & setup → Invoicing**.
+- For a project whose billing comes from a linked Excel file, mark the milestone invoiced in that file.
+
+## Sales to operations handover
+
+The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. The checklist can be exported to Excel.
+
 ## Customer view
 
 For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks and delays marked **Shared with customer**. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
