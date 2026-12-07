@@ -102,7 +102,10 @@
       [4, 'Milestone', 'Wave 1 stores live', 30, 37, 'Third party', 'Hardware vendor shipping delay', 95000, 'Second supplier for pilot spares', -1],
     ].map(([pid, kind, item, a, b, reason, detail, impact, recovery, l]) => ({
       id: i++, pid, kind, item, from: t(a), to: t(b), reason, detail, impact, owner: dm(pid), recovery, logged: t(l),
+      history: [{ at: t(l), what: 'Logged automatically', from: t(a), to: t(b), note: 'Forecast moved' }],
     }));
+    D[2].history[0].to = t(39);
+    D[2].history.push({ at: t(-1), what: 'Forecast reset', from: t(39), to: t(46), note: 'Two more waves after the change request' });
     const K = [
       [2, 'Slow customer approvals are blocking billing', 'Billing', 'High', 'High', 'Weekly sponsor call; escalate through account lead', 'R. Chen', 'Open'],
       [1, 'UAT test data arriving late', 'Revenue', 'Medium', 'High', 'Use masked production extract as fallback', 'A. Patel', 'Mitigating'],
@@ -128,6 +131,12 @@
   const inType = (pid) => { const p = proj(pid); return !!p && (ptype === 'All' || p.ptype === ptype); };
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
+  const stamp = () => today + ' ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const historyOf = (d) => (Array.isArray(d.history) ? d.history : (d.history = []));
+  /** Add a delay entry, logged today, with the first line of its change history. */
+  function addDelay(pid, d, what, note) {
+    S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d, { history: [{ at: stamp(), what, from: d.from, to: d.to, note: note || '' }] }));
+  }
 
   function save() {
     if (WS) { scheduleWrite(); return; }
@@ -209,8 +218,8 @@
       { k: 'status', l: 'Status', o: O.riskStatus },
     ],
     delays: [
-      { k: 'kind', l: 'Area', o: O.delayArea }, { k: 'item', l: 'What slipped' }, { k: 'from', l: 'Was due', t: 'date' },
-      { k: 'to', l: 'Now due', t: 'date' },
+      { k: 'kind', l: 'Area', o: O.delayArea }, { k: 'item', l: 'What slipped' }, { k: 'from', l: 'Original forecast', t: 'date' },
+      { k: 'to', l: 'Current forecast', t: 'date' },
       { l: 'Delay', c: (d) => (C.isDate(d.from) && C.isDate(d.to) ? pill(C.delayDays(d) > 0 ? 'p-bad' : 'p-ok', `${daysBetween(d.from, d.to)} days`) : '') },
       { k: 'reason', l: 'Root cause', o: O.delayReason }, { k: 'detail', l: 'Detail' }, { k: 'impact', l: 'Value at risk', t: 'num' },
       { k: 'owner', l: 'Owner' }, { k: 'recovery', l: 'Recovery action' }, { k: 'logged', l: 'Logged', t: 'date' },
@@ -223,7 +232,8 @@
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'Open' }),
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open' }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
-    delays: () => ({ kind: 'Milestone', item: '', from: today, to: t(7), reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today }),
+    delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today,
+      history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.' }] }),
   };
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay' };
 
@@ -244,6 +254,56 @@
     if (c.t === 'num') return esc(money(v));
     if (c.t === 'date') return esc(fmtDate(v));
     return esc(v);
+  }
+
+  const openHistory = new Set();   // delay ids whose history is expanded (this browser only)
+  const resetOpen = new Set();     // delay ids showing the reset-forecast form
+  const fmtAt = (a) => { a = String(a || ''); return C.isDate(a.slice(0, 10)) ? fmtDate(a.slice(0, 10)) + (a.length > 10 ? ',' + a.slice(10) : '') : a; };
+  const histVal = (v) => (C.isDate(v) ? fmtDate(v) : v === '' || v == null ? '–' : typeof v === 'number' ? String(v) : v);
+
+  /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
+  function delayTable(pid) {
+    const rows = S.delays.filter((d) => d.pid === pid);
+    const cols = SCHEMA.delays;
+    const col = (k) => cols.find((c) => c.k === k);
+    const span = 12;
+    const body = rows.map((d) => {
+      const id = esc(d.id), h = historyOf(d);
+      const n = C.isDate(d.from) && C.isDate(d.to) ? daysBetween(d.from, d.to) : NaN;
+      const delay = isFinite(n) ? pill(n > 0 ? 'p-bad' : 'p-ok', `${n} day${Math.abs(n) === 1 ? '' : 's'}`) : '<span class="sub">Enter the original forecast</span>';
+      const fc = resetOpen.has(d.id)
+        ? `<div class="reset"><input type="date" id="rs-date-${id}" aria-label="New forecast" value="${esc(d.to || today)}"><input id="rs-note-${id}" aria-label="Reason for the change" placeholder="Why it moved (optional)">`
+          + `<button class="pri" data-rssave="${id}">Save</button>${C.isDate(d.from) ? `<button data-rsorig="${id}">Back to original</button>` : ''}<button class="x" data-rscancel="${id}">Cancel</button></div>`
+        : `${esc(C.isDate(d.to) ? fmtDate(d.to) : '–')}<br><button class="tl" data-rsopen="${id}">Reset forecast</button>`;
+      const hist = openHistory.has(d.id)
+        ? `<tr class="hist"><td colspan="${span}"><ul class="hlist">${h.slice().reverse().map((x) => `<li><span class="sub">${esc(fmtAt(x.at))}</span> <b>${esc(x.what || '')}</b>`
+          + `${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? ` <span class="sub">· ${esc(x.note)}</span>` : ''}</li>`).join('') || '<li class="sub">No changes recorded.</li>'}</ul></td></tr>`
+        : '';
+      return `<tr><td data-l="Area">${inputCell('delays', d, col('kind'))}</td><td data-l="What slipped">${inputCell('delays', d, col('item'))}</td>`
+        + `<td data-l="Original forecast">${inputCell('delays', d, col('from'))}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}</td>`
+        + `<td data-l="Root cause">${inputCell('delays', d, col('reason'))}</td><td data-l="Detail">${inputCell('delays', d, col('detail'))}</td>`
+        + `<td data-l="Value at risk">${inputCell('delays', d, col('impact'))}</td><td data-l="Owner">${inputCell('delays', d, col('owner'))}</td>`
+        + `<td data-l="Recovery action">${inputCell('delays', d, col('recovery'))}</td><td data-l="Logged">${esc(fmtDate(d.logged))}</td>`
+        + `<td data-l=""><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide' : 'History'} (${h.length})</button> `
+        + `<button class="x" data-del="delays" data-id="${id}" aria-label="Delete delay">Delete</button></td></tr>${hist}`;
+    }).join('') || `<tr><td class="empty" colspan="${span}">Nothing yet.</td></tr>`;
+    const head = ['Area', 'What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause', 'Detail', 'Value at risk', 'Owner', 'Recovery action', 'Logged']
+      .map((l) => `<th>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
+    return `<div class="scroll"><table class="stack"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+      + `<p><button data-add="delays" data-pid="${esc(pid)}">+ Add delay</button></p>`;
+  }
+
+  /** Move a delay's current forecast, record it, and move the milestone or billing row it came from too. */
+  function resetForecast(d, to, note) {
+    if (!C.isDate(to) || to === d.to) return '';
+    historyOf(d).push({ at: stamp(), what: 'Forecast reset', from: d.to, to, note: note || '' });
+    d.to = to;
+    const src = d.srcId && (d.kind === 'Milestone' ? S.milestones : d.kind === 'Billing' ? S.billing : []).find((x) => x.id === d.srcId && x.pid === d.pid);
+    if (src && !(d.kind === 'Billing' && linked(proj(d.pid)))) {
+      src.forecast = to;
+      return `Forecast reset. “${src.name}” now shows ${fmtDate(to)} too.`;
+    }
+    return 'Forecast reset.';
   }
 
   function editTable(e, pid) {
@@ -389,7 +449,7 @@
       + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`
       + `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xl" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tpl">Copy column headers</button></div></div><p id="xlmsg" class="sub" role="status"></p>${editTable('actions', p.id)}</section>`
       + `<section class="pnl" id="s-risks"><h2>Risks</h2>${editTable('risks', p.id)}</section>`
-      + `<section class="pnl" id="s-delays"><h2>Delay tracker</h2><p class="sub" style="margin-top:0">Moving an open milestone or billing forecast date later adds an entry here automatically. Fill in the root cause and recovery action.</p>${editTable('delays', p.id)}</section>`
+      + `<section class="pnl" id="s-delays"><h2>Delay tracker</h2><p class="sub" style="margin-top:0">Moving an open milestone or billing forecast date later adds an entry here automatically. To add one yourself, select + Add delay: it is logged today, you enter the original forecast, and the delay is worked out from the current forecast. Use Reset forecast when the date moves again. Every change is kept in the entry’s history.</p>${delayTable(p.id)}</section>`
       + `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}`
       + `${select('health', 'Health', O.health)}${select('ptype', 'Project type', O.projectType, 'Choose…')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
       + `${field('value', 'Contract value', 'number')}${field('funding', 'Delivery funding', 'number')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}</div>`
@@ -490,7 +550,7 @@
     if (el.id) return '#' + CSS.escape(el.id);
     const d = el.dataset || {};
     if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
-    for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit']) {
+    for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen']) {
       if (d[a] != null) return `[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
     }
     return null;
@@ -558,14 +618,16 @@
     if (!wasOpen || !C.isDate(oldVal) || !C.isDate(newVal)) return '';
     const prev = S.delays.find((d) => d.pid === r.pid && d.kind === kind && d.srcId === r.id && d.logged === today && d.reason === 'Not set' && d.to === oldVal);
     if (prev) {
-      if (daysBetween(prev.from, newVal) > 0) { prev.to = newVal; return `Updated the delay for “${r.name}” to ${daysBetween(prev.from, newVal)} days.`; }
+      if (daysBetween(prev.from, newVal) > 0) {
+        historyOf(prev).push({ at: stamp(), what: 'Forecast moved', from: prev.to, to: newVal, note: `${kind} forecast edited` });
+        prev.to = newVal; return `Updated the delay for “${r.name}” to ${daysBetween(prev.from, newVal)} days.`; }
       S.delays = S.delays.filter((d) => d !== prev);
       if (kind === 'Milestone' && r.status === 'Delayed' && prev.prevStatus) r.status = prev.prevStatus;
       return `“${r.name}” is back on its earlier date, so its delay entry was removed.`;
     }
     if (daysBetween(oldVal, newVal) <= 0) return '';
-    S.delays.push({ id: nextId(), pid: r.pid, srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
-      impact: +r.amount || 0, owner: r.owner || '', recovery: '', logged: today, prevStatus: r.status });
+    addDelay(r.pid, { srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
+      impact: +r.amount || 0, owner: r.owner || '', recovery: '', prevStatus: r.status }, 'Logged automatically', `${kind} forecast moved later`);
     if (kind === 'Milestone' && r.status !== 'Complete') r.status = 'Delayed';
     return `Logged a ${daysBetween(oldVal, newVal)}-day delay for “${r.name}” in the delay tracker.`;
   }
@@ -576,6 +638,10 @@
     if (!r) return;
     const old = r[k];
     r[k] = el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+    if (coll === 'delays' && String(old == null ? '' : old) !== String(r[k])) {
+      const col = SCHEMA.delays.find((c) => c.k === k);
+      historyOf(r).push({ at: stamp(), what: (col ? col.l : k) + ' changed', from: old == null ? '' : old, to: r[k] });
+    }
     if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
       const msg = logForecastMove(coll === 'billing' ? 'Billing' : 'Milestone', r, old, r[k]);
       if (msg) pendingToast = msg;
@@ -645,7 +711,7 @@
       S.revenue = S.revenue.filter((r) => r.pid !== pid).concat(parsed.revenue.map((r) => Object.assign({ id: nextId(), pid }, r)));
       notes.push(`${parsed.revenue.length} revenue months`);
     }
-    for (const d of delays) S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d));
+    for (const d of delays) addDelay(pid, d, 'Logged automatically', 'Forecast moved in ' + file.name);
     p.srcFile = file.name;
     p.srcRead = fmtDate(today) + ', ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     save();
@@ -679,7 +745,7 @@
         if (prev) { Object.assign(prev, row); updated++; }
         else { S.billing.push(Object.assign({ id: nextId(), pid }, row)); added++; }
       }
-      for (const d of delays) S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d));
+      for (const d of delays) addDelay(pid, d, 'Logged automatically', 'Forecast moved in ' + file.name);
       save();
       pendingToast = `Billing from ${file.name}: ${added} added, ${updated} updated`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '')
@@ -1020,6 +1086,20 @@
     if (d.pt) { ptype = d.pt; rerender(); return; }
     if (d.pickfin) { pickFin(Number(d.pickfin)); return; }
     if (d.readfin) { readFin(Number(d.readfin)); return; }
+    if (d.hist) { const id = Number(d.hist); if (openHistory.has(id)) openHistory.delete(id); else openHistory.add(id); rerender(); return; }
+    if (d.rsopen) { resetOpen.add(Number(d.rsopen)); rerender(); const i = document.getElementById('rs-date-' + d.rsopen); if (i) i.focus(); return; }
+    if (d.rscancel) { resetOpen.delete(Number(d.rscancel)); rerender(); return; }
+    if (d.rssave || d.rsorig) {
+      const id = Number(d.rssave || d.rsorig), r = S.delays.find((x) => x.id === id);
+      if (!r) return;
+      const note = (document.getElementById('rs-note-' + id) || {}).value || '';
+      const to = d.rsorig ? r.from : (document.getElementById('rs-date-' + id) || {}).value;
+      if (!C.isDate(to)) { say('Choose a date for the new forecast.'); return; }
+      const msg = resetForecast(r, to, note || (d.rsorig ? 'Back to the original forecast' : ''));
+      resetOpen.delete(id);
+      if (msg) { pendingToast = msg; save(); }
+      rerender(); return;
+    }
     if (d.add) {
       const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';

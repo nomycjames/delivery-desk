@@ -34,6 +34,10 @@ Billing milestones can also be uploaded once from Excel, for projects that have 
 
 Action items can be uploaded from any Excel or CSV sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
 
+## Delay tracker
+
+Moving an open milestone or billing forecast later logs a delay automatically. **+ Add delay** logs one by hand: the Logged date is today, you enter the original forecast, and the delay is calculated against the current forecast (today until you reset it). **Reset forecast** records a new date, or goes back to the original, and also moves the milestone or billing row the delay came from. Every change to an entry is kept in its history, shown with **History**.
+
 ## Project layout
 
 | Path | What it is |
