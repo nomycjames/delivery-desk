@@ -183,7 +183,7 @@
     level: ['High', 'Medium', 'Low'],
     riskStatus: ['Open', 'Mitigating', 'Closed'],
     delayArea: ['Milestone', 'Billing', 'Revenue', 'Action', 'Other'],
-    delayReason: ['Not set', 'Customer dependency', 'Internal resourcing', 'Scope change', 'Technical', 'Third party', 'Commercial / approvals'],
+    delayReason: ['Not set', 'Customer', 'Delayed delivery by R&D', 'Scope change', 'Third party', 'Resourcing', 'Requirement gap', 'Commercials / approvals'],
     projectType: ['POC', 'CC/Manual', 'Ratable'],
     health: ['Green', 'Amber', 'Red'],
     activityType: ['Installation', 'Configuration', 'Integration', 'Testing', 'Upgrade', 'Migration', 'Maintenance', 'Support', 'Other'],
@@ -243,7 +243,14 @@
     'Recognized': ['recognized', 'recognised', 'booked'],
     'Customer': ['customer', 'client', 'external'],
     'Internal': ['internal', 'us', 'ours', 'vendor'],
+    'Delayed delivery by R&D': ['rd', 'randd', 'rnd', 'technical', 'engineering', 'product', 'development', 'delayeddelivery'],
+    'Resourcing': ['resourcing', 'resources', 'internalresourcing', 'staffing'],
+    'Third party': ['thirdparty', '3rdparty', 'vendor', 'supplier', 'partner'],
+    'Commercials / approvals': ['commercialapprovals', 'commercial', 'commercials', 'approvals', 'approval'],
+    'Requirement gap': ['requirementgap', 'requirements', 'requirement', 'gap'],
   };
+  /** Root causes renamed in December 2026. */
+  const LEGACY_REASON = { 'Customer dependency': 'Customer', 'Internal resourcing': 'Resourcing', 'Technical': 'Delayed delivery by R&D', 'Commercial / approvals': 'Commercials / approvals' };
 
   /** Map a free-text value onto one of opts, or return def. Never returns a value outside opts. */
   function pick(v, opts, def) {
@@ -282,8 +289,8 @@
     urgency: ['urgency', 'priority', 'urgent'],
     org: ['ownerorganization', 'ownerorganisation', 'ownerorg', 'organization', 'organisation', 'org', 'company'],
     group: ['responsiblegroup', 'group', 'team', 'responsibleteam'],
-    owner: ['responsibleresource', 'resource', 'owner', 'assignedto', 'assignee', 'responsible', 'actionowner'],
-    ownerEmail: ['owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail', 'resourceemail'],
+    owner: ['owners', 'owner', 'responsibleresource', 'resource', 'assignedto', 'assignee', 'responsible', 'actionowner'],
+    ownerEmail: ['owneremails', 'owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail', 'resourceemail'],
     side: ['side', 'party', 'customerinternal', 'ownedby'],
     share: ['customerview', 'visibility', 'shared', 'sharewithcustomer', 'customervisible', 'customerfacing', 'share'],
     created: ['created', 'createddate', 'creationdate', 'dateraised', 'raised', 'raisedon', 'opened', 'dateopened', 'datecreated'],
@@ -325,6 +332,194 @@
 
   /** A trimmed email address, or '' when the value doesn't look like one. */
   const emailOrBlank = (v) => { const e = String(v == null ? '' : v).trim(); return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : ''; };
+  /** Several addresses typed with ; , or spaces, kept valid and joined with "; ". */
+  const emailList = (v) => String(v == null ? '' : v).split(/[;,\s]+/).map(emailOrBlank).filter((e, i, a) => e && a.indexOf(e) === i).join('; ');
+  /** Several owners typed with ; or , (names can hold spaces). */
+  const ownerList = (v) => String(v == null ? '' : v).split(/[;,]/).map((x) => x.trim()).filter(Boolean);
+
+  /* ---------- Microsoft Project plan (Excel export) ---------- */
+  const PLAN_HEADERS = {
+    name: ['name', 'taskname', 'task', 'milestone', 'title'],
+    start: ['start', 'startdate'],
+    finish: ['finish', 'finishdate', 'end', 'enddate', 'forecast'],
+    baseline: ['baselinefinish', 'baseline', 'baselineenddate', 'plannedfinish', 'planned'],
+    actual: ['actualfinish', 'actual', 'actualenddate'],
+    pct: ['complete', 'percentcomplete', 'pctcomplete', 'percentagecomplete'],
+    milestone: ['milestone', 'ismilestone'],
+    summary: ['summary', 'issummary'],
+    outline: ['outlinelevel', 'level', 'outline'],
+    duration: ['duration'],
+  };
+  /**
+   * Read milestones from Microsoft Project's Excel export (File > Export > Excel, or Save As .xlsx).
+   * Rows flagged Milestone = Yes (or with zero duration when there is no Milestone column) become milestones; the nearest
+   * summary task above names the phase. Planned = Baseline Finish (or Finish), forecast = Finish, actual = Actual Finish.
+   */
+  function parsePlan(rows, opts) {
+    opts = opts || {};
+    const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
+    const m = mapRows(rows, PLAN_HEADERS);
+    if (!m.fields.has('name') || !m.fields.has('finish')) throw new Error('Expected the Name and Finish columns from a Microsoft Project export');
+    const yes = (v) => /^(yes|y|true|1)$/i.test(String(v == null ? '' : v).trim());
+    const zeroDur = (v) => /^0(\.0+)?\s*(d|day|days|edays|w|wks|h|hrs|mo|mons)?\??$/i.test(String(v == null ? '' : v).trim());
+    const phases = []; // phases[level] = summary task name
+    const out = [];
+    for (const o of m.rows) {
+      const name = String(o.name == null ? '' : o.name).trim();
+      if (!name) continue;
+      const level = Number(o.outline) || 1;
+      if (m.fields.has('summary') ? yes(o.summary) : false) { phases[level] = name; phases.length = level + 1; continue; }
+      const isMs = m.fields.has('milestone') ? yes(o.milestone) : m.fields.has('duration') ? zeroDur(o.duration) : true;
+      if (!isMs) continue;
+      const finish = toISODate(o.finish, dateOpts), base = toISODate(o.baseline, dateOpts), act = toISODate(o.actual, dateOpts);
+      const pct = parseNumber(String(o.pct == null ? '' : o.pct).replace('%', ''));
+      const done = !!act || pct === 100;
+      let phase = '';
+      for (let l = Math.min(level - 1, phases.length - 1); l >= 0; l--) if (phases[l]) { phase = phases[l]; break; }
+      out.push({ phase, name, planned: base || finish, forecast: finish, actual: act || (done ? finish : ''),
+        status: done ? 'Complete' : pct > 0 ? 'In progress' : 'Not started' });
+    }
+    return { milestones: out, columns: m.map };
+  }
+  /** Match plan milestones to existing ones by name. Returns changes to apply; does not mutate. */
+  function mergePlan(existing, incoming) {
+    const byName = new Map(existing.map((x) => [norm(x.name), x]));
+    const updates = [], adds = [];
+    for (const n of incoming) {
+      const cur = byName.get(norm(n.name));
+      if (!cur) { adds.push(n); continue; }
+      const ch = {};
+      for (const k of ['phase', 'planned', 'forecast', 'actual', 'status']) if (n[k] && n[k] !== cur[k]) ch[k] = n[k];
+      if (Object.keys(ch).length) updates.push({ row: cur, changes: ch });
+    }
+    return { updates, adds };
+  }
+
+  /* ---------- any finance sheet, read through a column mapping the user picks ----------
+   * The sheet's layout is never assumed: the user picks the header row, the project column and value, and either
+   * a month column with value columns ("one row per month") or label rows with months across the columns. */
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  /** A month from a header or cell: Excel dates, "Jan-27", "Jan 2027", "January '27", "2027-01", "01/2027". Else ''. */
+  function monthOf(v, opts) {
+    if (v === '' || v == null) return '';
+    if (typeof v === 'number') return v > 20000 && v < 80000 ? excelSerialToISO(v, opts && opts.date1904, opts && opts.SSF).slice(0, 7) : '';
+    if (v instanceof Date) return isNaN(v) ? '' : iso(v).slice(0, 7);
+    const s = String(v).trim().toLowerCase();
+    let m = /^([a-z]{3})[a-z]*\.?[\s\-'\/.,]*(\d{2}|\d{4})$/.exec(s);
+    if (m && MONTHS.includes(m[1])) return (m[2].length === 2 ? '20' + m[2] : m[2]) + '-' + pad(MONTHS.indexOf(m[1]) + 1);
+    m = /^(\d{4})[-\/.](\d{1,2})(?:[-\/.]\d{1,2})?$/.exec(s);
+    if (m && +m[2] >= 1 && +m[2] <= 12) return m[1] + '-' + pad(m[2]);
+    m = /^(\d{1,2})[-\/.](\d{4})$/.exec(s);
+    if (m && +m[1] >= 1 && +m[1] <= 12) return m[2] + '-' + pad(m[1]);
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); // US dates such as 1/31/2027
+    if (m) return m[3] + '-' + pad(m[1]);
+    return '';
+  }
+  const cellText = (v) => String(v == null ? '' : v).trim();
+  /** The likely header row (0-based) of a sheet read as arrays: the first of the top 30 rows with the most text cells. */
+  function guessHeaderRow(aoa) {
+    let best = 0, score = -1;
+    (aoa || []).slice(0, 30).forEach((r, i) => {
+      const n = (r || []).filter((v) => typeof v === 'string' && v.trim()).length + (r || []).filter((v) => monthOf(v)).length;
+      if (n > score + 1) { best = i; score = n; }
+    });
+    return best;
+  }
+  /** Headers (made unique, blanks named "Column B") and rows as objects, from the chosen header row. */
+  function sheetTable(aoa, headerRow) {
+    const hr = (aoa && aoa[headerRow]) || [];
+    const width = Math.max(hr.length, ...((aoa || []).slice(headerRow + 1, headerRow + 200).map((r) => (r || []).length)), 0);
+    const seen = {}, headers = [], raw = [];
+    for (let i = 0; i < width; i++) {
+      const v = hr[i];
+      let h = cellText(v instanceof Date ? iso(v) : v);
+      if (!h) { let n = i, c = ''; do { c = String.fromCharCode(65 + (n % 26)) + c; n = Math.floor(n / 26) - 1; } while (n >= 0); h = 'Column ' + c; }
+      if (seen[h]) h += ' (' + (++seen[h]) + ')'; else seen[h] = 1;
+      headers.push(h); raw.push(v);
+    }
+    const rows = (aoa || []).slice(headerRow + 1).filter((r) => r && r.some((v) => cellText(v))).map((r) => {
+      const o = {};
+      headers.forEach((h, i) => { o[h] = r[i] == null ? '' : r[i]; });
+      return o;
+    });
+    return { headers, raw, rows };
+  }
+  /** Up to max distinct non-blank values of a column, in sheet order. */
+  function distinctValues(rows, col, max) {
+    const out = [], seen = new Set();
+    for (const r of rows || []) {
+      const v = cellText(r[col]);
+      if (v && !seen.has(v)) { seen.add(v); out.push(v); if (out.length >= (max || 500)) break; }
+    }
+    return out;
+  }
+  /** Headers that are months, for the "months across the columns" layout. */
+  function monthColumns(table, opts) {
+    return table.headers.map((h, i) => ({ h, period: monthOf(table.raw[i], opts) || monthOf(h, opts) })).filter((x) => x.period);
+  }
+  const lastDay = (period) => { const [y, m] = period.split('-').map(Number); return iso(new Date(y, m, 0)); };
+  const monthName = (period) => { const [y, m] = period.split('-').map(Number); return MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1) + ' ' + y; };
+  const FINMAP_KEYS = ['sheet', 'projCol', 'projVal', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol', 'billLabel', 'revLabel'];
+  /** A saved column mapping, kept to plain short strings; null when there is none. */
+  function normalizeFinMap(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const m = { headerRow: Math.max(0, Math.min(200, parseInt(raw.headerRow, 10) || 0)), layout: raw.layout === 'columns' ? 'columns' : 'rows' };
+    for (const k of FINMAP_KEYS) m[k] = String(raw[k] == null ? '' : raw[k]).slice(0, 200);
+    return m;
+  }
+  /**
+   * Read billing and revenue for one project through a mapping:
+   * {headerRow, projCol, projVal, layout: 'rows'|'columns', monthCol, billF, billA, revF, revA, nameCol, labelCol, billLabel, revLabel}.
+   * Returns {billing: [billing rows], revenue: [{period, forecast, actual}], matched: rows for the project}.
+   * Billing becomes one row per month (named by the milestone column when mapped), due on the month's last day.
+   */
+  function readMapped(aoa, map, opts) {
+    opts = opts || {};
+    const t = sheetTable(aoa, Number(map.headerRow) || 0);
+    const mine = t.rows.filter((r) => !map.projCol || norm(r[map.projCol]) === norm(map.projVal));
+    if (map.projCol && !mine.length) throw new Error(`No rows where “${map.projCol}” is “${map.projVal}”`);
+    const bill = new Map(), rev = new Map(); // key -> {period, name, f, a}
+    const num = (v) => (cellText(v) === '' ? null : parseNumber(v));
+    const addTo = (m, key, period, name, f, a) => {
+      if (f == null && a == null) return;
+      const x = m.get(key) || { period, name, f: null, a: null };
+      if (f != null) x.f = (x.f || 0) + f;
+      if (a != null) x.a = (x.a || 0) + a;
+      m.set(key, x);
+    };
+    if (map.layout === 'columns') {
+      const months = monthColumns(t, opts);
+      if (!months.length) throw new Error('No month columns were found in the header row');
+      for (const r of mine) {
+        const lab = map.labelCol ? norm(r[map.labelCol]) : '';
+        const isB = map.labelCol ? !!map.billLabel && lab === norm(map.billLabel) : false;
+        const isR = map.labelCol ? !!map.revLabel && lab === norm(map.revLabel) : true;
+        for (const c of months) {
+          const v = num(r[c.h]);
+          if (v == null) continue;
+          if (isB) addTo(bill, c.period, c.period, '', v, null);
+          if (isR) addTo(rev, c.period, c.period, '', v, null);
+        }
+      }
+    } else {
+      if (!map.monthCol) throw new Error('Pick the month column');
+      for (const r of mine) {
+        const period = monthOf(r[map.monthCol], opts);
+        if (!period) continue;
+        const name = map.nameCol ? cellText(r[map.nameCol]) : '';
+        if (map.billF || map.billA) addTo(bill, period + '|' + norm(name), period, name, map.billF ? num(r[map.billF]) : null, map.billA ? num(r[map.billA]) : null);
+        if (map.revF || map.revA) addTo(rev, period, period, '', map.revF ? num(r[map.revF]) : null, map.revA ? num(r[map.revA]) : null);
+      }
+    }
+    const billing = [...bill.values()].filter((x) => (x.f || 0) || (x.a || 0)).sort((a, b) => a.period.localeCompare(b.period)).map((x) => {
+      const done = !!x.a;
+      return { name: x.name || 'Billing ' + monthName(x.period), amount: done ? x.a : x.f || 0, planned: lastDay(x.period), forecast: lastDay(x.period),
+        actual: done ? lastDay(x.period) : '', status: done ? 'Invoiced' : 'Not started', owner: opts.defaultOwner || '', ownerEmail: opts.defaultOwnerEmail || '' };
+    });
+    const revenue = [...rev.values()].sort((a, b) => a.period.localeCompare(b.period))
+      .map((x) => ({ period: x.period, forecast: x.f == null ? (x.a || 0) : x.f, actual: x.a == null ? '' : x.a }));
+    return { billing, revenue, matched: mine.length };
+  }
 
   /**
    * Parse a project's Billing and Revenue sheets into new rows without touching app state.
@@ -401,7 +596,7 @@
           urgency: pick(o.urgency, OPTIONS.urgency, 'Medium'),
           org, group,
           owner: str(o.owner),
-          ownerEmail: emailOrBlank(o.ownerEmail),
+          ownerEmail: emailList(o.ownerEmail),
           side: org === orgName ? 'Internal' : 'Customer',
           created: toISODate(o.created, dateOpts) || today,
           due: toISODate(o.due, dateOpts),
@@ -582,7 +777,7 @@
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
-  const blankSettings = () => ({ orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
+  const blankSettings = () => ({ rvps: [], lastFinMap: null, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), next: 1, rev: 0 });
@@ -604,6 +799,10 @@
       if (raw.invoiceBody != null) s.invoiceBody = String(raw.invoiceBody).slice(0, 6000).trim() || DEFAULT_INVOICE_BODY;
       const lead = parseInt(raw.invoiceLead, 10);
       s.invoiceLead = Number.isInteger(lead) ? Math.min(90, Math.max(0, lead)) : 7;
+      // RVP directory kept by admins: name and email, picked on each project.
+      s.rvps = (Array.isArray(raw.rvps) ? raw.rvps : []).map((x) => ({ name: t(x && x.name, 80), email: emailOrBlank(x && x.email) }))
+        .filter((x, i, a) => x.name && a.findIndex((y) => norm(y.name) === norm(x.name)) === i).slice(0, 200);
+      s.lastFinMap = normalizeFinMap(raw.lastFinMap);
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -654,7 +853,8 @@
     for (const p of s.projects) {
       for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
-      for (const k of ['po', 'invTo', 'invCc']) if (p[k] == null) p[k] = '';
+      for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
+      p.finMap = normalizeFinMap(p.finMap);
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -672,6 +872,8 @@
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
+    for (const h of s.handover) if (h.completed == null) h.completed = '';
+    for (const d of s.delays) if (LEGACY_REASON[d.reason]) d.reason = LEGACY_REASON[d.reason]; else if (d.reason && !OPTIONS.delayReason.includes(d.reason)) d.reason = pick(d.reason, OPTIONS.delayReason, 'Not set');
     for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
     return s;
@@ -767,6 +969,7 @@
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
-    listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
+    monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
+    emailList, ownerList, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });

@@ -99,11 +99,11 @@
     const SH = 'Shared with customer', IN = 'Internal only';
     const A = [
       [1, 'Customer to provide UAT test data', 'Northwind PMO', 'Customer', -3, 'New', 'Action', 'High', 'High', 14, 'Customer PMO', SH],
-      [1, 'Confirm cutover window with infra team', 'A. Patel', 'Internal', 2, 'Work in progress', 'Dependency', 'Medium', 'High', 9, 'Integration', SH],
+      [1, 'Confirm cutover window with infra team', 'A. Patel; L. Grant', 'Internal', 2, 'Work in progress', 'Dependency', 'Medium', 'High', 9, 'Integration', SH],
       [1, 'Send steering committee deck', 'A. Patel', 'Internal', 0, 'New', 'Action', 'Low', 'Medium', 5, 'Delivery', IN],
       [1, 'Agree internal margin recovery plan', 'J. Morales', 'Internal', 6, 'On hold', 'Decision', 'High', 'Medium', 3, 'Delivery', IN],
       [2, 'Sign design approval letter', 'Harbor Bank sponsor', 'Customer', -6, 'New', 'Decision', 'Critical', 'High', 20, 'Customer sponsor office', SH],
-      [2, 'Re-plan data migration waves', 'R. Chen', 'Internal', 4, 'Work in progress', 'Action', 'High', 'Medium', 6, 'Data migration', SH],
+      [2, 'Re-plan data migration waves', 'R. Chen; S. Iyer', 'Internal', 4, 'Work in progress', 'Action', 'High', 'Medium', 6, 'Data migration', SH],
       [2, 'Raise change request for extra data sources', 'R. Chen', 'Internal', -1, 'New', 'Issue', 'Medium', 'High', 3, 'Commercial', IN],
       [3, 'Book acceptance demo', 'M. Okafor', 'Internal', 5, 'New', 'Action', 'Low', 'Low', 4, 'Delivery', SH],
       [3, 'Share security review', 'Cedar IT', 'Customer', -9, 'Closed', 'Dependency', 'Medium', 'Low', 25, 'Customer IT security', SH],
@@ -172,7 +172,7 @@
     const items = C.DEFAULT_HANDOVER.split('\n');
     const HO = [];
     [[1, 10], [2, 7], [3, 13]].forEach(([pid, done]) => items.forEach((item, k) => HO.push({
-      id: i++, pid, item, status: k < done ? 'Done' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), notes: '',
+      id: i++, pid, item, status: k < done ? 'Done' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), completed: k < done ? t(-32 + k) : '', notes: '',
     })));
     return { rows: { activities: AC, upgrades: UP, handover: HO }, next: i };
   }
@@ -200,6 +200,9 @@
   let ptype = 'All';
 
   const proj = (id) => S.projects.find((p) => p.id === Number(id));
+  /** A project can be deleted by the person who created it, or by an admin. */
+  const canDeleteProject = (p) => !!p && !!me && (isAdmin() || (!!p.createdBy && lc(p.createdBy) === lc(me.email)));
+  const userName = (email) => ((S.users || []).find((u) => lc(u.email) === lc(email)) || {}).name || email;
   const lc = (x) => String(x == null ? '' : x).toLowerCase();
   /* Portfolio filters: project manager, RVP and free text. They apply to the portfolio figures, runway and table. */
   const pf = { pm: '', rvp: '', q: '' };
@@ -236,9 +239,11 @@
   const custProjects = () => S.projects.filter((p) => p.customer === cust);
   /* Action register filters per project: owner organization and responsible group ('-' = no group). This browser only. */
   const actF = {};
-  const actPass = (r) => { const f = actF[r.pid] || {}; return (!f.org || r.org === f.org) && (!f.group || (f.group === '-' ? !r.group : r.group === f.group)); };
+  const actPass = (r) => { const f = actF[r.pid] || {}; return (!f.org || r.org === f.org) && (!f.group || (f.group === '-' ? !r.group : r.group === f.group))
+    && (!f.owner || (f.owner === '~none' ? !C.ownerList(r.owner).length : C.ownerList(r.owner).some((o) => lc(o) === f.owner))) && (!f.severity || r.severity === f.severity) && (!f.urgency || r.urgency === f.urgency)
+    && (!f.open || C.isOpenAction(r)); };
   /** A row shows on its project page: allowed in this view and, for action items, passing the register filters. */
-  const shownRow = (coll, r) => visible(coll, r) && (coll !== 'actions' || actPass(r));
+  const shownRow = (coll, r) => visible(coll, r) && (coll !== 'actions' || actPass(r)) && (coll !== 'delays' || delPass(r));
   const orgName = () => (S.settings && S.settings.orgName) || C.DEFAULT_ORG;
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
@@ -447,10 +452,10 @@
     ],
     actions: [
       { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
-      { k: 'urgency', l: 'Urgency', o: O.urgency },
+      { k: 'urgency', l: 'Priority', o: O.urgency },
       { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
-      { k: 'owner', l: 'Responsible resource' }, { k: 'ownerEmail', l: 'Resource email', t: 'email' },
-      { k: 'created', l: 'Created', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
+      { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' },
+      { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
       { k: 'share', l: 'Customer view', o: O.share },
       { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
         : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
@@ -484,7 +489,7 @@
     { k: 'fromVer', l: 'From version' }, { k: 'version', l: 'Version' }, { k: 'date', l: 'Upgraded on', t: 'date' }, { k: 'by', l: 'By' }, { k: 'notes', l: 'Notes' },
   ];
   SCHEMA.handover = [
-    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'notes', l: 'Notes' },
+    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'completed', l: 'Completed', t: 'date' }, { k: 'notes', l: 'Notes' },
   ];
   /** Systems (Lab, Production…) are defined per project, under Details & setup. */
   const sysNames = (pid) => ((proj(pid) || {}).systems || []).map((x) => x.name);
@@ -517,7 +522,7 @@
   };
   BLANK.activities = () => ({ title: 'New activity', system: '', component: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
   BLANK.upgrades = () => ({ component: '', system: '', fromVer: '', version: '', date: today, by: byName(), notes: '' });
-  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), notes: '' });
+  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), completed: '', notes: '' });
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder',
     activities: 'activity', upgrades: 'upgrade', handover: 'checklist item' };
   /** Current time in a contact's time zone, e.g. "Tue 9:05 AM". */
@@ -579,7 +584,7 @@
   const orgChip = (o) => (o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
   /** One compact badge: only Critical/High severity and High/Critical urgency are called out. */
   const prio = (r) => [r.severity === 'Critical' ? pill('p-bad', 'Critical') : r.severity === 'High' ? pill('p-amb', 'High') : '',
-    r.urgency === 'Critical' || r.urgency === 'High' ? pill('p-mut', 'Urgent') : ''].filter(Boolean).join(' ') || '<span class="cs-i">–</span>';
+    r.urgency === 'High' ? pill('p-mut', 'High priority') : ''].filter(Boolean).join(' ') || '<span class="cs-i">–</span>';
   const lvl = (v) => (v === 'High' ? pill('p-bad', 'High') : v === 'Medium' ? pill('p-amb', 'Med') : v ? pill('p-mut', v) : '–');
   /** Rows in progress get a soft warm tint. */
   const progRow = (r) => /^(Work in progress|In progress|At risk|Mitigating)$/.test(String(r.status || ''));
@@ -602,11 +607,12 @@
     actions: [
       { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) },
       { l: 'Status', st: 1 },
-      { l: 'Responsible resource', h: (r) => person(r.owner, r.ownerEmail) },
+      { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
       { l: 'Owner organization', h: (r) => orgChip(r.org) },
       { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
+      { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
-      { l: 'Priority', cls: 'nw', h: prio },
+      { l: 'Severity / priority', cls: 'nw', h: prio },
     ],
     risks: [
       { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) },
@@ -622,6 +628,7 @@
     handover: [
       { l: 'Checklist item', cls: 'wide', h: (r) => tt(r.item, r.notes) }, { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => person(r.owner) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (hoLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : '') },
+      { l: 'Completed', cls: 'nw', h: (r) => (r.completed ? fd(r.completed) : '–') },
       { l: 'Notes', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') },
     ],
     contacts: [
@@ -667,7 +674,7 @@
 
   /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
   function delayTable(pid) {
-    const rows = S.delays.filter((d) => d.pid === pid && visible('delays', d));
+    const rows = S.delays.filter((d) => d.pid === pid && shownRow('delays', d));
     const span = cust ? 8 : 9;
     const body = grouped('delays', pid, rows, (d) => {
       const id = esc(d.id), h = historyOf(d);
@@ -675,18 +682,35 @@
       const delay = isFinite(n) ? pill(n > 0 ? 'p-bad' : 'p-ok', `${n} day${Math.abs(n) === 1 ? '' : 's'}`) : '<span class="cs">Enter the original forecast</span>';
       const inDrawer = drawer && drawer.e === 'delays' && drawer.id === d.id;
       const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}<div><button class="tl" data-rsopen="${id}">Reset forecast</button></div>`;
+      const fo = resetOrig.has(d.id) && !inDrawer ? origForm(d) : `${fd(d.from)}${cust ? '' : `<div><button class="tl" data-ropen="${id}">Reset original</button></div>`}`;
       const hist = openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
       return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide">${tt(d.item, d.kind)}${shareTag(d)}</td>`
-        + `<td data-l="Original forecast">${fd(d.from)}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
+        + `<td data-l="Original forecast">${fo}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
         + (cust ? '' : `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`)
         + `<td data-l="Owner / recovery" class="mid">${tx(d.owner)}${cs(d.recovery ? 'Recovery: ' + esc(d.recovery) : '')}</td>`
         + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${editBtn('delays', d)}</div></td></tr>${hist}`;
-    }, span) || `<tr><td class="empty" colspan="${span}">Nothing yet.</td></tr>`;
+    }, span) || `<tr><td class="empty" colspan="${span}">${S.delays.some((d) => d.pid === pid && visible('delays', d)) ? 'No delays match these filters.' : 'Nothing yet.'}</td></tr>`;
     const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause'].concat(cust ? [] : ['Value at risk'], ['Owner / recovery'])
       .map((l) => `<th${l === 'Value at risk' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
     return `<div class="scroll"><table class="stack ed sel"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
       + `<p><button data-add="delays" data-pid="${esc(pid)}">+ Add ${cust ? 'shared ' : ''}delay</button></p>`;
+  }
+  const resetOrig = new Set();    // delay ids showing the reset-original form
+  function origForm(d) {
+    const id = esc(d.id);
+    return `<div class="reset"><input type="date" id="ro-date-${id}" aria-label="New original forecast" value="${esc(d.from || today)}"><input id="ro-note-${id}" aria-label="Reason for resetting the original" placeholder="Why (optional), e.g. re-baselined"><button class="pri" data-rosave="${id}">Save</button><button class="x" data-rocancel="${id}">Cancel</button></div>`;
+  }
+  /** Delay tracker filters per project: customer visibility and root cause. This browser only. */
+  const delF = {};
+  const delPass = (r) => { const f = delF[r.pid] || {}; return (!f.share || r.share === f.share) && (!f.reason || (r.reason || 'Not set') === f.reason); };
+  function delayFilters(pid) {
+    if (cust) return '';
+    const f = delF[pid] || {}, all = S.delays.filter((d) => d.pid === pid), n = all.filter(delPass).length;
+    const o = (v, l, cur) => `<option value="${esc(v)}"${v === (cur || '') ? ' selected' : ''}>${esc(l)}</option>`;
+    return `<div class="up auditf fbar"><label>Visible to the customer <select id="dl-share" data-pid="${esc(pid)}">${o('', 'All delays', f.share)}${o(SHARED, 'Shared with customer', f.share)}${o('Internal only', 'Internal only', f.share)}</select></label>`
+      + `<label>Root cause <select id="dl-reason" data-pid="${esc(pid)}">${o('', 'All root causes', f.reason)}${O.delayReason.map((x) => o(x, x, f.reason)).join('')}</select></label>`
+      + (f.share || f.reason ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" id="dl-clear" data-pid="${esc(pid)}">Clear filters</button>` : '') + '</div>';
   }
   function resetForm(d) {
     const id = esc(d.id);
@@ -794,15 +818,16 @@
     const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && (pid === 'all' ? visible(coll, r) : shownRow(coll, r))).length;
     const n = exportList(coll, pid).length, picked = coll !== 'search' && sel[coll] && n < shown;
     const b = (dest, l) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}">${l}</button>`;
-    return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}</div></details>`;
+    const hist = coll === 'delays' ? `<button data-export="delays" data-pid="${esc(pid)}" data-dest="pc" data-histonly="1">Change history only (to this PC)</button>` : '';
+    return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}${hist}</div></details>`;
   }
-  async function exportExcel(coll, pid, given, label, dest) {
+  async function exportExcel(coll, pid, given, label, dest, histOnly) {
     try {
       await loadSheetJS();
       const list = given || exportList(coll, pid);
       const p = pid === 'all' ? null : proj(pid);
       const wb = XLSX.utils.book_new();
-      if (coll === 'upgrades') {
+      if (histOnly) { /* delays: only the change history sheet */ } else if (coll === 'upgrades') {
         // First sheet: the latest version of each component on each system. Second: every upgrade, newest first.
         const cur = C.latestVersions(list).map((v) => ({ Project: (proj(v.row.pid) || {}).name || '', Component: v.component, System: v.system, 'Current version': v.version,
           'Upgraded on': exportVal({ t: 'date' }, v.date), By: v.row.by || '', Upgrades: v.count }));
@@ -811,13 +836,14 @@
       } else XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
       if (coll === 'delays') {
         const hist = [];
+        // Newest change first within each delay, with the delay's current dates alongside.
         for (const d of list) for (const h of historyOf(d)) {
-          hist.push({ Project: (proj(d.pid) || {}).name || '', Delay: d.item || '', When: h.at || '', Change: h.what || '', From: h.from == null ? '' : h.from, To: h.to == null ? '' : h.to, Note: h.note || '', By: h.by || '' });
+          hist.push({ Project: (proj(d.pid) || {}).name || '', Delay: d.item || '', 'Root cause': d.reason || '', 'Original forecast': exportVal({ t: 'date' }, d.from), 'Current forecast': exportVal({ t: 'date' }, d.to), When: h.at || '', Change: h.what || '', From: h.from == null ? '' : h.from, To: h.to == null ? '' : h.to, Note: h.note || '', By: h.by || '' });
         }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hist), 'Change history');
       }
       const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
-      const name = safe(`${EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`);
+      const name = safe(`${histOnly ? 'Delay change history' : EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`);
       if (dest === 'sp') {
         const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
         if (!where) return;
@@ -990,6 +1016,7 @@
       + `<section class="pnl"><h2>Look</h2><p class="up">${lb('compact', 'Compact (default)')}${lb('glass', 'Liquid Glass')}</p><p class="cs">Compact: light, dense rows and collapsible groups. Liquid Glass: translucent panels over a soft colour background.</p></section>`
       + `<section class="pnl"><h2>Internal organization</h2><div class="grid2"><div><label for="set-orgName">Name used for “Owner organization”</label><input id="set-orgName" data-set="orgName" value="${esc(st.orgName)}"></div></div>`
       + `<p class="cs">Action items are owned either by this organization or by the project's customer.</p></section>`
+      + rvpSettings()
       + `<section class="pnl" id="s-invtpl"><h2>Invoice email</h2><p class="cs" style="margin-top:0">When a billing milestone is due, its project page shows a reminder with <b>Create invoice email</b>, filled from this template. Projects can override the recipients and set their PO number under Details &amp; setup.</p>`
       + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com"></div>`
       + `<div><label for="set-invoiceCc">CC (default)</label><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}"></div>`
@@ -1093,11 +1120,11 @@
       const url = C.safeUrl(p.src);
       const link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--blue);overflow-wrap:anywhere">${esc(url)}</a>` : `<span style="overflow-wrap:anywhere">${esc(p.src)}</span>`;
       return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${pill('p-ok', 'Linked')}</h2><div class="cs" style="overflow-wrap:anywhere">${link}</div>`
-        + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)} from ${esc(p.srcFile || 'the file')}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · sample mode asks you to pick the downloaded file</div></div>`
-        + `<div class="up"><label class="upb">Refresh from file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button data-srcedit="${esc(p.id)}">Change path</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
+        + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)} from ${esc(p.srcFile || 'the file')}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · sample mode asks you to pick the downloaded file</div>${mapSummary(p)}</div>`
+        + `<div class="up"><label class="upb">Refresh from file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><label class="upb sec">Map columns<input type="file" class="vh" id="finmapf" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button data-srcedit="${esc(p.id)}">Change path</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
         + '<p id="finmsg" class="sub" role="status"></p></section>';
     }
-    return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Paste the SharePoint link to this project's billing and revenue workbook. It needs a sheet named Billing and a sheet named Revenue.</p>`
+    return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Paste the SharePoint link to this project's billing and revenue workbook. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only.</p>`
       + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || '')}" style="flex:1 1 22em"><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}</div><p id="srcmsg" class="sub" role="status"></p></section>`;
   }
 
@@ -1106,12 +1133,12 @@
     const head = '<h2>Billing and revenue source</h2>', err = srcErr[p.id];
     const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
     if (!p.srcRel && !p.srcLocal) {
-      return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Choose this project's billing and revenue workbook from your synced SharePoint folder. It needs a sheet named Billing and a sheet named Revenue. The tool re-reads it whenever the file changes.</p>`
+      return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Choose this project's billing and revenue workbook from your synced SharePoint folder. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only and re-read whenever it changes.</p>`
         + `<div class="up"><button class="pri" data-pickfin="${esc(p.id)}">Choose Excel file</button>${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p></section>`;
     }
     return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${err ? pill('p-bad', 'Problem') : pill('p-ok', 'Linked')}</h2><div class="cs"><b style="overflow-wrap:anywhere">${esc(p.srcRel || p.srcFile)}</b>${p.srcRel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}</div>`
-      + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · checked every 20 seconds</div></div>`
-      + `<div class="up"><button data-readfin="${esc(p.id)}">Read now</button><button data-pickfin="${esc(p.id)}">Change file</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
+      + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · checked every 20 seconds</div>${mapSummary(p)}</div>`
+      + `<div class="up"><button data-readfin="${esc(p.id)}">Read now</button><button data-finmap="${esc(p.id)}">Map columns</button><button data-pickfin="${esc(p.id)}">Change file</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
       + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p></section>`;
   }
 
@@ -1146,10 +1173,30 @@
     const groups = (p.groups || []).concat(all.map((a) => a.group)).filter((x, i, a) => x && a.indexOf(x) === i);
     const o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
     const n = all.filter(actPass).length;
+    const owners = [...new Map(all.flatMap((a) => C.ownerList(a.owner)).map((x) => [lc(x), x])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     return `<div class="up auditf fbar"><label>Owner organization <select id="ai-org" data-pid="${esc(p.id)}">${o('', 'All organizations', f.org)}${orgs.map((x) => o(x, x, f.org)).join('')}</select></label>`
       + `<label>Responsible group <select id="ai-group" data-pid="${esc(p.id)}">${o('', 'All groups', f.group)}${groups.map((x) => o(x, x, f.group)).join('')}${o('-', 'Not set', f.group)}</select></label>`
-      + (f.org || f.group ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear filters</button>` : '') + '</div>';
+      + `<label>Owner <select id="ai-owner" data-pid="${esc(p.id)}">${o('', 'All owners', f.owner)}${owners.map(([k, v]) => o(k, v, f.owner)).join('')}</select></label>`
+      + (f.org || f.group || f.owner || f.severity || f.urgency || f.open ? `<span class="cs-i">Showing ${n} of ${all.length}${[f.open ? 'open' : '', f.severity ? 'severity ' + f.severity : '', f.urgency ? 'priority ' + f.urgency : ''].filter(Boolean).map((x) => ' · ' + x).join('')}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear filters</button>` : '') + '</div>'
+      + openBreakdown(p, all);
   }
+
+  /** Open action items counted by priority, severity and owner; each count filters the register. */
+  function openBreakdown(p, all) {
+    const open = all.filter(C.isOpenAction), f = actF[p.id] || {};
+    if (!open.length) return '';
+    const cell = (k, v, label, n) => `<li><button class="rowbtn${f[k] === v && f.open ? ' on' : ''}" data-ai="${k}|${esc(v)}" data-pid="${esc(p.id)}" aria-pressed="${f[k] === v && !!f.open}">${label}</button><span class="n">${n}</span></li>`;
+    const by = (key, opts) => opts.map((v) => [v, open.filter((a) => a[key] === v).length]).filter(([, n]) => n);
+    const ownerCounts = [...open.reduce((m, a) => { for (const o of C.ownerList(a.owner).length ? C.ownerList(a.owner) : ['Unassigned']) { const k = o === 'Unassigned' && !C.ownerList(a.owner).length ? '~none' : lc(o); m.set(k, [o, (m.get(k) || [o, 0])[1] + 1]); } return m; }, new Map()).entries()]
+      .sort((a, b) => b[1][1] - a[1][1] || a[1][0].localeCompare(b[1][0]));
+    const sev = by('severity', O.severity), pri = by('urgency', O.urgency);
+    return `<details class="obk" id="obk"${obkOpen ? ' open' : ''}><summary>Open items: ${open.length} <span class="cs-i">by priority, severity and owner</span></summary><div class="obk-g">`
+      + `<div><h3>By priority</h3><ul class="mini">${pri.map(([v, n]) => cell('urgency', v, (v === 'High' ? pill('p-bad', v) : v === 'Medium' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
+      + `<div><h3>By severity</h3><ul class="mini">${sev.map(([v, n]) => cell('severity', v, (v === 'Critical' ? pill('p-bad', v) : v === 'High' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
+      + `<div><h3>By owner</h3><ul class="mini">${ownerCounts.map(([k, [name, n]]) => cell('owner', k, esc(name), n)).join('')}</ul></div>`
+      + `</div><p class="cs">Select a count to list those open items below; select it again to clear.</p></details>`;
+  }
+  let obkOpen = true;
 
   function project(p) {
     const st = stats(p.id);
@@ -1186,10 +1233,11 @@
         + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tplb">Copy column headers</button></div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
-      body = `<section class="pnl" id="s-milestones"><h2>Delivery milestones</h2>${editTable('milestones', p.id)}</section>`
+      body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
+        + (cust ? '' : '<p id="xlpmsg" class="sub" role="status"></p>') + `${editTable('milestones', p.id)}</section>`
         + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${exportMenu('delays', p.id)}</div></div>`
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
-        + `${delayTable(p.id)}</section>`;
+        + `${delayFilters(p.id)}${delayTable(p.id)}</section>`;
     } else if (tab === 'actions') {
       body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
         + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
@@ -1204,7 +1252,7 @@
       const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
       body = cust ? contacts
         : `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${select('ptype', 'Project type', O.projectType, 'Choose…')}`
-        + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${field('rvp', 'RVP')}${field('rvpEmail', 'RVP email', 'email')}`
+        + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${rvpField(p)}`
         + `${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
         + `${field('value', 'Contract value', 'money')}${field('funding', 'Delivery funding', 'money')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}`
         + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-health="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
@@ -1214,7 +1262,8 @@
         + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
         + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div></section>`
         + contacts
-        + `<section class="pnl"><h2>Danger zone</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist.</p><button class="x" data-delp="${esc(p.id)}">Delete project</button></section>`;
+        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist.</p>`
+        + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
     return head + `<div role="tabpanel">${body}</div>`;
   }
@@ -1392,7 +1441,7 @@
         const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
         out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
-          + table(['Action', 'Owner organization', 'Responsible group', 'Responsible resource', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title), esc(a.org || '–'), esc(a.group || '–'), esc(a.owner || '–'),
+          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title), esc(a.org || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
             actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
       }
       if (sumOpt.risks) {
@@ -1412,7 +1461,7 @@
   }
 
   let sumFOpen = false;   // the Summary's per-section filters are folded away until opened
-  document.addEventListener('toggle', (e) => { if (e.target && e.target.id === 'sumfd') sumFOpen = e.target.open; if (e.target && e.target.id === 'upg-all') upgAllOpen = e.target.open; }, true);
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.id === 'obk') obkOpen = e.target.open; if (e.target && e.target.id === 'sumfd') sumFOpen = e.target.open; if (e.target && e.target.id === 'upg-all') upgAllOpen = e.target.open; }, true);
   function summaryView() {
     const chk = (k, l) => `<label class="chk"><input type="checkbox" data-sum="${k}"${sumOpt[k] ? ' checked' : ''}> ${l}</label>`;
     const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -1461,7 +1510,7 @@
     const q = lc(srch.q).trim();
     return S.actions.filter((a) => proj(a.pid)
       && (!srch.pid || a.pid === Number(srch.pid))
-      && (!srch.owner || lc(a.owner).trim() === srch.owner)
+      && (!srch.owner || C.ownerList(a.owner).some((o) => lc(o) === srch.owner))
       && (!srch.org || lc(a.org).trim() === srch.org)
       && (!srch.group || (srch.group === '-' ? !String(a.group || '').trim() : lc(a.group).trim() === srch.group))
       && (srch.status === 'all' || (srch.status === 'open' ? C.isOpenAction(a) : srch.status === 'late' ? actLate(a) : a.status === srch.status))
@@ -1506,19 +1555,20 @@
     const projOpt = (cur) => `<option value="">All projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(cur) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     let body;
     if (srch.mode === 'actions') {
-      const owners = [...new Set(S.actions.map((a) => lc(a.owner).trim()).filter(Boolean))].sort();
-      const ownerName = (o) => (S.actions.find((a) => lc(a.owner).trim() === o) || {}).owner || o;
+      const ownerMap = new Map(S.actions.flatMap((a) => C.ownerList(a.owner)).map((x) => [lc(x), x]));
+      const owners = [...ownerMap.keys()].sort();
+      const ownerName = (o) => ownerMap.get(o) || o;
       const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Responsible resource">${hl(a.owner || '–', q)}</td>`
+      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Owner(s)">${hl(C.ownerList(a.owner).join(', ') || '–', q)}</td>`
         + `<td data-l="Due" class="nw">${fd(a.due)}${actLate(a) ? ' ' + pill('p-bad', daysBetween(a.due, today) + 'd late') : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
-      body = `<section class="pnl"><div class="up auditf"><label>Responsible resource <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
+      body = `<section class="pnl"><div class="up auditf"><label>Owner <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
         + distinctSel('s-org', 'Owner organization', 'All organizations', 'org') + distinctSel('s-group', 'Responsible group', 'All groups', 'group', true)
         + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><label>Status <select id="s-status">${st.map(([v, l]) => `<option value="${esc(v)}"${v === srch.status ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
         + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, resource, group, organization…"></label></div>`
         + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p>${exportMenu('search', 'all')}</div>`
-        + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner organization</th><th>Responsible group</th><th>Responsible resource</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
+        + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner organization</th><th>Responsible group</th><th>Owner(s)</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
     } else {
       const res = keywordResults(), q = lc(srch.kq).trim();
       let list = '<p class="sub">Type at least 2 characters.</p>';
@@ -1548,7 +1598,7 @@
       : `<h1>Sign in</h1><p class="sub">Sign in to ${where}.</p>`
         + `<form id="authform" data-mode="signin" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${f('au-pin', 'PIN or password', 'password', 'autocomplete="current-password"')}`
         + `${msg}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
-    return `${WS ? '' : '<p class="authbox" style="margin-bottom:0"><a href="#portfolio" class="crumb">← Back to the sample projects</a></p>'}<section class="pnl authbox">${body}<p class="sub">Sign-in records who makes each change in the audit log. Who can open the tool at all is controlled by the SharePoint folder's permissions.</p></section>`;
+    return `<section class="pnl authbox">${body}<p class="sub">Project details show only after sign-in. Sign-in also records who makes each change in the audit log. Who can open the files at all is controlled by the SharePoint folder's permissions.${WS ? '' : ' In sample mode accounts are kept in this browser.'}</p></section>`;
   }
 
   function auditView() {
@@ -1594,8 +1644,9 @@
   function render() {
     hdr();
     let h = location.hash.slice(1) || 'portfolio';
-    // A shared workspace needs sign-in; sample mode can be explored as a guest and signed into from the sidebar.
-    if (!signedIn() && (WS || h === 'signin')) { nav.innerHTML = ''; jumpbox.innerHTML = ''; hdr(); app.innerHTML = loginView(); return; }
+    // Project details show only after sign-in, in a shared workspace and in sample mode.
+    // Project details are shown only to someone signed in, in a shared workspace and in sample mode alike.
+    if (!signedIn()) { nav.innerHTML = ''; jumpbox.innerHTML = ''; hdr(); app.innerHTML = loginView(); return; }
     if (h === 'signin') { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); }
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
     if (h.startsWith('summary-')) {
@@ -1631,6 +1682,7 @@
     app.insertAdjacentHTML('beforeend', drawerHtml());
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     app.insertAdjacentHTML('beforeend', invoiceModalHtml());
+    app.insertAdjacentHTML('beforeend', mapperHtml());
     if (hmFocus && hmodal) { hmFocus = false; const f = document.getElementById(hmodal.critical ? 'hm-save' : 'hm-val'); if (f) setTimeout(() => f.focus(), 0); }
   }
 
@@ -1704,6 +1756,16 @@
     return `Logged a ${daysBetween(oldVal, newVal)}-day delay for “${r.name}” in the delay tracker.`;
   }
 
+  /** The from-version of each upgrade is the version of the previous upgrade of the same component on the same system. */
+  function chainUpgrades(pid) {
+    const by = new Map();
+    for (const u of S.upgrades.filter((x) => x.pid === pid).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || a.id - b.id)) {
+      const key = lc(String(u.component || '').trim()) + '|' + lc(String(u.system || '').trim());
+      if (!String(u.component || '').trim()) continue;
+      if (by.has(key)) u.fromVer = by.get(key);
+      if (u.version) by.set(key, u.version);
+    }
+  }
   function onFieldChange(el) {
     const coll = el.dataset.e, k = el.dataset.k;
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
@@ -1715,6 +1777,10 @@
       r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
         : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
     }
+    if (coll === 'actions' && k === 'ownerEmail') r.ownerEmail = C.emailList(el.value);
+    if (coll === 'handover' && k === 'status') { if (r.status === 'Done' && !r.completed) r.completed = today; if (r.status !== 'Done') r.completed = ''; }
+    if (coll === 'handover' && k === 'completed' && r.completed && r.status !== 'Done') r.status = 'Done';
+    if (coll === 'upgrades' && ['component', 'system', 'date', 'version'].includes(k)) chainUpgrades(r.pid);
     if (coll === 'actions' && k === 'org') r.side = r.org === orgName() ? 'Internal' : 'Customer'; // the reminder flow CCs the manager on customer-owned actions
     if (coll === 'projects' && k === 'customer') {
       // Keep customer-owned actions pointing at the renamed customer.
@@ -1772,18 +1838,184 @@
     return { wb, opts, rows };
   }
 
+  const sheetArrays = (wb, name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+
+  /* ---------- column mapping for any finance sheet ----------
+   * When a workbook has no Billing and Revenue sheets (or the user asks), a window lists the sheet's columns and the
+   * user picks which hold the project, the months and the amounts. Everything is read in this browser: the sheet's
+   * contents never leave the PC. The mapping is saved on the project and reused on every re-read. */
+  let mapper = null; // { pid, ctx: {file, wb, opts}, map, onDone }
+  const MAP_LABELS = { billF: 'Billing forecast', billA: 'Billing actual (invoiced)', revF: 'Revenue forecast', revA: 'Revenue actual (recognized)', nameCol: 'Billing milestone name (optional)' };
+  function guessMap(p, wb, opts) {
+    const last = S.settings.lastFinMap || {};
+    const sheet = wb.SheetNames.includes(last.sheet) ? last.sheet : wb.SheetNames[0];
+    const aoa = sheetArrays(wb, sheet);
+    const m = Object.assign({ layout: 'rows', headerRow: C.guessHeaderRow(aoa) }, last, { sheet, projVal: '' });
+    if (last.sheet !== sheet) m.headerRow = C.guessHeaderRow(aoa);
+    const t = C.sheetTable(aoa, m.headerRow), H = t.headers, has = (h) => h && H.includes(h);
+    const find = (re, not) => H.find((h) => re.test(h) && !(not && not.test(h))) || '';
+    if (!has(m.projCol)) m.projCol = find(/oracle|project\s*(no|num|#|id|code)/i) || find(/project/i);
+    if (!last.sheet) {
+      m.layout = C.monthColumns(t, opts).length >= 2 ? 'columns' : 'rows';
+      m.monthCol = find(/month|period/i);
+      m.billF = find(/bill|invoic/i, /actual|invoiced/i); m.billA = find(/(bill|invoic).*actual|actual.*(bill|invoic)|invoiced/i);
+      m.revF = find(/rev/i, /actual|recogni/i); m.revA = find(/rev.*(actual|recogni)|(actual|recogni).*rev/i);
+      m.labelCol = H.find((h) => C.distinctValues(t.rows, h, 50).some((v) => /bill|rev/i.test(v))) || '';
+    }
+    for (const k of ['monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol']) if (!has(m[k])) m[k] = '';
+    if (m.labelCol) {
+      const vals = C.distinctValues(t.rows, m.labelCol, 200);
+      if (!vals.includes(m.billLabel)) m.billLabel = vals.find((v) => /bill|invoic/i.test(v)) || '';
+      if (!vals.includes(m.revLabel)) m.revLabel = vals.find((v) => /rev/i.test(v)) || '';
+    }
+    if (m.projCol) {
+      const ids = [p.oracle, p.dynamics, p.name, p.customer].map((x) => C.norm(x)).filter(Boolean);
+      const vals = C.distinctValues(t.rows, m.projCol, 2000);
+      m.projVal = vals.find((v) => ids.includes(C.norm(v))) || vals.find((v) => ids.some((id) => id.length > 3 && C.norm(v).includes(id))) || '';
+    }
+    if (p.finMap && p.finMap.sheet === sheet) Object.assign(m, p.finMap);
+    return C.normalizeFinMap(m);
+  }
+  function openMapper(pid, ctx, onDone) {
+    const p = proj(pid);
+    if (!p || cust) return;
+    mapper = { pid, ctx, map: guessMap(p, ctx.wb, ctx.opts), onDone: onDone || null };
+    drawer = null; hmodal = null; invm = null;
+    rerender();
+    const f = document.getElementById('mp-sheet'); if (f) f.focus();
+  }
+  function mapperHtml() {
+    if (!mapper) return '';
+    const p = proj(mapper.pid);
+    if (!p || cust) { mapper = null; return ''; }
+    const { wb, opts, file } = mapper.ctx, m = mapper.map;
+    const aoa = sheetArrays(wb, m.sheet), t = C.sheetTable(aoa, m.headerRow);
+    const mine = m.projCol ? t.rows.filter((r) => C.norm(r[m.projCol]) === C.norm(m.projVal)) : t.rows;
+    const ex = (h) => { const r = mine.find((x) => String(x[h]).trim() !== '') ; const v = r ? String(r[h]).trim() : ''; return v ? ` (e.g. ${v.length > 24 ? v.slice(0, 24) + '…' : v})` : ''; };
+    const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label == null ? v : label)}</option>`;
+    const colSel = (k, label, none) => `<div><label for="mp-${k}">${esc(label)}</label><select id="mp-${k}" data-mp="${k}">${opt('', m[k], none || 'Not in this sheet')}${t.headers.map((h) => opt(h, m[k], h + ex(h))).join('')}</select></div>`;
+    const valSel = (k, col, label) => `<div><label for="mp-${k}">${esc(label)}</label><select id="mp-${k}" data-mp="${k}">${opt('', m[k], 'Choose…')}${C.distinctValues(t.rows, col, 2000).map((v) => opt(v, m[k])).join('')}</select></div>`;
+    let preview = '', ok = false;
+    try {
+      const r = C.readMapped(aoa, m, opts);
+      const sum = (a, f) => a.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+      const wantB = m.layout === 'columns' ? !!(m.labelCol && m.billLabel) : !!(m.billF || m.billA);
+      const wantR = m.layout === 'columns' ? !m.labelCol || !!m.revLabel : !!(m.revF || m.revA);
+      const parts = [];
+      if (wantB) parts.push(`${r.billing.length} billing month${r.billing.length === 1 ? '' : 's'} (${money(sum(r.billing, (x) => x.amount))})`);
+      if (wantR) parts.push(`${r.revenue.length} revenue month${r.revenue.length === 1 ? '' : 's'} (${money(sum(r.revenue, (x) => x.forecast))} forecast)`);
+      if (!parts.length) throw new Error('Pick at least one billing or revenue column');
+      if (!r.billing.length && !r.revenue.length) throw new Error('No amounts found with these choices');
+      ok = true;
+      preview = `Will read ${parts.join(' and ')} from ${r.matched} row${r.matched === 1 ? '' : 's'}.`;
+      if (r.revenue.length) preview = `Will read ${parts.join(' and ')} from ${r.matched} row${r.matched === 1 ? '' : 's'}, ${monthLabel(r.revenue[0].period)} to ${monthLabel(r.revenue[r.revenue.length - 1].period)}.`;
+    } catch (e) { preview = e.message + '.'; }
+    const months = m.layout === 'columns' ? C.monthColumns(t, opts) : [];
+    return `<div class="scrim" data-mpclose="1"></div><div class="hmodal mapm" id="mapm" role="dialog" aria-modal="true" aria-labelledby="mp-title">`
+      + `<div class="ph"><h2 id="mp-title">Choose the columns to read</h2><button class="ic" data-mpclose="1" aria-label="Close">×</button></div>`
+      + `<p class="cs-i" style="margin:2px 0 10px">${esc(file.name)} for ${esc(p.name)}. The file is read in this browser only and never leaves your PC. Your choices are saved on the project and used each time the file is read.</p>`
+      + `<div class="grid2"><div><label for="mp-sheet">Sheet</label><select id="mp-sheet" data-mp="sheet">${wb.SheetNames.map((n) => opt(n, m.sheet)).join('')}</select></div>`
+      + `<div><label for="mp-headerRow">Header row</label><select id="mp-headerRow" data-mp="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(m.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div>`
+      + colSel('projCol', 'Project column', 'The whole sheet is this project') + (m.projCol ? valSel('projVal', m.projCol, 'This project’s value in that column') : '<div></div>') + '</div>'
+      + `<fieldset class="mpl"><legend>Layout</legend><label><input type="radio" name="mp-layout" data-mp="layout" value="rows"${m.layout === 'rows' ? ' checked' : ''}> One row per month</label><label><input type="radio" name="mp-layout" data-mp="layout" value="columns"${m.layout === 'columns' ? ' checked' : ''}> Months across the columns</label></fieldset>`
+      + (m.layout === 'rows'
+        ? `<div class="grid2">${colSel('monthCol', 'Month column', 'Choose…')}${colSel('nameCol', MAP_LABELS.nameCol)}${colSel('billF', MAP_LABELS.billF)}${colSel('billA', MAP_LABELS.billA)}${colSel('revF', MAP_LABELS.revF)}${colSel('revA', MAP_LABELS.revA)}</div>`
+        : `<p class="cs">${months.length ? `${months.length} month columns found: ${esc(monthLabel(months[0].period))} to ${esc(monthLabel(months[months.length - 1].period))}.` : 'No month columns in this header row. Try another header row.'} Amounts are read as forecasts.</p>`
+          + `<div class="grid2">${colSel('labelCol', 'Row label column (Billing / Revenue)', 'None: every row is revenue')}<div></div>`
+          + (m.labelCol ? valSel('billLabel', m.labelCol, 'Billing rows are labelled') + valSel('revLabel', m.labelCol, 'Revenue rows are labelled') : '') + '</div>')
+      + `<p class="mpprev ${ok ? 'ok' : 'err'}" role="status">${esc(preview)}</p>`
+      + `<div class="hmf"><button class="pri" id="mp-save"${ok ? '' : ' disabled'}>Save and read</button><button class="x" data-mpclose="1">Cancel</button></div>`
+      + `<p class="cs">Billing becomes one billing line per month, due on the month’s last day; a month with an actual amount counts as invoiced. Revenue keeps your planned figures and takes the forecast and actuals from the sheet.</p></div>`;
+  }
+  const monthLabel = (period) => { const [y, mo] = period.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); };
+  function mapperChange(el) {
+    const k = el.dataset.mp, m = mapper.map;
+    m[k] = el.value;
+    if (k === 'sheet') { const aoa = sheetArrays(mapper.ctx.wb, m.sheet); m.headerRow = C.guessHeaderRow(aoa); }
+    if (k === 'sheet' || k === 'headerRow') {
+      const t = C.sheetTable(sheetArrays(mapper.ctx.wb, m.sheet), Number(m.headerRow));
+      for (const c of ['projCol', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol']) if (!t.headers.includes(m[c])) m[c] = '';
+    }
+    if (k === 'projCol') m.projVal = '';
+    if (k === 'labelCol') { m.billLabel = ''; m.revLabel = ''; }
+    mapper.map = C.normalizeFinMap(m);
+    rerender();
+    const f = document.getElementById(el.type === 'radio' ? 'mp-sheet' : el.id); if (f) f.focus();
+  }
+  async function mapperSave() {
+    const { pid, ctx, map, onDone } = mapper;
+    const p = proj(pid);
+    if (!p) { mapper = null; rerender(); return; }
+    const before = p.finMap;
+    p.finMap = map;
+    try {
+      const note = await importFin(ctx.file, pid);
+      S.settings.lastFinMap = Object.assign({}, map, { projVal: '' });
+      audit('Changed', `Billing and revenue columns mapped: sheet “${map.sheet}”, ${map.projCol ? map.projCol + ' = ' + map.projVal : 'whole sheet'}`, pid);
+      mapper = null;
+      if (onDone) await onDone(note); else { pendingToast = note; save(); }
+    } catch (e) {
+      p.finMap = before;
+      const pr = document.querySelector('.mpprev'); if (pr) { pr.textContent = 'Could not read: ' + e.message + '.'; pr.className = 'mpprev err'; }
+      return;
+    }
+    queueRender();
+  }
+  /** Re-open the mapping for a linked or uploaded file. */
+  async function remapFin(pid, file) {
+    const p = proj(pid), msg = document.getElementById('finmsg');
+    try {
+      if (!file) {
+        const fh = await srcHandle(p);
+        if (!fh) throw new Error('This file was linked on another laptop. Select Change file to choose it here');
+        if (fh.requestPermission && (await fh.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission to read the file was not given');
+        file = await fh.getFile();
+      }
+      const { wb, opts } = await readWorkbook(file);
+      openMapper(pid, { file, wb, opts }, async (note) => {
+        const q = proj(pid);
+        if (q && WS && (q.srcRel || q.srcLocal)) q.srcMod = file.lastModified;
+        pendingToast = note; delete srcErr[pid]; save();
+      });
+    } catch (e) { if (msg) msg.textContent = 'Could not read the file: ' + e.message + '.'; }
+  }
+  function mapSummary(p) {
+    const m = p.finMap;
+    if (!m) return '';
+    return `<div class="cs">Columns: sheet “${esc(m.sheet)}”${m.projCol ? `, ${esc(m.projCol)} = ${esc(m.projVal)}` : ''}, ${m.layout === 'columns' ? 'months across the columns' : 'one row per month'} · <button class="btnlink" data-finunmap="${esc(p.id)}">Stop using the mapping</button></div>`;
+  }
+
   /** Read a project's financials workbook and apply it in one step. Throws on any problem, changing nothing. */
   async function importFin(file, pid) {
     const p = proj(pid);
     if (!p) throw new Error('That project no longer exists');
     const { wb, opts, rows } = await readWorkbook(file);
-    const billingName = wb.SheetNames.find((n) => /bill/i.test(n));
-    const revenueName = wb.SheetNames.find((n) => /rev/i.test(n));
-    if (!billingName && !revenueName) throw new Error('No sheet named Billing or Revenue. Sheets found: ' + wb.SheetNames.join(', '));
-    const parsed = C.parseFinancials(
-      { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
-      Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, opts),
-    );
+    const ctx = { file, wb, opts };
+    const needMap = (why) => Object.assign(new Error(why), { needMap: ctx });
+    const own = { defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' };
+    let parsed;
+    if (p.finMap) {
+      // Read through the columns the user picked (any layout, e.g. a finance team's sheet that covers many projects).
+      if (!wb.SheetNames.includes(p.finMap.sheet)) throw needMap(`The sheet “${p.finMap.sheet}” is no longer in ${file.name}. Select Map columns to pick it again`);
+      const r = C.readMapped(sheetArrays(wb, p.finMap.sheet), p.finMap, Object.assign(own, opts));
+      const plannedOf = new Map(S.revenue.filter((x) => x.pid === pid).map((x) => [x.period, x.planned]));
+      parsed = {
+        billing: p.finMap.billF || p.finMap.billA || p.finMap.billLabel ? r.billing : null,
+        revenue: p.finMap.revF || p.finMap.revA || p.finMap.revLabel || (p.finMap.layout === 'columns' && !p.finMap.labelCol) ? r.revenue.map((x) => {
+          const planned = plannedOf.has(x.period) && plannedOf.get(x.period) !== '' ? plannedOf.get(x.period) : x.forecast;
+          return Object.assign(x, { planned, status: x.actual !== '' ? 'Recognized' : x.forecast < planned ? 'At risk' : 'On track' });
+        }) : null,
+      };
+      if (!parsed.billing && !parsed.revenue) throw needMap('The mapping picks no billing or revenue columns');
+    } else {
+      const billingName = wb.SheetNames.find((n) => /bill/i.test(n));
+      const revenueName = wb.SheetNames.find((n) => /rev/i.test(n));
+      if (!billingName && !revenueName) throw needMap('Choose which columns hold this project’s billing and revenue');
+      parsed = C.parseFinancials(
+        { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
+        Object.assign(own, opts),
+      );
+    }
     // Everything parsed: now commit in one go.
     const notes = [];
     let delays = [];
@@ -1838,6 +2070,41 @@
       pendingToast = `Billing from ${file.name}: ${added} added, ${updated} updated`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '')
         + `. Matched columns: ${Object.entries(cols.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${cols.unused.join(', ') || 'none'}.`;
+      queueRender();
+    } catch (err) {
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+    }
+  }
+
+  /**
+   * Update milestones from a Microsoft Project plan saved as Excel (File > Save As > Excel workbook, or Export).
+   * Milestones match by name: dates and status are updated, forecast moves are logged in the delay tracker, and new
+   * milestones are added. Milestones that are not in the plan are kept.
+   */
+  async function importPlan(file, pid) {
+    const msg = document.getElementById('xlpmsg');
+    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+    try {
+      const p = proj(pid);
+      if (!p) throw new Error('That project no longer exists');
+      const { wb, opts, rows } = await readWorkbook(file);
+      const sheet = wb.SheetNames.find((n) => /task/i.test(n)) || wb.SheetNames[0];
+      const data = rows(sheet);
+      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
+      const res = C.parsePlan(data, opts);
+      if (!res.milestones.length) throw new Error('No milestones were found. In Microsoft Project, include the Milestone column (or zero-duration tasks) in the export');
+      const { updates, adds } = C.mergePlan(S.milestones.filter((m) => m.pid === pid), res.milestones);
+      let moved = 0;
+      for (const { row, changes } of updates) {
+        const old = row.forecast;
+        Object.assign(row, changes);
+        if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
+      }
+      for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
+      save();
+      audit('Uploaded plan', `${file.name}: ${adds.length} milestones added, ${updates.length} updated`, pid);
+      pendingToast = `Project plan ${file.name}: ${adds.length} milestone${adds.length === 1 ? '' : 's'} added, ${updates.length} updated`
+        + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
       queueRender();
     } catch (err) {
       if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
@@ -1948,6 +2215,49 @@
       + (crit ? `<button id="hm-ok" data-pid="${esc(p.id)}">No change needed</button><button class="x" id="hm-later">Ask me later</button>` : '<button class="x" data-hmclose="1">Cancel</button>')
       + `</div></div>`;
   }
+  /* ---------- RVP directory ---------- */
+  /** RVP is picked from the list admins keep in Settings; picking a name fills the email. */
+  function rvpField(p) {
+    const list = S.settings.rvps || [];
+    if (!list.length) {
+      return `<div><label for="pf-rvp">RVP</label><input id="pf-rvp" data-e="projects" data-id="${esc(p.id)}" data-k="rvp" value="${esc(p.rvp || '')}"><span class="cs">${isAdmin() ? 'Set up the RVP list in Settings to pick from it.' : 'An admin can set up an RVP list in Settings.'}</span></div>`
+        + `<div><label for="pf-rvpEmail">RVP email</label><input id="pf-rvpEmail" data-e="projects" data-id="${esc(p.id)}" data-k="rvpEmail" type="email" value="${esc(p.rvpEmail || '')}"></div>`;
+    }
+    const known = list.some((x) => x.name === p.rvp);
+    const opts = [''].concat(known || !p.rvp ? [] : [p.rvp], list.map((x) => x.name));
+    return `<div><label for="pf-rvpsel">RVP</label><select id="pf-rvpsel" data-pid="${esc(p.id)}">${opts.map((n) => `<option value="${esc(n)}"${n === (p.rvp || '') ? ' selected' : ''}>${n ? esc(n) + (n === p.rvp && !known ? ' (not in the RVP list)' : '') : 'Choose…'}</option>`).join('')}</select></div>`
+      + `<div><label>RVP email</label><div class="dval">${p.rvpEmail ? `<a href="mailto:${esc(p.rvpEmail)}">${esc(p.rvpEmail)}</a>` : '<span class="cs-i">Filled in from the RVP list</span>'}</div></div>`;
+  }
+  function rvpSettings() {
+    const list = S.settings.rvps || [], admin = isAdmin();
+    const rows = list.map((x, i) => admin
+      ? `<tr><td data-l="Name"><input data-rvpname="${i}" value="${esc(x.name)}" aria-label="RVP name"></td><td data-l="Email"><input data-rvpemail="${i}" type="email" value="${esc(x.email)}" aria-label="RVP email"></td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td data-l=""><button class="ic" data-rvpdel="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`
+      : `<tr><td data-l="Name">${esc(x.name)}</td><td data-l="Email">${esc(x.email || '–')}</td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td></td></tr>`).join('')
+      || '<tr><td class="empty" colspan="4">No RVPs yet.</td></tr>';
+    return `<section class="pnl" id="s-rvps"><h2>RVPs</h2><p class="cs" style="margin-top:0">${admin ? 'Names and emails of the RVPs. On each project the RVP is picked from this list and the email fills in. Renaming an RVP here updates their projects.' : 'Kept by admins. On each project the RVP is picked from this list.'}</p>`
+      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Email</th><th class="n">Projects</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + (admin ? `<p class="up"><button id="rvp-add">+ Add RVP</button>${S.projects.some((p) => p.rvp && !list.some((x) => x.name === p.rvp)) ? '<button class="x" id="rvp-import">Add the RVPs already on projects</button>' : ''}</p>` : '') + '</section>';
+  }
+  function rvpChange(el) {
+    if (!isAdmin()) return;
+    const list = S.settings.rvps || [], i = Number(el.dataset.rvpname != null ? el.dataset.rvpname : el.dataset.rvpemail), x = list[i];
+    if (!x) return;
+    if (el.dataset.rvpemail != null) {
+      const e = C.emailOrBlank(el.value);
+      if (el.value.trim() && !e) { say('That doesn\u2019t look like an email address.'); el.value = x.email; return; }
+      x.email = e;
+      for (const p of S.projects) if (p.rvp === x.name) p.rvpEmail = e;
+      audit('Changed', `RVP ${x.name}: email ${e || '(blank)'}`);
+    } else {
+      const name = el.value.trim();
+      if (!name || name === x.name) { el.value = x.name; return; }
+      if (list.some((o, k) => k !== i && lc(o.name) === lc(name))) { say(`${name} is already in the list.`); el.value = x.name; return; }
+      for (const p of S.projects) if (p.rvp === x.name) p.rvp = name;
+      audit('Changed', `RVP ${x.name} renamed to ${name}`); x.name = name;
+    }
+    save(); queueRender();
+  }
+
   /* ---------- environments (systems) ---------- */
   /** Named environments with a type, e.g. Lab 1 (Lab), Prod-East (Production). Activities and upgrades pick from them. */
   function sysEditor(p) {
@@ -2035,7 +2345,7 @@
     let n = 0;
     stdHandover().forEach((item, k) => {
       if (have.has(lc(item).trim())) return;
-      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), notes: '' }); n++;
+      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '' }); n++;
     });
     save(); audit('Added', `${plural(n, 'handover checklist item')}`, pid);
     pendingToast = `Added ${plural(n, 'checklist item')}. Set owners and due dates, then tick them off as sales hands over.`;
@@ -2315,6 +2625,7 @@
         }
         setErr(p.id, '');
       } catch (e) {
+        if (e.needMap) { setErr(p.id, e.message + '. Select Map columns.'); continue; }
         setErr(p.id, e.name === 'NotFoundError'
           ? `Can’t find ${p.srcRel || p.srcFile}. Check that the folder is still syncing, or choose the file again.`
           : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It will be tried again.`);
@@ -2345,14 +2656,23 @@
       try {
         const rel = await WS.resolve(fh);
         const f = await fh.getFile();
+        const link = async (q) => {
+          if (rel) { q.srcRel = rel.join('/'); q.srcLocal = false; }
+          else { q.srcRel = ''; q.srcLocal = true; await kvSet(handleKey(pid), fh); }
+          q.src = ''; q.srcFile = fh.name;
+          q.srcMod = f.lastModified;
+          delete srcErr[pid];
+        };
         // Read the workbook first, so a file that fails to parse never becomes the project's link.
-        const note = await importFin(f, pid);
-        if (rel) { p.srcRel = rel.join('/'); p.srcLocal = false; }
-        else { p.srcRel = ''; p.srcLocal = true; await kvSet(handleKey(pid), fh); }
-        p.src = ''; p.srcFile = fh.name;
-        p.srcMod = f.lastModified;
+        let note;
+        try { note = await importFin(f, pid); } catch (e) {
+          if (!e.needMap) throw e;
+          // Another layout: link it once the user has picked the columns.
+          openMapper(pid, e.needMap, async (n) => { const q = proj(pid); if (q) await link(q); pendingToast = n; save(); });
+          return;
+        }
+        await link(p);
         pendingToast = note;
-        delete srcErr[pid];
         save();
       } catch (e) {
         srcErr[pid] = 'Could not read the file: ' + e.message + '.';
@@ -2379,6 +2699,7 @@
       });
     } catch (e) {
       const p = proj(pid) || start;
+      if (e.needMap) { delete srcErr[pid]; openMapper(pid, e.needMap, async (note) => { const q = proj(pid); if (q) q.srcMod = e.needMap.file.lastModified; pendingToast = note; save(); }); return; }
       srcErr[pid] = e.name === 'NotFoundError' ? `Can’t find ${p.srcRel || p.srcFile}.` : e.message;
     }
     queueRender();
@@ -2481,6 +2802,7 @@
   if (narrow()) { const b = document.getElementById('menu'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', 'Open menu'); }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && hmodal) { e.preventDefault(); closeHealth(hmodal.critical); return; }
+    if (e.key === 'Escape' && mapper) { e.preventDefault(); mapper = null; rerender(); return; }
     if (e.key === 'Escape' && invm) { e.preventDefault(); invm = null; rerender(); return; }
     if (e.key === 'Escape' && drawer) { e.preventDefault(); closeDrawer(); }
   });
@@ -2496,10 +2818,20 @@
       for (const r of S[coll].filter((x) => x.pid === pid && shownRow(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
       queueRender(); return;
     }
-    if (el.id === 'ai-org' || el.id === 'ai-group') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
+    if (el.id === 'ai-org' || el.id === 'ai-group' || el.id === 'ai-owner') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-q' || el.id === 'hl-note' || el.id === 'hm-note' || /^inv-/.test(el.id)) return;
     if (el.dataset.sysname != null || el.dataset.systype != null) { sysChange(el); return; }
+    if (el.dataset.rvpname != null || el.dataset.rvpemail != null) { rvpChange(el); return; }
+    if (el.id === 'pf-rvpsel') {
+      const p = proj(el.dataset.pid), x = (S.settings.rvps || []).find((r) => r.name === el.value);
+      if (!p) return;
+      const old = p.rvp;
+      p.rvp = el.value; p.rvpEmail = x ? x.email : el.value ? p.rvpEmail : '';
+      audit('Changed', `Project details: RVP ${auditVal(old)} → ${auditVal(p.rvp)}`, p.id); save(); queueRender(); return;
+    }
+    if (el.id === 'dl-share' || el.id === 'dl-reason') { const f = delF[el.dataset.pid] || (delF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
+    if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; importPlan(f, Number(el.dataset.pid)); return; }
     if (el.id === 'hl-val' || el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
@@ -2509,11 +2841,16 @@
       if (old !== next[k]) { save(); audit('Changed', k === 'invoiceBody' || k === 'handoverItems' ? `Settings: ${k} updated` : `Settings: ${k} ${auditVal(old)} → ${auditVal(next[k])}`); }
       queueRender(); return;
     }
+    if (el.dataset.mp && mapper) { mapperChange(el); return; }
+    if (el.id === 'finmapf' && el.files[0]) { const f = el.files[0]; el.value = ''; remapFin(Number(el.dataset.pid), f); return; }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
       el.value = ''; // so picking the same file again after fixing it still works
       if (msg) msg.textContent = 'Reading ' + f.name + '…';
-      importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => { if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.'; });
+      importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => {
+        if (err.needMap) { if (msg) msg.textContent = ''; openMapper(pid, err.needMap); return; }
+        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.';
+      });
       return;
     }
     if (el.id === 'af-user') { auditFilter.user = el.value; rerender(); return; }
@@ -2665,11 +3002,12 @@
     if (d.export) {
       const m = el.closest('details'); if (m) m.open = false;
       if (d.export === 'search') exportExcel('actions', 'all', actionResults(), 'Search results', d.dest);
-      else exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid), null, '', d.dest);
+      else exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid), null, '', d.dest, !!d.histonly);
       return;
     }
     if (d.cust) { setCust(d.cust); drawer = null; audit('Started customer view', d.cust); hdr(); location.hash = 'portfolio'; rerender(); return; }
-    if (el.id === 'ai-clear') { actF[d.pid] = { org: '', group: '' }; rerender(); return; }
+    if (el.id === 'ai-clear') { actF[d.pid] = { org: '', group: '', owner: '', severity: '', urgency: '', open: false }; rerender(); return; }
+    if (el.id === 'dl-clear') { delF[d.pid] = {}; rerender(); return; }
     if (el.id === 'fl-clear') { pf.pm = ''; pf.rvp = ''; pf.q = ''; rerender(); return; }
     if (d.health) { openHealth(d.health, false); return; }
     if (d.hmclose) { closeHealth(hmodal && hmodal.critical); return; }
@@ -2679,11 +3017,54 @@
     if (el.id === 'at-ok') { confirmHealth(Number(d.pid)); return; }
     if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
     if (d.invclose) { invm = null; rerender(); return; }
+    if (d.mpclose) { mapper = null; rerender(); return; }
+    if (el.id === 'mp-save') { mapperSave(); return; }
+    if (d.finmap) { remapFin(Number(d.finmap)); return; }
+    if (d.finunmap) { const p = proj(d.finunmap); if (p) { p.finMap = null; save(); audit('Changed', 'Billing and revenue column mapping removed', p.id); rerender(); } return; }
     if (d.inv) { openInvoice(d.inv); return; }
     if (d.invdone) { markInvoiced(d.invdone); return; }
     if (el.id === 'inv-later') { invPostpone(d.pid); return; }
     if (el.id === 'inv-copy') { const m = invoiceEmail(S.billing.find((x) => x.id === Number(d.bid)) || {}); copyText(`To: ${m.to}${m.cc ? '\nCC: ' + m.cc : ''}\nSubject: ${m.subject}\n\n${m.body}`, 'Invoice email copied. Paste it into a new email.'); return; }
     if (el.id === 'ho-std') { addStdHandover(Number(d.pid)); return; }
+    if (el.id === 'rvp-add' && isAdmin()) {
+      const list = S.settings.rvps || (S.settings.rvps = []);
+      let k = list.length + 1, name = 'New RVP ' + k; while (list.some((x) => x.name === name)) name = 'New RVP ' + ++k;
+      list.push({ name, email: '' }); save(); audit('Added', `RVP ${name}`); rerender();
+      const f = document.querySelector(`[data-rvpname="${list.length - 1}"]`); if (f) { f.focus(); f.select(); } return;
+    }
+    if (el.id === 'rvp-import' && isAdmin()) {
+      const list = S.settings.rvps || (S.settings.rvps = []);
+      for (const p of S.projects) if (p.rvp && !list.some((x) => lc(x.name) === lc(p.rvp))) list.push({ name: p.rvp, email: C.emailOrBlank(p.rvpEmail) });
+      save(); audit('Changed', 'Settings: RVP list filled from projects'); rerender(); return;
+    }
+    if (d.rvpdel != null && d.rvpdel !== '' && isAdmin()) {
+      const list = S.settings.rvps || [], x = list[Number(d.rvpdel)];
+      if (!x) return;
+      const n = S.projects.filter((p) => p.rvp === x.name).length;
+      if (n && !confirmed(el, `Click again: ${plural(n, 'project')} keep ${x.name} as RVP`)) return;
+      list.splice(Number(d.rvpdel), 1); save(); audit('Deleted', `RVP ${x.name}`); rerender(); return;
+    }
+    if (d.ropen) { resetOrig.add(Number(d.ropen)); rerender(); const i = document.getElementById('ro-date-' + d.ropen); if (i) i.focus(); return; }
+    if (d.rocancel) { resetOrig.delete(Number(d.rocancel)); rerender(); return; }
+    if (d.rosave) {
+      const id = Number(d.rosave), r = S.delays.find((x) => x.id === id);
+      if (!r) return;
+      const to = (document.getElementById('ro-date-' + id) || {}).value, note = (document.getElementById('ro-note-' + id) || {}).value || '';
+      if (!C.isDate(to)) { say('Choose a date for the original forecast.'); return; }
+      resetOrig.delete(id);
+      if (to !== r.from) {
+        historyOf(r).push({ at: stamp(), what: 'Original forecast reset', from: r.from, to, note, by: byName() });
+        audit('Changed', `Delay “${r.item || 'untitled'}”: original forecast ${auditVal(r.from)} → ${auditVal(to)}${note ? ' (' + note + ')' : ''}`, r.pid);
+        r.from = to; save();
+        const n = C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
+        pendingToast = `Original forecast reset to ${fmtDate(to)}.${isFinite(n) ? ` The delay is now ${n} day${Math.abs(n) === 1 ? '' : 's'}.` : ''}`;
+      }
+      rerender(); return;
+    }
+    if (d.ai) {
+      const f = actF[d.pid] || (actF[d.pid] = { org: '', group: '' }); const [k, v] = d.ai.split('|');
+      if (f[k] === v && f.open) { f[k] = ''; f.open = !!(f.owner || f.severity || f.urgency); } else { f[k] = v; f.open = true; }
+      rerender(); const s2 = document.getElementById('s-actions'); if (s2) s2.scrollIntoView({ block: 'start' }); return; }
     if (d.sysadd) {
       const p = proj(d.sysadd); if (!p) return;
       let k = p.systems.length + 1, name = 'Environment ' + k;
@@ -2735,6 +3116,7 @@
       if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
       if ('system' in r && !r.system) r.system = d.sys || sysNames(pid)[0] || '';
       if (d.add === 'upgrades' && d.comp) { const cur = C.upgradeHistory(S.upgrades.filter((u) => u.pid === pid), d.comp, r.system)[0]; r.component = d.comp; r.fromVer = cur ? cur.version : ''; }
+      if (d.add === 'upgrades') chainUpgrades(pid);
       if (d.add === 'handover' && 'owner' in r) r.owner = (proj(pid) || {}).dm || '';
       if (d.add === 'upgrades' && !r.by) r.by = (proj(pid) || {}).dm || '';
       S[d.add].push(r); save(); audit('Added', `${ADD_LABEL[d.add]} “${rowLabel(d.add, r)}”`, pid); openDrawer(d.add, r.id, true); return;
@@ -2742,11 +3124,14 @@
     if (d.del) {
       if (!confirmed(el, 'Confirm delete')) return;
       const gone = S[d.del].find((x) => x.id === Number(d.id));
-      S[d.del] = S[d.del].filter((x) => x.id !== Number(d.id)); save();
+      S[d.del] = S[d.del].filter((x) => x.id !== Number(d.id));
+      if (d.del === 'upgrades' && gone) chainUpgrades(gone.pid);
+      save();
       if (gone) audit('Deleted', `${ADD_LABEL[d.del] || d.del} “${rowLabel(d.del, gone)}”`, gone.pid);
       rerender(); return;
     }
     if (d.delp) {
+      if (!canDeleteProject(proj(d.delp))) { say('Only the person who created this project, or an admin, can delete it.'); return; }
       if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
       const id = Number(d.delp);
       audit('Deleted project', (proj(id) || {}).name || '', id);
@@ -2781,7 +3166,7 @@
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'tpl') {
-      const h = 'Action\tType\tSeverity\tUrgency\tOwner organization\tResponsible group\tResponsible resource\tResource email\tCreated\tDue date\tStatus\tCustomer view';
+      const h = 'Action\tType\tSeverity\tPriority\tOwner organization\tResponsible group\tOwner(s)\tOwner email(s)\tOpened\tDue date\tStatus\tCustomer view';
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'tplr') {
@@ -2792,7 +3177,7 @@
     if (el.id === 'addP') {
       const id = nextId();
       S.projects.push({ id, name: 'New project', customer: '', pm: '', pmEmail: '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
-        oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], systems: C.DEFAULT_SYSTEMS.slice(), po: '', invTo: '', invCc: '', value: '', start: today, end: t(180), stake: '' });
+        oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], systems: C.DEFAULT_SYSTEMS.map((x) => Object.assign({}, x)), createdBy: me ? me.email : '', po: '', invTo: '', invCc: '', value: '', start: today, end: t(180), stake: '' });
       projTab[id] = 'people'; // open on Details & setup
       save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
     }
@@ -2811,7 +3196,7 @@
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; hmodal = null; invm = null; topbar.classList.remove('open');
+    drawer = null; hmodal = null; invm = null; mapper = null; topbar.classList.remove('open');
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });
 
