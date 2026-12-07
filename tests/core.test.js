@@ -274,3 +274,52 @@ test('parseRisks maps a risk register sheet', () => {
   assert.deepEqual(res.items[0], { title: 'Late kit', area: 'Schedule', prob: 'High', impact: 'Low', mitigation: 'Order early', owner: 'Sam', status: 'Open', share: 'Internal only' });
   assert.throws(() => C.parseRisks([{ Foo: 1 }]));
 });
+
+test('latestVersions keeps the newest upgrade per component and system', () => {
+  const U = [
+    { id: 1, component: 'AMF', system: 'Lab', version: '1.0', date: '2026-01-01' },
+    { id: 2, component: 'AMF', system: 'Lab', version: '1.2', date: '2026-03-01' },
+    { id: 3, component: 'amf', system: 'Production', version: '1.0', date: '2026-02-01' },
+    { id: 4, component: 'AMF', system: 'Lab', version: '1.1', date: '2026-02-01' },
+  ];
+  const v = C.latestVersions(U);
+  assert.equal(v.length, 2);
+  const lab = v.find((x) => x.system === 'Lab');
+  assert.equal(lab.version, '1.2');
+  assert.equal(lab.count, 3);
+  assert.deepEqual(C.upgradeHistory(U, 'AMF', 'lab').map((u) => u.version), ['1.2', '1.1', '1.0']);
+});
+
+test('invoicesDue lists open billing within the lead days, oldest first', () => {
+  const B = [
+    { id: 1, forecast: '2026-12-10', status: 'Not started' },
+    { id: 2, forecast: '2026-12-30', status: 'Not started' },
+    { id: 3, forecast: '2026-12-01', status: 'Invoiced' },
+    { id: 4, forecast: '2026-12-03', status: 'Ready to bill' },
+  ];
+  assert.deepEqual(C.invoicesDue(B, '2026-12-07', 7).map((b) => b.id), [4, 1]);
+  assert.deepEqual(C.invoicesDue(B, '2026-12-07', 30).map((b) => b.id), [4, 1, 2]);
+});
+
+test('fillTemplate and mailtoLink build the invoice email', () => {
+  assert.equal(C.fillTemplate('{project}: {amount} {unknown}', { project: 'P', amount: '$5' }), 'P: $5 {unknown}');
+  const m = C.mailtoLink('a@b.com; c@d.com', 'e@f.com', 'Invoice 1', 'Line 1\nLine 2');
+  assert.ok(m.startsWith('mailto:a@b.com;c@d.com?cc='));
+  assert.ok(m.includes('subject=Invoice%201'));
+  assert.ok(m.includes('body=Line%201%0D%0ALine%202'));
+});
+
+test('settings and projects get invoicing, handover and systems defaults', () => {
+  const st = C.normalizeSettings({ invoiceTo: 'ap@x.com, not-an-email', invoiceLead: '200', handoverItems: ' A \n\n B ' });
+  assert.equal(st.invoiceTo, 'ap@x.com');
+  assert.equal(st.invoiceLead, 90);
+  assert.equal(st.handoverItems, 'A\nB');
+  assert.equal(st.invoiceSubject, C.DEFAULT_INVOICE_SUBJECT);
+  const s = C.normalizeState({ projects: [{ id: 1, name: 'P' }, { id: 2, name: 'Q', systems: 'Lab; DR' }],
+    activities: [{ id: 3, pid: 1, status: 'in progress' }, { id: 4, pid: 9 }], handover: [{ id: 5, pid: 1, status: 'done' }] });
+  assert.deepEqual(s.projects[0].systems, C.DEFAULT_SYSTEMS);
+  assert.deepEqual(s.projects[1].systems, ['Lab', 'DR']);
+  assert.equal(s.activities.length, 1);
+  assert.equal(s.activities[0].status, 'In progress');
+  assert.equal(s.handover[0].status, 'Done');
+});

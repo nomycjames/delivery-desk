@@ -87,6 +87,7 @@ main{margin:var(--tb) 0 0 var(--sw);padding:16px clamp(12px,2vw,26px) 48px;max-w
 .crumb:hover{color:var(--pri);text-decoration:underline}
 .btnlink{display:inline-flex;align-items:center;min-height:32px;padding:4px 11px;border:1px solid var(--line);border-radius:6px;background:var(--row);color:var(--ink);font:400 13px Inter,system-ui,sans-serif;text-decoration:none}
 .btnlink:hover{border-color:var(--pri);color:var(--pri)}
+.btnlink.pri{background:var(--pri-bg);border-color:var(--pri-bg);color:#fff;font-weight:500}.btnlink.pri:hover{color:#fff;filter:brightness(1.08)}
 .banner{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--t-orange);color:var(--f-orange);border-radius:8px;padding:8px 14px;margin-bottom:12px}
 
 /* KPI cards: neutral figures; a small pill marks the one that needs action */
@@ -112,6 +113,17 @@ main{margin:var(--tb) 0 0 var(--sw);padding:16px clamp(12px,2vw,26px) 48px;max-w
 .attn-l li{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;font-size:13px}
 .attn .cs-i{font-size:12.5px}
 
+.attn.inv{background:var(--t-orange);border-color:light-dark(#e6cfb0,#5a3d1c)}
+.attn.inv h2{color:var(--f-orange)}
+.attn-l li .up{margin-left:auto}
+.attn-l li .up button{min-height:26px;padding:1px 10px;font-size:12.5px}
+.upill.invp{background:var(--t-orange);border-color:light-dark(#e6cfb0,#5a3d1c);color:var(--f-orange)}
+.upill.invp i{width:7px;height:7px;border-radius:50%;background:var(--s-orange)}
+.ver{font-variant-numeric:tabular-nums;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px;background:var(--t-grey);padding:0 6px;border-radius:4px}
+.hlist li.cur .ver{background:var(--t-blue);color:var(--f-blue)}
+.hmodal.invm{width:min(680px,96vw);top:6vh;max-height:88vh}
+.hmodal.invm textarea{font:13px/1.45 Inter,system-ui,sans-serif;resize:vertical}
+#s-handover .bars{margin-bottom:6px}
 /* timeline */
 .tl-axis,.tl-row{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px;align-items:center}
 .tl-row{padding:6px 0;border-top:1px solid var(--line)}

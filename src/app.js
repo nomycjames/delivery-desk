@@ -63,6 +63,7 @@
       [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual', 'S. Kumar', 'T. Nakamura', ['Delivery', 'Logistics', 'Store operations']],
     ].map(([id, name, customer, dm, health, value, ptype, pm, rvp, groups]) => ({
       id, name, customer, dm, health, value, ptype, dmEmail: mail(dm), pm, pmEmail: mail(pm), rvp, rvpEmail: mail(rvp), groups,
+      systems: id === 3 ? ['Lab', 'Production'] : ['Lab', 'Staging', 'Production'], po: 'PO-' + (45000 + id * 113), invTo: 'billing@company.com', invCc: '',
       healthLog: HL[id].map(([h, note, n], k, a) => ({ at: at(n, 9 + k), health: h, from: k ? a[k - 1][0] : '', note, by: dm })),
       start: t(-120), end: t(150), stake: 'finance@company.com; sponsor@company.com',
       oracle: 'PRJ-' + (24010 + id * 37), dyn: 'OPP-' + (88120 + id * 211), funding: Math.round(value * 0.92),
@@ -143,7 +144,34 @@
       [3, 'Mei Tan', 'Data Platform Lead', 'm.tan@cedarhealth.example', '+65 6555 0199', 'Asia/Singapore'],
       [4, 'Luis Ortega', 'Store Operations Manager', 'lakeside.pm@lakeside.example', '+1 312 555 0110', 'America/Chicago'],
     ].map(([pid, name, designation, email, phone, tz]) => ({ id: i++, pid, name, designation, email, phone, tz }));
-    return C.normalizeState({ projects: P, billing: B, revenue: R, actions: A, risks: K, milestones: M, delays: D, contacts: CT, next: i });
+    const ops = sampleOps(i, dm);
+    return C.normalizeState(Object.assign({ projects: P, billing: B, revenue: R, actions: A, risks: K, milestones: M, delays: D, contacts: CT }, ops.rows, { next: ops.next }));
+  }
+  /** Sample activities, upgrades and handover checklists, numbered from `i`. */
+  function sampleOps(i, dm) {
+    const AC = [
+      [1, 'Install ERP integration adapters', 'Lab', 'Installation', -14, -10, 'Done', 'Shared with customer'],
+      [1, 'Configure finance interfaces', 'Lab', 'Configuration', -8, 2, 'In progress', 'Shared with customer'],
+      [1, 'End-to-end UAT run 1', 'Staging', 'Testing', 3, 12, 'Planned', 'Shared with customer'],
+      [1, 'Production cutover rehearsal', 'Production', 'Migration', 40, 42, 'Planned', 'Internal only'],
+      [2, 'Load sample CRM data into lab', 'Lab', 'Migration', -20, -6, 'Done', 'Internal only'],
+      [2, 'Apply security patch to CRM core', 'Lab', 'Upgrade', -5, -2, 'In progress', 'Shared with customer'],
+      [2, 'Performance test with 3 extra sources', 'Staging', 'Testing', 6, 15, 'Planned', 'Internal only'],
+      [3, 'Provision data lake workspace', 'Production', 'Installation', -30, -25, 'Done', 'Shared with customer'],
+      [4, 'Pilot store POS image refresh', 'Lab', 'Upgrade', -3, 1, 'In progress', 'Shared with customer'],
+    ].map(([pid, title, system, type, a, b, status, share]) => ({ id: i++, pid, title, system, type, owner: dm(pid), start: t(a), end: t(b), status, notes: '', share }));
+    const UP = [
+      [1, 'Integration adapter', 'Lab', '', '4.1.0', -60], [1, 'Integration adapter', 'Lab', '4.1.0', '4.2.1', -12], [1, 'Integration adapter', 'Production', '', '4.1.0', -55],
+      [1, 'Finance connector', 'Lab', '', '2.0.3', -30], [1, 'Finance connector', 'Lab', '2.0.3', '2.1.0', -3],
+      [2, 'CRM core', 'Lab', '', '11.4', -40], [2, 'CRM core', 'Lab', '11.4', '11.5 SP1', -2], [2, 'CRM core', 'Production', '', '11.4', -35],
+      [3, 'Data lake runtime', 'Production', '', '3.3', -25], [4, 'POS image', 'Lab', '', '2026.09', -50], [4, 'POS image', 'Lab', '2026.09', '2026.11', -1],
+    ].map(([pid, component, system, fromVer, version, d]) => ({ id: i++, pid, component, system, fromVer, version, date: t(d), by: dm(pid), notes: '' }));
+    const items = C.DEFAULT_HANDOVER.split('\n');
+    const HO = [];
+    [[1, 10], [2, 7], [3, 13]].forEach(([pid, done]) => items.forEach((item, k) => HO.push({
+      id: i++, pid, item, status: k < done ? 'Done' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), notes: '',
+    })));
+    return { rows: { activities: AC, upgrades: UP, handover: HO }, next: i };
   }
 
   /* ---------- state ---------- */
@@ -151,7 +179,16 @@
   function loadLocal() {
     try {
       const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (raw && Array.isArray(raw.projects) && Array.isArray(raw.delays)) return C.normalizeState(raw);
+      if (raw && Array.isArray(raw.projects) && Array.isArray(raw.delays)) {
+        const st = C.normalizeState(raw);
+        if (!Array.isArray(raw.activities) && st.projects.some((p) => p.id >= 1 && p.id <= 4)) { // sample data saved before these registers existed
+          const ops = sampleOps(st.next, (pid) => (st.projects.find((p) => p.id === pid) || {}).dm || '');
+          for (const k of Object.keys(ops.rows)) st[k] = ops.rows[k].filter((r) => st.projects.some((p) => p.id === r.pid));
+          st.next = ops.next;
+          for (const p of st.projects) if (!p.invTo) p.invTo = 'billing@company.com';
+        }
+        return st;
+      }
     } catch (e) { /* storage unavailable or corrupt: fall back to sample data */ }
     return sample(false);
   }
@@ -179,7 +216,7 @@
   let cust = '';
   try { cust = sessionStorage.getItem('dd-cust') || ''; } catch (e) { /* storage blocked */ }
   const SHARED = C.SHARED;
-  const SHARE_COLLS = new Set(['actions', 'risks', 'delays']);
+  const SHARE_COLLS = new Set(['actions', 'risks', 'delays', 'activities']);
   function setCust(name) {
     cust = name || '';
     toastEl.style.display = 'none'; // never carry an internal message onto the shared screen
@@ -319,7 +356,7 @@
     });
   }
   /** A short label for a row in an audit entry. */
-  const rowLabel = (coll, r) => String(r.name || r.title || r.item || r.period || ADD_LABEL[coll] || coll);
+  const rowLabel = (coll, r) => String(r.name || r.title || r.item || r.period || (r.component ? r.component + (r.version ? ' ' + r.version : '') : '') || ADD_LABEL[coll] || coll);
   const auditVal = (v) => (v === '' || v == null ? '(blank)' : C.isDate(v) ? fmtDate(v) : String(v));
   const historyOf = (d) => (Array.isArray(d.history) ? d.history : (d.history = []));
   /** Add a delay entry, logged today, with the first line of its change history. */
@@ -367,6 +404,7 @@
   const ST_COLORS = {
     green: ['Done', 'Complete', 'Paid', 'Invoiced', 'Recognized', 'Closed', 'On track', 'Green'],
     orange: ['Amber', 'High', 'On hold'],
+    grey: ['Planned', 'Not started', 'Not applicable', 'Cancelled'],
     red: ['At risk', 'Delayed', 'Slipped', 'Red', 'Critical'],
     blue: ['Open', 'In progress', 'Mitigating', 'New', 'Work in progress'],
     purple: ['Ready to bill'],
@@ -433,6 +471,23 @@
       { k: 'share', l: 'Customer view', o: O.share },
     ],
   };
+  SCHEMA.activities = [
+    { k: 'title', l: 'Activity' }, { k: 'system', l: 'System', o: (r) => systemOptions(r.pid, r.system) }, { k: 'type', l: 'Type', o: O.activityType },
+    { k: 'owner', l: 'Owner' }, { k: 'start', l: 'Start', t: 'date' }, { k: 'end', l: 'End', t: 'date' }, { k: 'status', l: 'Status', o: O.activityStatus },
+    { k: 'notes', l: 'Notes' }, { k: 'share', l: 'Customer view', o: O.share },
+  ];
+  SCHEMA.upgrades = [
+    { k: 'component', l: 'Component', list: 'complist' }, { k: 'system', l: 'System', o: (r) => systemOptions(r.pid, r.system) },
+    { k: 'fromVer', l: 'From version' }, { k: 'version', l: 'Version' }, { k: 'date', l: 'Upgraded on', t: 'date' }, { k: 'by', l: 'By' }, { k: 'notes', l: 'Notes' },
+  ];
+  SCHEMA.handover = [
+    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'notes', l: 'Notes' },
+  ];
+  /** Systems (Lab, Production…) are defined per project, under Details & setup. */
+  const systemOptions = (pid, cur) => { const l = ((proj(pid) || {}).systems || []).slice(); if (cur && !l.includes(cur)) l.unshift(cur); return l.length ? l : ['']; };
+  const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
+  const hoOpen = (h) => h.status !== 'Done' && h.status !== 'Not applicable';
+  const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
   /** Owner organization: the internal organization or the project's customer. */
   const orgOptions = (pid) => [orgName(), (proj(pid) || {}).customer].filter((x, i, a) => x && a.indexOf(x) === i);
   /** Responsible groups are defined per project, under Details & setup. */
@@ -452,7 +507,11 @@
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
       history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
-  const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder' };
+  BLANK.activities = () => ({ title: 'New activity', system: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
+  BLANK.upgrades = () => ({ component: '', system: '', fromVer: '', version: '', date: today, by: byName(), notes: '' });
+  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), notes: '' });
+  const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder',
+    activities: 'activity', upgrades: 'upgrade', handover: 'checklist item' };
   /** Current time in a contact's time zone, e.g. "Tue 9:05 AM". */
   function localTime(tz) {
     if (!tz) return '–';
@@ -547,6 +606,16 @@
       { l: 'Prob. / impact', h: (r) => `<span class="pi">${lvl(r.prob)}<span class="cs-i">/</span>${lvl(r.impact)}</span>` },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
     ],
+    activities: [
+      { l: 'Activity', cls: 'wide', h: (r) => tt(r.title, r.notes) + shareTag(r) }, { l: 'Status', st: 1 }, { l: 'Type', h: (r) => tx(r.type) },
+      { l: 'Owner', h: (r) => person(r.owner) }, { l: 'Start', cls: 'nw', h: (r) => fd(r.start) },
+      { l: 'End', cls: 'nw', h: (r) => fd(r.end) + (actLateOps(r) ? ' ' + pill('p-bad', daysBetween(r.end, today) + 'd late') : '') },
+    ],
+    handover: [
+      { l: 'Checklist item', cls: 'wide', h: (r) => tt(r.item, r.notes) }, { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => person(r.owner) },
+      { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (hoLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : '') },
+      { l: 'Notes', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') },
+    ],
     contacts: [
       { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
       { l: 'Email', h: (r) => (r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : '–') },
@@ -565,6 +634,7 @@
     risks: { of: (r) => r.status || 'Open', order: () => O.riskStatus, late: (r) => r.status !== 'Closed' && r.impact === 'High', lateWord: 'high impact', unit: 'risk' },
     billing: { of: (r) => (C.isOpenBilling(r) ? 'To bill' : 'Invoiced and paid'), order: () => ['To bill', 'Invoiced and paid'], late: (r) => billSlip(r) > 0 || billLate(r), lateWord: 'slipped', unit: 'milestone' },
     delays: { of: (r) => r.kind || 'Other', order: () => O.delayArea, unit: 'delay' },
+    activities: { of: (r) => r.system || 'No system', order: (pid) => ((proj(pid) || {}).systems || []).concat('No system'), done: (r) => r.status === 'Done' || r.status === 'Cancelled', late: actLateOps, unit: 'activity' },
   };
   /** Group rows and render them with header rows. rowHtml(r) returns one or more <tr>. */
   function grouped(coll, pid, rows, rowHtml, span) {
@@ -623,8 +693,9 @@
   /* ---------- edit drawer ---------- */
 
   let drawer = null;   // { e: collection, id } of the row open in the side drawer
-  const DRAWER_TITLE = { billing: 'Billing milestone', revenue: 'Revenue month', actions: 'Action item', risks: 'Risk', milestones: 'Milestone', delays: 'Delay', contacts: 'Customer stakeholder' };
-  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery']);
+  const DRAWER_TITLE = { billing: 'Billing milestone', revenue: 'Revenue month', actions: 'Action item', risks: 'Risk', milestones: 'Milestone', delays: 'Delay', contacts: 'Customer stakeholder',
+    activities: 'Activity', upgrades: 'Upgrade', handover: 'Handover checklist item' };
+  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes']);
   function drawerInput(e, r, c) {
     const a = `id="dr-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
@@ -652,6 +723,8 @@
         + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
     }
     if (e === 'contacts') extra = `<div class="df full"><label>Local time now</label><div class="dval">${esc(localTime(r.tz))}</div></div>${tzList()}`;
+    if (e === 'upgrades') extra = `<datalist id="complist">${[...new Set(S.upgrades.filter((u) => u.pid === r.pid && u.component).map((u) => u.component))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`
+      + `<div class="df full"><label>Upgrade history of this component</label>${upgradeHist(r.pid, r.component, r.system, r.id)}</div>`;
     return `<div class="scrim" data-drclose="1"></div><aside class="drawer" id="drawer" role="dialog" aria-labelledby="drh-title">`
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
       + `<div class="drb">${fields}${extra}</div>`
@@ -690,12 +763,13 @@
       if (coll === 'delays') o['Delay (days)'] = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : '';
       if (coll === 'delays') o.Logged = exportVal({ t: 'date' }, r.logged);
       if (coll === 'contacts') o['Local time now'] = localTime(r.tz);
+      if (coll === 'activities') o['Days late'] = actLateOps(r) ? daysBetween(r.end, today) : '';
       return o;
     });
   }
-  const EXPORT_NAMES = { actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders' };
+  const EXPORT_NAMES = { actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
   /* Row selection for export: ticked rows of each table, this browser only. */
-  const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set() };
+  const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set(), activities: new Set() };
   const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
   const selHead = (coll, rows) => `<th class="selc"><input type="checkbox" data-selall="${coll}" aria-label="Select all"${rows.length && rows.every((r) => sel[coll].has(r.id)) ? ' checked' : ''}></th>`;
   /** What an export holds: the rows on the page (customer view and filters applied), and of those only the ticked ones if any are ticked. */
@@ -718,7 +792,13 @@
       const list = given || exportList(coll, pid);
       const p = pid === 'all' ? null : proj(pid);
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
+      if (coll === 'upgrades') {
+        // First sheet: the latest version of each component on each system. Second: every upgrade, newest first.
+        const cur = C.latestVersions(list).map((v) => ({ Project: (proj(v.row.pid) || {}).name || '', Component: v.component, System: v.system, 'Current version': v.version,
+          'Upgraded on': exportVal({ t: 'date' }, v.date), By: v.row.by || '', Upgrades: v.count }));
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cur, { cellDates: true }), 'Current versions');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))), { cellDates: true }), 'Upgrade history');
+      } else XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
       if (coll === 'delays') {
         const hist = [];
         for (const d of list) for (const h of historyOf(d)) {
@@ -800,7 +880,7 @@
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
     const body = grouped(e, pid, rows, (r) => `<tr class="${ro ? '' : 'click'}${progRow(r) ? ' rp' : ''}"${ro ? '' : ` data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
-      + (ro ? '' : `<td data-l="">${editBtn(e, r)}</td>`) + '</tr>', span)
+      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${editBtn(e, r)}</div></td>`) + '</tr>', span)
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
@@ -900,6 +980,15 @@
       + `<section class="pnl"><h2>Look</h2><p class="up">${lb('compact', 'Compact (default)')}${lb('glass', 'Liquid Glass')}</p><p class="cs">Compact: light, dense rows and collapsible groups. Liquid Glass: translucent panels over a soft colour background.</p></section>`
       + `<section class="pnl"><h2>Internal organization</h2><div class="grid2"><div><label for="set-orgName">Name used for “Owner organization”</label><input id="set-orgName" data-set="orgName" value="${esc(st.orgName)}"></div></div>`
       + `<p class="cs">Action items are owned either by this organization or by the project's customer.</p></section>`
+      + `<section class="pnl" id="s-invtpl"><h2>Invoice email</h2><p class="cs" style="margin-top:0">When a billing milestone is due, its project page shows a reminder with <b>Create invoice email</b>, filled from this template. Projects can override the recipients and set their PO number under Details &amp; setup.</p>`
+      + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com"></div>`
+      + `<div><label for="set-invoiceCc">CC (default)</label><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}"></div>`
+      + `<div><label for="set-invoiceLead">Remind this many days before the milestone date</label><input id="set-invoiceLead" data-set="invoiceLead" type="number" min="0" max="90" value="${esc(st.invoiceLead)}"></div></div>`
+      + `<div style="margin-top:10px"><label for="set-invoiceSubject">Subject</label><input id="set-invoiceSubject" data-set="invoiceSubject" value="${esc(st.invoiceSubject)}"></div>`
+      + `<div style="margin-top:10px"><label for="set-invoiceBody">Message</label><textarea id="set-invoiceBody" data-set="invoiceBody" rows="12">${esc(st.invoiceBody)}</textarea></div>`
+      + `<p class="cs">Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p><p><button class="x" id="set-invreset">Reset to the default template</button></p></section>`
+      + `<section class="pnl" id="s-hotpl"><h2>Standard handover checklist</h2><p class="cs" style="margin-top:0">One item per line. A project's Handover tab can start from this list; each project can then add, remove or adjust items.</p>`
+      + `<textarea id="set-handoverItems" data-set="handoverItems" rows="10">${esc(st.handoverItems)}</textarea></section>`
       + `<section class="pnl"><h2>Exports to SharePoint</h2>`
       + `<p class="cs" style="margin-top:0">Delivery Desk runs as a file on your PC, so it can't sign in to SharePoint and upload directly. <b>Save to SharePoint folder</b> writes the export into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it, usually within a minute.</p>`
       + `<div class="grid2"><div><label for="set-spUrl">SharePoint folder link (opened after an export)</label><input id="set-spUrl" data-set="spUrl" type="url" placeholder="https://yourcompany.sharepoint.com/sites/Delivery/Shared Documents/Exports" value="${esc(st.spUrl)}"></div>`
@@ -1016,10 +1105,10 @@
       + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p></section>`;
   }
 
-  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['people', 'Details & setup']];
+  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Handover'], ['people', 'Details & setup']];
   // Customer view: no financials, and the last tab holds only the customer stakeholders.
-  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['people', 'Stakeholders']];
-  const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people' };
+  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
+  const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people', 's-activities': 'ops', 's-upgrades': 'ops', 's-handover': 'handover', 's-systems': 'people', 's-invoice': 'people' };
   const projTab = {};   // project id -> open tab (this browser only)
   const healthDraft = {}; // project id -> { health, note } typed but not saved yet
 
@@ -1060,7 +1149,8 @@
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
       : `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">`}</div>`;
     const select = (k, l, opts, blankLabel) => `<div><label for="pf-${k}">${esc(l)}</label><select id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}">${(blankLabel ? [''] : []).concat(opts).map((o) => `<option value="${esc(o)}"${o === (p[k] || '') ? ' selected' : ''}>${o ? esc(o) : esc(blankLabel)}</option>`).join('')}</select></div>`;
-    const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk };
+    const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk,
+      ops: S.activities.filter((a) => a.pid === p.id && actLateOps(a)).length, handover: S.handover.filter((h) => h.pid === p.id && hoLate(h)).length };
     const tabs = tabsList.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-ptab="${k}" data-pid="${esc(p.id)}">${l}${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}</button>`).join('');
     const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
@@ -1069,7 +1159,7 @@
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
           + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
-          + attnBar(p) + figs(st, p.id))
+          + attnBar(p) + invoiceBar(p) + figs(st, p.id))
       + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
     if (tab === 'overview') {
@@ -1093,6 +1183,13 @@
     } else if (tab === 'actions') {
       body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
         + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
+    } else if (tab === 'ops') {
+      body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${exportMenu('activities', p.id)}</div></div>`
+        + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each system, grouped by system. The systems for this project (${esc((p.systems || []).join(', ') || 'none yet')}) are set under Details &amp; setup.</p>`)
+        + `${editTable('activities', p.id)}</section>`
+        + (cust ? '' : upgradesPanel(p));
+    } else if (tab === 'handover') {
+      body = handoverPanel(p);
     } else {
       const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
       body = cust ? contacts
@@ -1103,8 +1200,12 @@
         + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-health="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
         + `<section class="pnl" id="s-groups"><h2>Responsible groups</h2><p class="cs" style="margin:0 0 10px">The teams an action item can be assigned to on this project, one per line, for example RAN integration, Core, Customer IT. Action items pick from this list.</p>`
         + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
+        + `<section class="pnl" id="s-systems"><h2>Systems</h2><p class="cs" style="margin:0 0 10px">The environments this project works on, one per line, for example Lab, Staging, Production, DR. Activities and upgrades pick from this list.</p>`
+        + `<textarea id="pf-systems" data-e="projects" data-id="${esc(p.id)}" data-k="systems" rows="4" aria-label="Systems, one per line">${esc((p.systems || []).join('\n'))}</textarea></section>`
+        + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
+        + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div></section>`
         + contacts
-        + `<section class="pnl"><h2>Danger zone</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays and stakeholders.</p><button class="x" data-delp="${esc(p.id)}">Delete project</button></section>`;
+        + `<section class="pnl"><h2>Danger zone</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist.</p><button class="x" data-delp="${esc(p.id)}">Delete project</button></section>`;
     }
     return head + `<div role="tabpanel">${body}</div>`;
   }
@@ -1302,7 +1403,7 @@
   }
 
   let sumFOpen = false;   // the Summary's per-section filters are folded away until opened
-  document.addEventListener('toggle', (e) => { if (e.target && e.target.id === 'sumfd') sumFOpen = e.target.open; }, true);
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.id === 'sumfd') sumFOpen = e.target.open; if (e.target && e.target.id === 'upg-all') upgAllOpen = e.target.open; }, true);
   function summaryView() {
     const chk = (k, l) => `<label class="chk"><input type="checkbox" data-sum="${k}"${sumOpt[k] ? ' checked' : ''}> ${l}</label>`;
     const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -1520,6 +1621,7 @@
     else app.innerHTML = portfolio();
     app.insertAdjacentHTML('beforeend', drawerHtml());
     app.insertAdjacentHTML('beforeend', healthModalHtml());
+    app.insertAdjacentHTML('beforeend', invoiceModalHtml());
     if (hmFocus && hmodal) { hmFocus = false; const f = document.getElementById(hmodal.critical ? 'hm-save' : 'hm-val'); if (f) setTimeout(() => f.focus(), 0); }
   }
 
@@ -1598,8 +1700,8 @@
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
-    if (coll === 'projects' && k === 'groups') {
-      r.groups = el.value.split(/[\n;]/).map((g) => g.trim()).filter((g, i, a) => g && a.indexOf(g) === i);
+    if (coll === 'projects' && (k === 'groups' || k === 'systems')) {
+      r[k] = el.value.split(/[\n;]/).map((g) => g.trim()).filter((g, i, a) => g && a.indexOf(g) === i);
     } else {
       r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
         : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
@@ -1837,6 +1939,131 @@
       + (crit ? `<button id="hm-ok" data-pid="${esc(p.id)}">No change needed</button><button class="x" id="hm-later">Ask me later</button>` : '<button class="x" data-hmclose="1">Cancel</button>')
       + `</div></div>`;
   }
+  /* ---------- versions and upgrades ---------- */
+  const upgOpen = new Set();   // "pid|component|system" whose history is expanded (this browser only)
+  const upgKey = (pid, c, sys) => pid + '|' + lc(c).trim() + '|' + lc(sys).trim();
+  function upgradeHist(pid, component, system, curId) {
+    const h = C.upgradeHistory(S.upgrades.filter((u) => u.pid === pid), component, system);
+    return `<ul class="hlist">${h.map((u) => `<li${u.id === curId ? ' class="cur"' : ''}><span class="cs-i">${fd(u.date)}</span> ${u.fromVer ? esc(u.fromVer) + ' → ' : ''}<span class="ver">${esc(u.version || '–')}</span>`
+      + `${u.by ? ` <span class="cs-i">· ${esc(u.by)}</span>` : ''}${u.notes ? ` <span class="cs-i">· ${esc(u.notes)}</span>` : ''}</li>`).join('') || '<li class="cs-i">No upgrades recorded yet.</li>'}</ul>`;
+  }
+  /** Latest version of each component on each system, its history one click away, and the full log below. */
+  function upgradesPanel(p) {
+    const U = S.upgrades.filter((u) => u.pid === p.id);
+    const cur = C.latestVersions(U);
+    const rows = cur.map((v) => {
+      const key = upgKey(p.id, v.component, v.system), open = upgOpen.has(key);
+      return `<tr class="click" data-edit="upgrades" data-id="${esc(v.row.id)}"><td data-l="Component" class="wide">${tt(v.component || 'Unnamed component')}</td><td data-l="System">${tx(v.system)}</td>`
+        + `<td data-l="Current version" class="nw"><span class="ver">${esc(v.version || '–')}</span>${v.row.fromVer ? ` <span class="cs-i">from ${esc(v.row.fromVer)}</span>` : ''}</td>`
+        + `<td data-l="Upgraded on" class="nw">${fd(v.date)}</td><td data-l="By">${person(v.row.by)}</td>`
+        + `<td data-l=""><div class="up"><button class="tl" data-uph="${esc(key)}" aria-expanded="${open}">${open ? 'Hide history' : 'History'} (${v.count})</button>`
+        + `<button class="x" data-add="upgrades" data-pid="${esc(p.id)}" data-comp="${esc(v.component)}" data-sys="${esc(v.system)}">Log upgrade</button></div></td></tr>`
+        + (open ? `<tr class="hist"><td colspan="6">${upgradeHist(p.id, v.component, v.system, v.row.id)}</td></tr>` : '');
+    }).join('') || '<tr><td class="empty" colspan="6">No components yet. Log the first upgrade or installed version.</td></tr>';
+    const all = U.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.id - a.id).map((u) => `<tr class="click" data-edit="upgrades" data-id="${esc(u.id)}">`
+      + `<td data-l="Upgraded on" class="nw">${fd(u.date)}</td><td data-l="Component">${tt(u.component)}</td><td data-l="System">${tx(u.system)}</td>`
+      + `<td data-l="Version" class="nw">${u.fromVer ? esc(u.fromVer) + ' → ' : ''}<span class="ver">${esc(u.version || '–')}</span></td><td data-l="By">${person(u.by)}</td><td data-l="Notes"><span class="cs-i">${esc(u.notes || '')}</span></td></tr>`).join('');
+    return `<section class="pnl" id="s-upgrades"><div class="ph"><h2>Versions and upgrades</h2><div class="up">${exportMenu('upgrades', p.id)}</div></div>`
+      + `<p class="cs" style="margin:0 0 10px">The latest version of each component on each system. History shows every upgrade of that component; Log upgrade records the next one. The Excel export has the current versions and the full history.</p>`
+      + `<div class="scroll"><table class="stack ed"><thead><tr><th>Component</th><th>System</th><th>Current version</th><th>Upgraded on</th><th>By</th><th><span class="vh">History</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + `<p><button data-add="upgrades" data-pid="${esc(p.id)}">+ Log upgrade</button></p>`
+      + (U.length ? `<details class="hhist" id="upg-all"${upgAllOpen ? ' open' : ''}><summary>Full upgrade history (${U.length})</summary><div class="scroll"><table class="stack"><thead><tr><th>Upgraded on</th><th>Component</th><th>System</th><th>Version</th><th>By</th><th>Notes</th></tr></thead><tbody>${all}</tbody></table></div></details>` : '')
+      + '</section>';
+  }
+  let upgAllOpen = false;
+
+  /* ---------- sales to operations handover ---------- */
+  const stdHandover = () => String(S.settings.handoverItems || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  function handoverPanel(p) {
+    const H = S.handover.filter((h) => h.pid === p.id);
+    const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length;
+    const missing = stdHandover().filter((x) => !H.some((h) => lc(h.item).trim() === lc(x).trim())).length;
+    const pctDone = H.length ? Math.round((done / H.length) * 100) : 0;
+    const head = `<div class="ph"><h2>Sales to operations handover</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
+    if (!H.length) {
+      return `<section class="pnl" id="s-handover">${head}<p class="cs" style="margin:0 0 10px">Track what sales hands over to delivery before kick-off. Start from the standard checklist (set in Settings) and adjust it for this project, or add your own items.</p>`
+        + `<p class="up"><button class="pri" id="ho-std" data-pid="${esc(p.id)}">Start from the standard checklist (${stdHandover().length} items)</button><button data-add="handover" data-pid="${esc(p.id)}">+ Add item</button></p></section>`;
+    }
+    return `<section class="pnl" id="s-handover">${head}`
+      + `<div class="bars"><div class="br"><span>${done} of ${H.length} done${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
+      + editTable('handover', p.id)
+      + (missing ? `<p class="lowp"><button class="tl" id="ho-std" data-pid="${esc(p.id)}">Add the ${plural(missing, 'missing standard item')}</button></p>` : '')
+      + '</section>';
+  }
+  function addStdHandover(pid) {
+    const p = proj(pid), have = new Set(S.handover.filter((h) => h.pid === pid).map((h) => lc(h.item).trim()));
+    let n = 0;
+    stdHandover().forEach((item, k) => {
+      if (have.has(lc(item).trim())) return;
+      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), notes: '' }); n++;
+    });
+    save(); audit('Added', `${plural(n, 'handover checklist item')}`, pid);
+    pendingToast = `Added ${plural(n, 'checklist item')}. Set owners and due dates, then tick them off as sales hands over.`;
+    rerender();
+  }
+
+  /* ---------- invoicing ---------- */
+  const invLater = new Set((() => { try { return JSON.parse(sessionStorage.getItem('dd-invlater') || '[]'); } catch (e) { return []; } })());
+  const invKey = (b) => b.id + '|' + b.forecast;
+  /** Billing milestones to invoice now (open, forecast within the lead days set in Settings), not postponed in this tab. */
+  const invDue = (pid) => C.invoicesDue(S.billing.filter((b) => (pid == null ? !!proj(b.pid) : b.pid === pid)), today, S.settings.invoiceLead).filter((b) => !invLater.has(invKey(b)));
+  const dueText = (b) => { const n = daysBetween(today, b.forecast); return n < 0 ? pill('p-bad', `Overdue ${-n}d`) : n === 0 ? pill('p-amb', 'Due today') : pill('p-amb', `Due in ${n}d`); };
+  /** Non-blocking bar on the project page when invoices are due. */
+  function invoiceBar(p) {
+    if (cust) return '';
+    const due = invDue(p.id);
+    if (!due.length) return '';
+    const ro = linked(p);
+    const list = due.map((b) => `<li>${dueText(b)} <button class="rowbtn" data-inv="${esc(b.id)}">${esc(b.name)}</button> <span class="cs-i">${esc(money(b.amount))} · ${fd(b.forecast)}</span>`
+      + `<span class="up"><button data-inv="${esc(b.id)}">Create invoice email</button>${ro ? '' : `<button class="x" data-invdone="${esc(b.id)}">Mark invoiced</button>`}</span></li>`).join('');
+    return `<section class="attn inv noprint" id="invbar" aria-labelledby="inv-h"><div class="attn-t"><div><h2 id="inv-h">${plural(due.length, 'invoice')} to raise</h2>`
+      + `<p class="cs-i">Billing milestones due within ${plural(S.settings.invoiceLead, 'day')}. Create the email from the invoice template, then mark the milestone invoiced.</p></div>`
+      + `<div class="up"><button class="x" id="inv-later" data-pid="${esc(p.id)}">Remind me later</button></div></div><ul class="attn-l">${list}</ul></section>`;
+  }
+  let invm = null;           // { bid } while the invoice email window is open
+  const invDraft = {};       // billing id -> { to, cc, subject, body } edited in the window
+  function invoiceVars(b) {
+    const p = proj(b.pid) || {};
+    return { project: p.name || '', customer: p.customer || '', milestone: b.name || '', amount: money(b.amount), due: fmtDate(b.forecast), planned: fmtDate(b.planned),
+      oracle: p.oracle || '', dynamics: p.dyn || '', po: p.po || '', dm: p.dm || '', pm: p.pm || '', me: byName() || p.dm || '', today: fmtDate(today) };
+  }
+  function invoiceEmail(b) {
+    if (invDraft[b.id]) return invDraft[b.id];
+    const p = proj(b.pid) || {}, st = S.settings, v = invoiceVars(b);
+    return { to: p.invTo || st.invoiceTo || '', cc: p.invCc || st.invoiceCc || '', subject: C.fillTemplate(st.invoiceSubject, v), body: C.fillTemplate(st.invoiceBody, v) };
+  }
+  function invoiceModalHtml() {
+    if (!invm) return '';
+    const b = S.billing.find((x) => x.id === invm.bid), p = b && proj(b.pid);
+    if (!b || !p || cust) { invm = null; return ''; }
+    const m = invoiceEmail(b);
+    return `<div class="scrim" data-invclose="1"></div><div class="hmodal invm" id="invm" role="dialog" aria-modal="true" aria-labelledby="inv-title">`
+      + `<div class="ph"><h2 id="inv-title">Invoice email: ${esc(b.name)}</h2><button class="ic" data-invclose="1" aria-label="Close">×</button></div>`
+      + `<p class="cs-i" style="margin:2px 0 10px">${esc(p.name)} · ${esc(money(b.amount))} · ${dueText(b)} · from the template in Settings; edit anything before sending.</p>`
+      + `<div class="grid2"><div><label for="inv-to">To</label><input id="inv-to" data-bid="${esc(b.id)}" value="${esc(m.to)}" placeholder="billing@company.com"></div>`
+      + `<div><label for="inv-cc">CC</label><input id="inv-cc" data-bid="${esc(b.id)}" value="${esc(m.cc)}"></div></div>`
+      + `<div style="margin-top:10px"><label for="inv-subject">Subject</label><input id="inv-subject" data-bid="${esc(b.id)}" value="${esc(m.subject)}"></div>`
+      + `<div style="margin-top:10px"><label for="inv-body">Message</label><textarea id="inv-body" data-bid="${esc(b.id)}" rows="12">${esc(m.body)}</textarea></div>`
+      + `<div class="hmf"><a class="btnlink pri" id="inv-open" href="${esc(C.mailtoLink(m.to, m.cc, m.subject, m.body))}">Open in Outlook</a><button id="inv-copy" data-bid="${esc(b.id)}">Copy email</button>`
+      + (linked(p) ? '' : `<button data-invdone="${esc(b.id)}">Mark invoiced</button>`) + `<button class="x" data-invclose="1">Close</button></div>`
+      + `<p class="cs">Open in Outlook starts a new email in your mail app with this text; attach the sign-off evidence there. ${linked(p) ? 'This project’s billing comes from its Excel file, so mark it invoiced there.' : ''}</p></div>`;
+  }
+  function openInvoice(bid) { invm = { bid: Number(bid) }; drawer = null; hmodal = null; rerender(); const f = document.getElementById('inv-to'); if (f) f.focus(); }
+  function markInvoiced(bid) {
+    const b = S.billing.find((x) => x.id === Number(bid));
+    if (!b || linked(proj(b.pid))) return;
+    b.status = 'Invoiced'; if (!b.actual) b.actual = today;
+    delete invDraft[b.id]; if (invm && invm.bid === b.id) invm = null;
+    save(); audit('Changed', `billing milestone “${b.name}”: marked invoiced on ${fmtDate(today)}`, b.pid);
+    pendingToast = `“${b.name}” marked invoiced today.`;
+    rerender();
+  }
+  function invPostpone(pid) {
+    for (const b of invDue(Number(pid))) invLater.add(invKey(b));
+    try { sessionStorage.setItem('dd-invlater', JSON.stringify([...invLater])); } catch (e) { /* private mode */ }
+    rerender();
+  }
+
   /** "No change needed": record that the health was reviewed against the open critical items. */
   function confirmHealth(pid) {
     const p = proj(pid);
@@ -2130,6 +2357,7 @@
       const ini = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
       util.innerHTML = (cust ? `<span class="upill cust">Customer view · ${esc(cust)}</span><button class="upill pri" id="custexit">Exit customer view</button>`
         : (att.length ? `<a class="upill attnp" href="#p-${esc(go.id)}" title="Critical items to review: ${esc(att.map((x) => x.name).join(', '))}"><i aria-hidden="true"></i>${att.length}<span class="u-txt"> attention needed</span></a>` : '')
+          + (() => { const inv = !WS || signedIn() ? invDue(null) : []; return inv.length ? `<a class="upill invp" href="#p-${esc(inv[0].pid)}" title="${esc(inv.map((b) => b.name + ' (' + ((proj(b.pid) || {}).name || '') + ')').join(', '))}"><i aria-hidden="true"></i>${inv.length}<span class="u-txt"> invoice${inv.length === 1 ? '' : 's'} due</span></a>` : ''; })()
           + (!WS || signedIn() ? `<a class="upill u-wide" href="#search">${ICON.search}Search</a>` : '')
           + (me ? `<span class="upill u-wide who"><i class="av" aria-hidden="true">${esc(ini(me.name))}</i>${esc(me.name)}${isAdmin() ? ' <span class="cs-i">admin</span>' : ''}</span><button class="upill u-wide" id="signout">Sign out</button>`
             : !WS ? '<span class="upill u-wide who"><i class="av" aria-hidden="true">G</i>Guest</span><a class="upill u-wide" href="#signin">Sign in</a>' : '')
@@ -2213,6 +2441,7 @@
   if (narrow()) { const b = document.getElementById('menu'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', 'Open menu'); }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && hmodal) { e.preventDefault(); closeHealth(hmodal.critical); return; }
+    if (e.key === 'Escape' && invm) { e.preventDefault(); invm = null; rerender(); return; }
     if (e.key === 'Escape' && drawer) { e.preventDefault(); closeDrawer(); }
   });
 
@@ -2229,14 +2458,14 @@
     }
     if (el.id === 'ai-org' || el.id === 'ai-group') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
-    if (el.id === 'fl-q' || el.id === 'hl-note' || el.id === 'hm-note') return;
+    if (el.id === 'fl-q' || el.id === 'hl-note' || el.id === 'hm-note' || /^inv-/.test(el.id)) return;
     if (el.id === 'hl-val' || el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
       const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
       if (k === 'spUrl' && el.value.trim() && !next.spUrl) { say('Paste a link that starts with https://'); return; }
       S.settings = next;
-      if (old !== next[k]) { save(); audit('Changed', `Settings: ${k} ${auditVal(old)} → ${auditVal(next[k])}`); }
+      if (old !== next[k]) { save(); audit('Changed', k === 'invoiceBody' || k === 'handoverItems' ? `Settings: ${k} updated` : `Settings: ${k} ${auditVal(old)} → ${auditVal(next[k])}`); }
       queueRender(); return;
     }
     if (el.id === 'fin' && el.files[0]) {
@@ -2305,6 +2534,13 @@
     const id = e.target.id;
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hl-note' || id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
+    if (/^inv-(to|cc|subject|body)$/.test(id)) {
+      const bid = Number(e.target.dataset.bid), b = S.billing.find((x) => x.id === bid);
+      if (!b) return;
+      const m = invDraft[bid] = Object.assign({}, invoiceEmail(b), { [id.slice(4)]: e.target.value });
+      const a = document.getElementById('inv-open'); if (a) a.href = C.mailtoLink(m.to, m.cc, m.subject, m.body);
+      return;
+    }
     if (id === 's-q' || id === 's-kq') {
       srch[id === 's-q' ? 'q' : 'kq'] = e.target.value;
       clearTimeout(app._sTimer);
@@ -2318,7 +2554,7 @@
   });
 
   app.addEventListener('click', (e) => {
-    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose]');
+    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose],[data-invclose]');
     if (!el) return;
     const d = el.dataset;
     if (el.tagName === 'TR') {
@@ -2396,6 +2632,14 @@
     if (el.id === 'hm-later') { closeHealth(true); return; }
     if (el.id === 'at-ok') { confirmHealth(Number(d.pid)); return; }
     if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
+    if (d.invclose) { invm = null; rerender(); return; }
+    if (d.inv) { openInvoice(d.inv); return; }
+    if (d.invdone) { markInvoiced(d.invdone); return; }
+    if (el.id === 'inv-later') { invPostpone(d.pid); return; }
+    if (el.id === 'inv-copy') { const m = invoiceEmail(S.billing.find((x) => x.id === Number(d.bid)) || {}); copyText(`To: ${m.to}${m.cc ? '\nCC: ' + m.cc : ''}\nSubject: ${m.subject}\n\n${m.body}`, 'Invoice email copied. Paste it into a new email.'); return; }
+    if (el.id === 'ho-std') { addStdHandover(Number(d.pid)); return; }
+    if (d.uph) { if (upgOpen.has(d.uph)) upgOpen.delete(d.uph); else upgOpen.add(d.uph); rerender(); return; }
+    if (el.id === 'set-invreset') { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { invoiceSubject: C.DEFAULT_INVOICE_SUBJECT, invoiceBody: C.DEFAULT_INVOICE_BODY })); save(); audit('Changed', 'Settings: invoice template reset'); rerender(); return; }
     if (d.gohealth) {
       projTab[d.gohealth] = 'overview'; drawer = null; rerender();
       const sec = document.getElementById('s-health'); if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2428,6 +2672,10 @@
       if (cust && 'share' in r) r.share = SHARED; // anything added in customer view is shared with that customer
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
       if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
+      if ('system' in r && !r.system) r.system = d.sys || ((proj(pid) || {}).systems || [])[0] || '';
+      if (d.add === 'upgrades' && d.comp) { const cur = C.upgradeHistory(S.upgrades.filter((u) => u.pid === pid), d.comp, r.system)[0]; r.component = d.comp; r.fromVer = cur ? cur.version : ''; }
+      if (d.add === 'handover' && 'owner' in r) r.owner = (proj(pid) || {}).dm || '';
+      if (d.add === 'upgrades' && !r.by) r.by = (proj(pid) || {}).dm || '';
       S[d.add].push(r); save(); audit('Added', `${ADD_LABEL[d.add]} “${rowLabel(d.add, r)}”`, pid); openDrawer(d.add, r.id, true); return;
     }
     if (d.del) {
@@ -2483,7 +2731,7 @@
     if (el.id === 'addP') {
       const id = nextId();
       S.projects.push({ id, name: 'New project', customer: '', pm: '', pmEmail: '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
-        oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], value: '', start: today, end: t(180), stake: '' });
+        oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], systems: C.DEFAULT_SYSTEMS.slice(), po: '', invTo: '', invCc: '', value: '', start: today, end: t(180), stake: '' });
       projTab[id] = 'people'; // open on Details & setup
       save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
     }
@@ -2502,7 +2750,7 @@
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; hmodal = null; topbar.classList.remove('open');
+    drawer = null; hmodal = null; invm = null; topbar.classList.remove('open');
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });
 

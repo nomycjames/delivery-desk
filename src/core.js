@@ -186,7 +186,24 @@
     delayReason: ['Not set', 'Customer dependency', 'Internal resourcing', 'Scope change', 'Technical', 'Third party', 'Commercial / approvals'],
     projectType: ['POC', 'CC/Manual', 'Ratable'],
     health: ['Green', 'Amber', 'Red'],
+    activityType: ['Installation', 'Configuration', 'Integration', 'Testing', 'Upgrade', 'Migration', 'Maintenance', 'Support', 'Other'],
+    activityStatus: ['Planned', 'In progress', 'Done', 'On hold', 'Cancelled'],
+    handoverStatus: ['Not started', 'In progress', 'Done', 'Not applicable'],
   };
+  const DEFAULT_SYSTEMS = ['Lab', 'Staging', 'Production'];
+  const DEFAULT_HANDOVER = [
+    'Signed contract / SOW shared with delivery', 'Purchase order received', 'Scope, deliverables and exclusions walked through',
+    'Commercials: price, billing milestones and payment terms', 'Customer contacts and escalation path', 'Solution design and bill of materials',
+    'Assumptions, dependencies and open risks from the sales cycle', 'Acceptance criteria agreed', 'Resource plan and delivery manager assigned',
+    'Lab and system access requested', 'Support and warranty model confirmed', 'Internal kick-off held', 'Customer kick-off scheduled',
+  ].join('\n');
+  const DEFAULT_INVOICE_SUBJECT = 'Invoice request: {project} – {milestone} ({amount})';
+  const DEFAULT_INVOICE_BODY = [
+    'Hello,', '', 'Please raise the invoice below.', '',
+    'Customer: {customer}', 'Project: {project}', 'Oracle project number: {oracle}', 'Customer PO: {po}',
+    'Billing milestone: {milestone}', 'Amount: {amount}', 'Milestone date: {due}', '',
+    'Milestone evidence (acceptance / sign-off) is attached.', '', 'Thank you,', '{me}',
+  ].join('\n');
 
   // Common words people use for each option. Only used when that option exists in the list.
   const SYNONYMS = {
@@ -543,11 +560,13 @@
 
   /* ---------- state ---------- */
 
-  const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts'];
+  const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
-  const blankSettings = () => ({ orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports' });
-  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], users: [], settings: blankSettings(), next: 1, rev: 0 });
+  const blankSettings = () => ({ orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
+    users: [], settings: blankSettings(), next: 1, rev: 0 });
 
   /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
   function normalizeSettings(raw) {
@@ -558,11 +577,56 @@
       s.spUrl = safeUrl(raw.spUrl);
       // A plain folder name inside the workspace: no slashes or dots that could leave it.
       s.exportDir = t(raw.exportDir, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim() || 'Exports';
+      // Invoice email template: who it goes to, and the subject and body with {placeholders}.
+      const mails = (v) => String(v == null ? '' : v).split(/[;,\s]+/).map(emailOrBlank).filter(Boolean).join('; ');
+      s.invoiceTo = mails(raw.invoiceTo);
+      s.invoiceCc = mails(raw.invoiceCc);
+      if (raw.invoiceSubject != null) s.invoiceSubject = t(raw.invoiceSubject, 300) || DEFAULT_INVOICE_SUBJECT;
+      if (raw.invoiceBody != null) s.invoiceBody = String(raw.invoiceBody).slice(0, 6000).trim() || DEFAULT_INVOICE_BODY;
+      const lead = parseInt(raw.invoiceLead, 10);
+      s.invoiceLead = Number.isInteger(lead) ? Math.min(90, Math.max(0, lead)) : 7;
+      if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
   }
 
   const LEGACY_ACTION_STATUS = { 'Open': 'New', 'In progress': 'Work in progress', 'Done': 'Closed' };
+
+  /** A list typed one per line (or separated by ; or ,), trimmed, without blanks or repeats. */
+  const listOf = (v) => (Array.isArray(v) ? v : String(v || '').split(/[\n;,]/)).map((x) => String(x).trim()).filter((x, i, a) => x && a.indexOf(x) === i);
+
+  /**
+   * Latest version of each component on each system: the upgrade with the latest date (then the latest entry).
+   * Returns [{ component, system, version, date, row, count }] sorted by component then system.
+   */
+  function latestVersions(upgrades) {
+    const by = new Map();
+    for (const u of upgrades || []) {
+      const key = norm(u.component) + '|' + norm(u.system);
+      const cur = by.get(key);
+      const later = !cur || String(u.date || '') > String(cur.row.date || '') || (String(u.date || '') === String(cur.row.date || '') && u.id > cur.row.id);
+      if (later) by.set(key, { component: u.component, system: u.system, version: u.version, date: u.date, row: u, count: (cur ? cur.count : 0) + 1 });
+      else cur.count++;
+    }
+    return [...by.values()].sort((a, b) => String(a.component).localeCompare(String(b.component)) || String(a.system).localeCompare(String(b.system)));
+  }
+
+  /** Upgrades of one component on one system, newest first. */
+  const upgradeHistory = (upgrades, component, system) => (upgrades || [])
+    .filter((u) => norm(u.component) === norm(component) && norm(u.system) === norm(system))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.id - a.id);
+
+  /** Billing milestones to invoice now: still open and forecast within `lead` days (or already past). */
+  const invoicesDue = (billing, today, lead) => (billing || [])
+    .filter((b) => isOpenBilling(b) && isDate(b.forecast) && daysBetween(today, b.forecast) <= (lead == null ? 7 : lead))
+    .sort((a, b) => a.forecast.localeCompare(b.forecast));
+
+  /** Fill {placeholders} in an email template; unknown names stay as typed so they are easy to spot. */
+  const fillTemplate = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k] == null ? '' : vars[k]) : m));
+
+  /** mailto: link for Outlook or the default mail app. */
+  const mailtoLink = (to, cc, subject, body) => 'mailto:' + encodeURIComponent(String(to || '').replace(/\s+/g, '')).replace(/%40/g, '@').replace(/%3B/gi, ';').replace(/%2C/gi, ',')
+    + '?' + [cc ? 'cc=' + encodeURIComponent(String(cc).replace(/\s+/g, '')) : '', 'subject=' + encodeURIComponent(subject || ''), 'body=' + encodeURIComponent(String(body || '').replace(/\r?\n/g, '\r\n'))].filter(Boolean).join('&');
 
   /** Bring rows saved by earlier versions up to date. Mutates and returns s. */
   function migrate(s) {
@@ -570,6 +634,8 @@
     const byId = new Map(s.projects.map((p) => [p.id, p]));
     for (const p of s.projects) {
       for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
+      p.systems = listOf(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
+      for (const k of ['po', 'invTo', 'invCc']) if (p[k] == null) p[k] = '';
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -584,7 +650,10 @@
       if (a.group == null) a.group = '';
       if (!OPTIONS.share.includes(a.share)) a.share = 'Internal only';
     }
-    for (const k of ['risks', 'delays']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
+    for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
+    for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
+    for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
+    for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
     return s;
   }
 
@@ -678,5 +747,6 @@
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
+    listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });
