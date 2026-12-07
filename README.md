@@ -38,11 +38,15 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 - Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
 - **Health** is changed only through **Update health**, which needs a comment. Every update is kept, newest first, in the project's **Health history** with its date, time and who made it.
+- **Update health** opens from the button at the top of every project page, from the health pill in the project header, and from the health pill on each Portfolio row. It asks for the new health and a required comment.
+- **Critical-items prompt:** when you open a project that has open Critical action items, or open risks with High impact and High probability, a window lists them and asks whether the health needs updating. Choose **Update health** (comment required), **No change needed** (adds a "reviewed, no change" entry to the health history listing the items), or **Ask me later** (asks again in a new browser tab). It asks again whenever the set of critical items changes. It never appears in customer view.
 - **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab.
 
 ## Action items
 
 Columns: action, type, severity, urgency, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **responsible resource** and email, created, due date, status, and **customer view** (Internal only, or Shared with customer).
+
+Owner organization and responsible group are separate columns. Above each project's register, filter by owner organization and by responsible group (or groups not set); the Search page filters every project's actions by both too. Exports follow the filters.
 
 Statuses: New, Work in progress, Cancelled, Duplicate, Closed, Invalid, On hold. New, Work in progress and On hold count as open. Only New and Work in progress go late and get reminders. Older data is converted on load (Open → New, In progress → Work in progress, Done → Closed).
 
@@ -58,7 +62,20 @@ A page opened from a file on the PC cannot sign in to SharePoint, so it cannot u
 
 ## Look
 
-Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. The tab or sidebar item under the pointer is highlighted. Surfaces turn solid when the system asks for reduced transparency.
+The default look is light and compact: a grey sidebar, flat white sections, dense rows and small status pills. Status comes right after the item name. Tables are split into collapsible groups, each with a header showing its count, how many are done and how many are late:
+
+| Table | Grouped by |
+| --- | --- |
+| Portfolio | Project type |
+| Delivery milestones | Phase |
+| Action items | Responsible group |
+| Risks | Status |
+| Billing | To bill / invoiced and paid |
+| Delay tracker | Area |
+
+Folded groups are remembered in the browser. The tab or sidebar item under the pointer is highlighted.
+
+**Settings → Look** switches, per browser, to the Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. Surfaces turn solid when the system asks for reduced transparency.
 
 ## Reporting and search
 
