@@ -503,40 +503,52 @@
   const stPill = (v) => (v ? pill('st-' + stColor(v), v) : '–');
   const kv = (l, v) => `<div class="kv"><span>${esc(l)}</span>${stPill(v)}</div>`;
   const fmtMonth = (m) => { const d = C.isDate(m + '-01') ? new Date(m + '-01T00:00:00') : null; return d ? d.toLocaleString('en-US', { month: 'short', year: 'numeric' }) : tx(m); };
-  const ownerCell = (r) => tx(r.owner) + cs(r.ownerEmail ? esc(r.ownerEmail).replace('@', '@<wbr>') : '');
+  const ownerCell = (r) => person(r.owner, r.ownerEmail);
+  /** Item title in regular weight; extra detail (type, area) goes in the tooltip, not a second line. */
+  const tt = (v, tip) => `<span class="tt"${tip ? ` title="${esc(tip)}"` : ''}>${tx(v)}</span>`;
+  /** A person's name; the email shows on hover and in the edit drawer. */
+  const person = (n, email) => (n ? `<span${email ? ` title="${esc(email)}"` : ''}>${esc(n)}</span>` : '<span class="cs-i">Unassigned</span>');
+  /** Quiet chip for the owner organization: internal vs customer. */
+  const orgChip = (o) => (o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
+  /** One compact badge: only Critical/High severity and High/Critical urgency are called out. */
+  const prio = (r) => [r.severity === 'Critical' ? pill('p-bad', 'Critical') : r.severity === 'High' ? pill('p-amb', 'High') : '',
+    r.urgency === 'Critical' || r.urgency === 'High' ? pill('p-mut', 'Urgent') : ''].filter(Boolean).join(' ') || '<span class="cs-i">–</span>';
+  const lvl = (v) => (v === 'High' ? pill('p-bad', 'High') : v === 'Medium' ? pill('p-amb', 'Med') : v ? pill('p-mut', v) : '–');
+  /** Rows in progress get a soft warm tint. */
+  const progRow = (r) => /^(Work in progress|In progress|At risk|Mitigating)$/.test(String(r.status || ''));
   const calcCol = (e, l) => SCHEMA[e].find((c) => c.l === l && c.c).c;
   const VIEW = {
     milestones: [
-      { l: 'Milestone', cls: 'wide', h: (r) => `<b>${tx(r.name)}</b>` }, { l: 'Status', st: 1 }, { l: 'Owner', h: ownerCell },
+      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name) }, { l: 'Status', st: 1 }, { l: 'Owner', h: ownerCell },
       { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Actual', h: (r) => fd(r.actual) },
       { l: 'Variance', h: (r) => calcCol('milestones', 'Variance')(r) },
     ],
     billing: [
-      { l: 'Milestone', cls: 'wide', h: (r) => `<b>${tx(r.name)}</b>` }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
+      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name) }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
       { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Invoiced on', h: (r) => fd(r.actual) },
       { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
     ],
     revenue: [
-      { l: 'Month', h: (r) => `<b>${fmtMonth(r.period)}</b>` }, { l: 'Planned', n: 1, h: (r) => fm(r.planned) }, { l: 'Forecast', n: 1, h: (r) => fm(r.forecast) },
+      { l: 'Month', h: (r) => `<span class="tt">${fmtMonth(r.period)}</span>` }, { l: 'Planned', n: 1, h: (r) => fm(r.planned) }, { l: 'Forecast', n: 1, h: (r) => fm(r.forecast) },
       { l: 'Actual', n: 1, h: (r) => fm(r.actual) }, { l: 'Status', st: 1 }, { l: 'Gap', h: (r) => calcCol('revenue', 'Gap')(r) },
     ],
     actions: [
-      { l: 'Action', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs(esc(r.type || '') + shareTag(r))}` },
+      { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) },
       { l: 'Status', st: 1 },
-      { l: 'Responsible resource', h: ownerCell },
-      { l: 'Owner organization', h: (r) => tx(r.org) },
-      { l: 'Responsible group', h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
-      { l: 'Due', h: (r) => fd(r.due) + (actLate(r) ? `<div>${pill('p-bad', daysBetween(r.due, today) + 'd late')}</div>` : C.isOpenAction(r) && r.due === today ? `<div>${pill('p-amb', 'Due today')}</div>` : '') },
-      { l: 'Severity / urgency', h: (r) => kv('Sev.', r.severity) + kv('Urg.', r.urgency) },
+      { l: 'Responsible resource', h: (r) => person(r.owner, r.ownerEmail) },
+      { l: 'Owner organization', h: (r) => orgChip(r.org) },
+      { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
+      { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
+      { l: 'Priority', cls: 'nw', h: prio },
     ],
     risks: [
-      { l: 'Risk', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs((r.area ? esc(r.area) + ' impact' : '') + shareTag(r))}` },
+      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) },
       { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => tx(r.owner) },
-      { l: 'Probability / impact', h: (r) => kv('Prob.', r.prob) + kv('Impact', r.impact) },
+      { l: 'Prob. / impact', h: (r) => `<span class="pi">${lvl(r.prob)}<span class="cs-i">/</span>${lvl(r.impact)}</span>` },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
     ],
     contacts: [
-      { l: 'Name', cls: 'mid', h: (r) => `<b>${tx(r.name)}</b>${cs(esc(r.designation || ''))}` },
+      { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
       { l: 'Email', h: (r) => (r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : '–') },
       { l: 'Contact number', h: (r) => tx(r.phone) }, { l: 'Time zone', h: (r) => tx(r.tz) }, { l: 'Local time now', h: (r) => esc(localTime(r.tz)) },
     ],
@@ -572,7 +584,7 @@
   }
 
   /** Outside customer view, a small tag marks rows the customer can see. */
-  const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Customer view</span>' : '');
+  const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Shared</span>' : '');
   const editBtn = (e, r) => `<button class="x edb" data-edit="${esc(e)}" data-id="${esc(r.id)}" aria-label="Edit ${esc(rowLabel(e, r))}" title="Edit">✎</button>`;
 
   /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
@@ -586,7 +598,7 @@
       const inDrawer = drawer && drawer.e === 'delays' && drawer.id === d.id;
       const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}<div><button class="tl" data-rsopen="${id}">Reset forecast</button></div>`;
       const hist = openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
-      return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide"><b>${tx(d.item)}</b>${cs(esc(d.kind || '') + shareTag(d))}</td>`
+      return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide">${tt(d.item, d.kind)}${shareTag(d)}</td>`
         + `<td data-l="Original forecast">${fd(d.from)}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
         + (cust ? '' : `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`)
@@ -604,7 +616,7 @@
       + `<button class="pri" data-rssave="${id}">Save</button>${C.isDate(d.from) ? `<button data-rsorig="${id}">Back to original</button>` : ''}<button class="x" data-rscancel="${id}">Cancel</button></div>`;
   }
   function histList(d) {
-    return `<ul class="hlist">${historyOf(d).slice().reverse().map((x) => `<li><span class="cs-i">${esc(fmtAt(x.at))}</span> <b>${esc(x.what || '')}</b>`
+    return `<ul class="hlist">${historyOf(d).slice().reverse().map((x) => `<li><span class="cs-i">${esc(fmtAt(x.at))}</span> <span>${esc(x.what || '')}</span>`
       + `${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? ` <span class="cs-i">· ${esc(x.note)}</span>` : ''}${x.by ? ` <span class="cs-i">· by ${esc(x.by)}</span>` : ''}</li>`).join('') || '<li class="cs-i">No changes recorded.</li>'}</ul>`;
   }
 
@@ -643,7 +655,7 @@
     return `<div class="scrim" data-drclose="1"></div><aside class="drawer" id="drawer" role="dialog" aria-labelledby="drh-title">`
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
       + `<div class="drb">${fields}${extra}</div>`
-      + `<div class="drf"><button class="pri" data-drclose="1">Done</button><button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}">Delete ${esc(ADD_LABEL[e])}</button></div></aside>`;
+      + `<div class="drf"><span class="saved cs-i" aria-live="polite">${WS ? (dirty ? 'Saving…' : 'Saved') : 'Changes save automatically'}</span><button class="pri" data-drclose="1">Done</button><button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}">Delete ${esc(ADD_LABEL[e])}</button></div></aside>`;
   }
   function openDrawer(e, id, select) {
     drawer = { e, id };
@@ -780,13 +792,14 @@
     const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
-    const view = VIEW[e];
+    const byGroup = e === 'actions' && rows.some((r) => r.group);  // the group header already names the group
+    const view = VIEW[e].filter((v) => !(v.grp && byGroup));
     const st = SCHEMA[e].find((c) => c.k === 'status');
     const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.h(r));
     const cls = (v) => (v.n ? ' class="n"' : v.cls ? ` class="${v.cls}"` : '');
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
-    const body = grouped(e, pid, rows, (r) => `<tr${ro ? '' : ` class="click" data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
+    const body = grouped(e, pid, rows, (r) => `<tr class="${ro ? '' : 'click'}${progRow(r) ? ' rp' : ''}"${ro ? '' : ` data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
       + (ro ? '' : `<td data-l="">${editBtn(e, r)}</td>`) + '</tr>', span)
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
@@ -817,12 +830,12 @@
       if (Math.abs(x(d) - todayX) < 9) continue; // leave room for the Today label
       ticks += `<span style="left:${x(d)}%">${esc(fmtDate(d))}</span>`;
     }
-    const axis = `<div class="tl-axis"><div class="tl-lab"></div><div class="ax">${ticks}<span style="left:${todayX}%;font-weight:600;color:var(--ink)">Today</span></div></div>`;
+    const axis = `<div class="tl-axis"><div class="tl-lab"></div><div class="ax">${ticks}<span style="left:${todayX}%;font-weight:500;color:var(--ink)">Today</span></div></div>`;
     return axis + items.map((b) => {
       const s = slip(b), ov = late(b), hasPlan = C.isDate(b.planned);
       const a = hasPlan ? x(b.planned) : null, f = x(b.forecast);
       const sub = (pid == null ? esc((proj(b.pid) || {}).name || '') + ' · ' : '') + (milestones ? esc(b.phase || '') : esc(money(b.amount))) + ' · ' + esc(b.status);
-      return `<div class="tl-row"><div class="tl-lab"><b>${esc(b.name)}</b><span>${sub}</span></div><div class="tl-tr"><i class="today" style="left:${todayX}%"></i>`
+      return `<div class="tl-row"><div class="tl-lab"><span class="tt">${esc(b.name)}</span><span>${sub}</span></div><div class="tl-tr"><i class="today" style="left:${todayX}%"></i>`
         + (s > 0 && hasPlan ? `<span class="seg" style="left:${a}%;width:${(f - a).toFixed(2)}%"></span>` : '')
         + (hasPlan ? `<i class="dot pl" style="left:${a}%" title="Planned ${esc(fmtDate(b.planned))}"></i>` : '')
         + `<i class="dot fc${s > 0 ? ' late' : ''}${ov ? ' over' : ''}" style="left:${f}%" title="Forecast ${esc(fmtDate(b.forecast))}"></i>`
@@ -835,7 +848,7 @@
   /** Four KPI cards, each pairing a headline figure with its supporting numbers. */
   function figs(st, pid) {
     const v = bvrFor(pid);
-    const card = (cls, label, big, text) => `<div class="fg${cls ? ' ' + cls : ''}"><em>${esc(label)}</em><b>${esc(big)}</b><span>${esc(text)}</span></div>`;
+    const card = (cls, label, big, text) => `<div class="fg"><em>${esc(label)}${cls === 'bad' ? pill('p-bad', 'Needs action') : cls === 'amb' ? pill('p-amb', 'Watch') : ''}</em><div class="fgv">${esc(big)}</div><span>${esc(text)}</span></div>`;
     const pts = v.variance == null ? '' : ` · ${v.variance > 0 ? '+' : v.variance < 0 ? '−' : ''}${Math.abs(Math.round(v.variance))} pts`;
     return '<div class="figs">'
       + card(st.ovN ? 'bad' : st.slipN ? 'amb' : '', 'Billing at risk', st.slipN ? moneyShort(st.slipAmt) + ' slipped' : 'On plan',
@@ -857,7 +870,7 @@
     const rows = ps.map((p) => {
       const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
       const next = S.milestones.filter((m) => m.pid === p.id && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
-      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a></td><td data-l="Project manager">${tx(p.pm)}</td>`
+      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
     return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div></div>`
@@ -927,8 +940,8 @@
     const slug = (t) => String(t || 'none').replace(/[^A-Za-z]/g, '') || 'none';
     const rowFor = (p) => {
       const s = stats(p.id);
-      return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
-        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP">${tx(p.pm)}${cs(p.rvp ? 'RVP ' + esc(p.rvp) : '')}</td><td data-l="Health">${healthBtn(p)}</td>`
+      return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a><span class="cs-i" title="${esc(p.oracle ? 'Oracle ' + p.oracle : '')}"> · ${esc(p.customer)}</span></td>`
+        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP" class="nw">${tx(p.pm)}${p.rvp ? ` <span class="cs-i">· ${esc(p.rvp)}</span>` : ''}</td><td data-l="Health">${healthBtn(p)}</td>`
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td>`
         + `<td class="n" data-l="Billed vs revenue">${(() => { const v = bvrFor(p.id); return v.variance == null ? '–' : `${pct(v.billPct)} / ${pct(v.revPct)} ${bvrPill(v)}`; })()}</td></tr>`;
@@ -941,10 +954,10 @@
     }).join('');
     const who = [pf.pm && people('pm').find(([v]) => v === pf.pm), pf.rvp && people('rvp').find(([v]) => v === pf.rvp)].filter(Boolean).map(([, n]) => n);
     return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}${who.length ? ' for ' + esc(who.join(' and ')) : ''}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
-      + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${filters}${figs(st, null)}`
+      + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${figs(st, null)}`
+      + `<section class="pnl"><h2>Projects</h2>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`
       + bvrPanel(null)
-      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>`
-      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th>Billing slipped</th><th>Revenue gap</th><th>Overdue actions</th><th>High risks</th><th>Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`;
+      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>`;
   }
 
   /* ---------- billing vs revenue ---------- */
@@ -1015,14 +1028,12 @@
 
   /** Health with a required comment; every update is kept with its timestamp. */
   function healthPanel(p) {
-    const dr = healthDraft[p.id] || { health: p.health || 'Green', note: '' };
     const log = (p.healthLog || []).slice().reverse();
     const items = log.map((h) => `<li><div class="hl-top">${pill(healthClass(h.health), h.health)}${h.from && h.from !== h.health ? `<span class="cs-i">from ${esc(h.from)}</span>` : ''}<span class="cs-i">${esc(when(h.at))}${h.by ? ' · ' + esc(h.by) : ''}</span></div><div>${esc(h.note)}</div></li>`).join('');
-    return `<section class="pnl" id="s-health"><div class="ph"><h2>Project health ${pill(healthClass(p.health), p.health || 'Green')}</h2><span class="cs-i">${log.length ? 'Last updated ' + esc(when(log[0].at)) : 'No updates yet'}</span></div>`
-      + `<div class="hform"><div><label for="hl-val">Health</label><select id="hl-val" data-pid="${esc(p.id)}">${O.health.map((h) => `<option${h === dr.health ? ' selected' : ''}>${h}</option>`).join('')}</select></div>`
-      + `<div class="grow"><label for="hl-note">Comment <span class="req">(required)</span></label><textarea id="hl-note" data-pid="${esc(p.id)}" rows="2" placeholder="What changed, and what happens next">${esc(dr.note)}</textarea></div>`
-      + `<div><button class="pri" id="hl-save" data-pid="${esc(p.id)}">Update health</button></div></div><p id="hl-msg" class="sub err" role="alert"></p>`
-      + `<details class="hhist"${log.length && log.length <= 3 ? ' open' : ''}><summary>Health history (${log.length})</summary><ul class="hlog">${items || '<li class="cs-i">No health updates recorded yet.</li>'}</ul></details></section>`;
+    const last = log[0];
+    return `<section class="pnl" id="s-health"><div class="ph"><h2>Project health ${pill(healthClass(p.health), p.health || 'Green')}</h2><button data-health="${esc(p.id)}">Update health</button></div>`
+      + `<p class="hnow">${last ? `${esc(last.note)} <span class="cs-i">· ${esc(when(last.at))}${last.by ? ' · ' + esc(last.by) : ''}</span>` : '<span class="cs-i">No health updates yet.</span>'}</p>`
+      + `<details class="hhist"><summary>Health history (${log.length})</summary><ul class="hlog">${items || '<li class="cs-i">No health updates recorded yet.</li>'}</ul></details></section>`;
   }
 
   /** One-time Excel import, kept small and out of the way. */
@@ -1057,17 +1068,17 @@
         ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div></div>`
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
-          + `<div class="up"><button class="pri" data-health="${esc(p.id)}">Update health</button><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
-          + figs(st, p.id))
+          + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
+          + attnBar(p) + figs(st, p.id))
       + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
     if (tab === 'overview') {
       const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
       const risks = S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High')).slice(0, 5);
-      const li = (e, r, right) => `<li><button class="tl" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
+      const li = (e, r, right) => `<li><button class="rowbtn" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
       body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
-        + `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, kv('Impact', k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section></div>`
+        + `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section></div>`
         + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>`
         + (cust ? '' : `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`);
     } else if (tab === 'financials') {
@@ -1167,8 +1178,8 @@
       for (const r of S.revenue.filter((x) => x.pid === p.id && x.status !== 'Recognized' && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
       return lines.length ? { p, lines, to: who(p.dmEmail, p.dm) } : null;
     }).filter(Boolean);
-    const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><b>${esc(r.subject)}</b><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
-    const digestHtml = digests.map((g) => `<div class="rem">${pill('p-bad', 'Slip digest')}<div><b>${esc(g.p.name)}: ${g.lines.length} item${g.lines.length > 1 ? 's' : ''} below plan</b><div class="to">To ${esc(g.to)}${ccList(g.to, g.p.stake || '') ? ' · CC ' + esc(ccList(g.to, g.p.stake || '')) : ''}</div><div class="to">${g.lines.map(esc).join('<br>')}</div></div></div>`).join('');
+    const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><span class="tt">${esc(r.subject)}</span><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
+    const digestHtml = digests.map((g) => `<div class="rem">${pill('p-bad', 'Slip digest')}<div><span class="tt">${esc(g.p.name)}: ${g.lines.length} item${g.lines.length > 1 ? 's' : ''} below plan</span><div class="to">To ${esc(g.to)}${ccList(g.to, g.p.stake || '') ? ' · CC ' + esc(ccList(g.to, g.p.stake || '')) : ''}</div><div class="to">${g.lines.map(esc).join('<br>')}</div></div></div>`).join('');
     const rule = (a, b, c) => `<tr><td data-l="Reminder">${a}</td><td data-l="When">${b}</td><td data-l="Who">${c}</td></tr>`;
     return `<div class="head"><div><h1>${daily.length} reminder${daily.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the emails the Power Automate reminder flow sends, using the rules below.</p></div></div>`
       + (missing ? `<p class="sub err" role="alert">${missing} recipient${missing > 1 ? 's have' : ' has'} no email address, so ${missing > 1 ? 'those emails' : 'that email'} won't be sent. Add owner emails on the project pages.</p>` : '')
@@ -1236,7 +1247,7 @@
     const th = 'style="text-align:left;border-bottom:1px solid #999;padding:4px 8px;font-size:13px"';
     const td = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;vertical-align:top"';
     const tdr = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;text-align:right;white-space:nowrap"';
-    const red = (x) => `<span style="color:#b00c4c;font-weight:600">${x}</span>`;
+    const red = (x) => `<span style="color:#b00c4c;font-weight:500">${x}</span>`;
     const table = (heads, rows, right) => rows.length
       ? `<table style="border-collapse:collapse;margin:4px 0 12px;font-family:Segoe UI,Arial,sans-serif">`
         + `<tr>${heads.map((h, i) => `<th ${th}>${esc(h)}</th>`).join('')}</tr>`
@@ -1290,16 +1301,19 @@
     return out + '</div>';
   }
 
+  let sumFOpen = false;   // the Summary's per-section filters are folded away until opened
+  document.addEventListener('toggle', (e) => { if (e.target && e.target.id === 'sumfd') sumFOpen = e.target.open; }, true);
   function summaryView() {
     const chk = (k, l) => `<label class="chk"><input type="checkbox" data-sum="${k}"${sumOpt[k] ? ' checked' : ''}> ${l}</label>`;
     const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     return `<div class="head noprint"><div><h1>Summary</h1><p class="sub">Pick the project and sections, then copy it into an email or print it.</p></div><div class="up"><button class="pri" id="sum-copy">Copy for email</button><button id="sum-print">Print</button></div></div>`
       + `<section class="pnl noprint"><div class="up auditf"><label>Project <select id="sum-pid">${projOpts}</select></label>`
       + `${chk('billing', 'Billing')}${chk('revenue', 'Revenue')}${chk('actions', 'Action item register')}${chk('risks', 'Risks')}${chk('delays', 'Delay tracker')}</div>`
-      + Object.keys(SUMF).filter((sec) => sumOpt[sec]).map((sec) => `<div class="sfrow"><b>${SUM_LABEL[sec]}</b>${SUMF[sec].map(([k, l, opts]) => `<div class="sfg" role="group" aria-label="${esc(SUM_LABEL[sec] + ' ' + l)}"><span class="cs-i">${l}</span>`
+      + (Object.keys(SUMF).some((sec) => sumOpt[sec]) ? `<details class="sfdet" id="sumfd"${sumFOpen ? ' open' : ''}><summary>Filter items <span class="cs-i">${esc(Object.keys(SUMF).filter((sec) => sumOpt[sec]).map((sec) => SUM_LABEL[sec] + ': ' + (sumFilterText(sec) || 'all')).join(' · '))}</span></summary>` : '')
+      + Object.keys(SUMF).filter((sec) => sumOpt[sec]).map((sec) => `<div class="sfrow"><span class="sfl">${SUM_LABEL[sec]}</span>${SUMF[sec].map(([k, l, opts]) => `<div class="sfg" role="group" aria-label="${esc(SUM_LABEL[sec] + ' ' + l)}"><span class="cs-i">${l}</span>`
         + opts.map((o) => `<label class="fchip"><input type="checkbox" data-sumf="${sec}.${k}" value="${esc(o)}"${sumF[sec][k].has(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')
         + (k === 'status' && SUM_OPEN[sec] ? `<button class="tl" data-sumpre="${sec}.${k}.open">Open only</button>` : '') + `<button class="tl" data-sumpre="${sec}.${k}.all">All</button></div>`).join('')}</div>`).join('')
-      + '</section>'
+      + (Object.keys(SUMF).some((sec) => sumOpt[sec]) ? '</details>' : '') + '</section>'
       + `<section class="pnl printable" id="sumdoc">${summaryHtml()}</section>`;
   }
 
@@ -1386,8 +1400,8 @@
       const ownerName = (o) => (S.actions.find((a) => lc(a.owner).trim() === o) || {}).owner || o;
       const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide">${hl(a.title, q)}${cs(esc(a.type || '') + shareTag(a))}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Responsible resource">${hl(a.owner || '–', q)}</td>`
-        + `<td data-l="Due">${fd(a.due)}${actLate(a) ? `<div>${pill('p-bad', daysBetween(a.due, today) + 'd late')}</div>` : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
+      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Responsible resource">${hl(a.owner || '–', q)}</td>`
+        + `<td data-l="Due" class="nw">${fd(a.due)}${actLate(a) ? ' ' + pill('p-bad', daysBetween(a.due, today) + 'd late') : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
       body = `<section class="pnl"><div class="up auditf"><label>Responsible resource <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
         + distinctSel('s-org', 'Owner organization', 'All organizations', 'org') + distinctSel('s-group', 'Responsible group', 'All groups', 'group', true)
@@ -1454,11 +1468,24 @@
       + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
   }
 
+  /** 15 px outline icons for the sidebar and top bar. */
+  const svg = (d) => `<svg class="ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const ICON = {
+    portfolio: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    delays: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    reminders: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>'),
+    search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
+    summary: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5M14 3v4h4"/>'),
+    customer: svg('<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20c0-2.6-1.6-4.8-4-5.6"/>'),
+    settings: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>'),
+    audit: svg('<path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h3"/>'),
+  };
+
   function render() {
     hdr();
     let h = location.hash.slice(1) || 'portfolio';
     // A shared workspace needs sign-in; sample mode can be explored as a guest and signed into from the sidebar.
-    if (!signedIn() && (WS || h === 'signin')) { nav.innerHTML = ''; jumpbox.innerHTML = ''; app.innerHTML = loginView(); return; }
+    if (!signedIn() && (WS || h === 'signin')) { nav.innerHTML = ''; jumpbox.innerHTML = ''; hdr(); app.innerHTML = loginView(); return; }
     if (h === 'signin') { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); }
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
     if (h.startsWith('summary-')) {
@@ -1470,15 +1497,15 @@
     // Customer view: only the customer's home and their own projects can be reached.
     if (cust && !custProjects().length) setCust('');
     if (cust && (p ? p.customer !== cust : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
-    const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
+    const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''} title="${esc(l)}">${ICON[id] || ''}<span>${l}</span></a>`;
     const health = { Green: 'var(--s-green)', Amber: 'var(--s-orange)', Red: 'var(--s-red)' };
     const hname = { Green: 'healthy', Amber: 'amber', Red: 'red' };
     const navProjects = cust ? custProjects() : S.projects;
     nav.innerHTML = (cust
       ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
-      : '<div class="navh">Views</div>' + navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
-        + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + (isAdmin() ? navLink('audit', 'Audit log') : ''))
-      + `<div class="navh">Projects</div>`
+      : navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
+        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + (isAdmin() ? navLink('audit', 'Audit log') : ''))
+      + `<hr><div class="navh">Projects</div>`
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}">${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     document.body.classList.toggle('custmode', !!cust);
@@ -1491,9 +1518,7 @@
     else if (h === 'delays') app.innerHTML = delaysView();
     else if (p) app.innerHTML = project(p);
     else app.innerHTML = portfolio();
-    if (!WS && !cust && h === 'portfolio') app.insertAdjacentHTML('afterbegin', `<div class="banner noprint"><b>Sample mode</b><span>You're looking at example projects; edits stay in this browser.</span>${FS ? '<button id="wspick2">Open shared folder</button>' : ''}</div>`);
     app.insertAdjacentHTML('beforeend', drawerHtml());
-    if (p && !cust && !hmodal && !drawer && needsHealthPrompt(p)) { hmodal = { pid: p.id, critical: true }; hmFocus = true; }
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     if (hmFocus && hmodal) { hmFocus = false; const f = document.getElementById(hmodal.critical ? 'hm-save' : 'hm-val'); if (f) setTimeout(() => f.focus(), 0); }
   }
@@ -1755,7 +1780,7 @@
   let hmodal = null;              // { pid, critical } while the window is open
   let hmFocus = false;            // focus the window on the next render
   const askLater = new Set((() => { try { return JSON.parse(sessionStorage.getItem('dd-later') || '[]'); } catch (e) { return []; } })()); // "pid|items" postponed (this tab only)
-  const healthBtn = (p) => `<button class="hpill" data-health="${esc(p.id)}" title="Update health" aria-label="Health ${esc(p.health || 'Green')}. Update health">${pill(healthClass(p.health), p.health || 'Green')}<span class="hpe" aria-hidden="true">✎</span></button>`;
+  const healthBtn = (p) => `<button class="hpill" data-health="${esc(p.id)}" title="Update health" aria-label="Health ${esc(p.health || 'Green')}. Update health">${pill(healthClass(p.health), p.health || 'Green')}</button>`;
   function criticalItems(pid) {
     const A = S.actions.filter((a) => a.pid === pid && C.isOpenAction(a) && a.severity === 'Critical').map((a) => ({ e: 'actions', r: a, why: 'Critical action' + (actLate(a) ? ', ' + daysBetween(a.due, today) + 'd late' : '') }));
     const K = S.risks.filter((k) => k.pid === pid && k.status !== 'Closed' && k.impact === 'High' && k.prob === 'High').map((k) => ({ e: 'risks', r: k, why: 'High probability, high impact risk' }));
@@ -1768,6 +1793,23 @@
     if (!items.length) return false;
     const sig = critSig(items);
     return p.healthAck !== sig && !askLater.has(p.id + '|' + sig);
+  }
+  /** Projects whose open critical items have not been reviewed yet (and not postponed in this tab). */
+  const attention = () => (cust ? [] : S.projects.filter(needsHealthPrompt));
+  /** Non-blocking bar on the project page: the critical items and the health question, answered in place. */
+  function attnBar(p) {
+    if (cust || !needsHealthPrompt(p)) return '';
+    const items = criticalItems(p.id);
+    const list = items.map((x) => `<li>${pill('p-bad', x.e === 'actions' ? 'Critical' : 'High risk')} <button class="rowbtn" data-edit="${esc(x.e)}" data-id="${esc(x.r.id)}">${esc(rowLabel(x.e, x.r))}</button> <span class="cs-i">${esc(x.why)}</span></li>`).join('');
+    return `<section class="attn noprint" id="attn" aria-labelledby="attn-h"><div class="attn-t"><div><h2 id="attn-h">${plural(items.length, 'critical item')} open. Does the health need updating?</h2>`
+      + `<p class="cs-i">Health is ${esc(p.health || 'Green')}${(p.healthLog || []).length ? ' since ' + esc(when(p.healthLog[p.healthLog.length - 1].at)) : ''}.</p></div>`
+      + `<div class="up"><button class="pri" data-health="${esc(p.id)}">Update health</button><button id="at-ok" data-pid="${esc(p.id)}">No change needed</button><button class="x" id="at-later" data-pid="${esc(p.id)}">Ask me later</button></div></div>`
+      + `<ul class="attn-l">${list}</ul></section>`;
+  }
+  function postpone(pid) {
+    askLater.add(pid + '|' + critSig(criticalItems(pid)));
+    try { sessionStorage.setItem('dd-later', JSON.stringify([...askLater])); } catch (e) { /* private mode */ }
+    rerender();
   }
   function openHealth(pid, critical) { hmodal = { pid: Number(pid), critical: !!critical }; hmFocus = true; drawer = null; rerender(); }
   function closeHealth(later) {
@@ -2079,18 +2121,31 @@
     const bar = document.getElementById('wsbar');
     if (!bar) return;
     hdrBar(bar);
-    if (cust) bar.insertAdjacentHTML('afterbegin', `<div class="custbar"><span class="chip cust">Customer view</span><b>${esc(cust)}</b><button class="hb" id="custexit">Exit customer view</button></div>`);
-    if (me) bar.insertAdjacentHTML('beforeend', `<div class="who"><span>Signed in as <b>${esc(me.name)}</b>${isAdmin() ? ' · admin' : ''}</span><button class="hb" id="signout">Sign out</button></div>`);
-    else if (!WS) bar.insertAdjacentHTML('beforeend', '<div class="who"><span>Browsing as guest</span><a class="hb" href="#signin">Sign in</a></div>');
+    // Top utility bar: attention count, search, who is signed in, and the one "Open shared folder" button.
+    const util = document.getElementById('util');
+    if (util) {
+      const att = !WS || signedIn() ? attention() : [];
+      const here = location.hash.startsWith('#p-') ? Number(location.hash.slice(3)) : null;
+      const go = att.find((x) => x.id === here) || att[0];
+      const ini = (n) => String(n || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+      util.innerHTML = (cust ? `<span class="upill cust">Customer view · ${esc(cust)}</span><button class="upill pri" id="custexit">Exit customer view</button>`
+        : (att.length ? `<a class="upill attnp" href="#p-${esc(go.id)}" title="Critical items to review: ${esc(att.map((x) => x.name).join(', '))}"><i aria-hidden="true"></i>${att.length}<span class="u-txt"> attention needed</span></a>` : '')
+          + (!WS || signedIn() ? `<a class="upill u-wide" href="#search">${ICON.search}Search</a>` : '')
+          + (me ? `<span class="upill u-wide who"><i class="av" aria-hidden="true">${esc(ini(me.name))}</i>${esc(me.name)}${isAdmin() ? ' <span class="cs-i">admin</span>' : ''}</span><button class="upill u-wide" id="signout">Sign out</button>`
+            : !WS ? '<span class="upill u-wide who"><i class="av" aria-hidden="true">G</i>Guest</span><a class="upill u-wide" href="#signin">Sign in</a>' : '')
+          + (!WS && FS ? '<button class="upill pri u-wide" id="wspick">Open shared folder</button>' : ''));
+    }
+    // On a phone the menu carries what the top bar has no room for.
+    if (me) bar.insertAdjacentHTML('beforeend', `<div class="who ph-only"><span>Signed in as ${esc(me.name)}${isAdmin() ? ' · admin' : ''}</span><button class="hb" id="signout2">Sign out</button></div>`);
+    else if (!WS) bar.insertAdjacentHTML('beforeend', `<div class="who ph-only"><span>Browsing as guest</span><a class="hb" href="#signin">Sign in</a>${FS ? '<button class="hb" id="wspick3">Open shared folder</button>' : ''}</div>`);
   }
   function hdrBar(bar) {
     if (WS) {
       const state = dirty ? 'saving…' : wsSaved ? 'saved ' + wsSaved : 'up to date';
       bar.innerHTML = `<span class="chip">${esc(wsName)}</span><span>Shared through SharePoint sync · ${esc(state)}</span><button class="hb" id="wspick">Change folder</button>`;
     } else if (FS) {
-      bar.innerHTML = '<span class="chip samp">Sample mode</span><span>Edits stay in this browser.</span>'
-        + (pendingWS ? `<button class="hb" id="wsre">Reconnect to ${esc(pendingWS.name)}</button>` : '')
-        + '<button class="hb" id="wspick">Open shared folder</button>';
+      bar.innerHTML = '<span class="chip samp">Sample mode</span><span>Example projects. Edits stay in this browser.</span>'
+        + (pendingWS ? `<button class="hb" id="wsre">Reconnect to ${esc(pendingWS.name)}</button>` : '');
     } else {
       bar.innerHTML = '<span class="chip samp">Sample mode</span><span>Edits stay in this browser. To use your shared SharePoint folder, open Delivery Desk in Microsoft Edge or Google Chrome on your laptop.</span>';
     }
@@ -2128,8 +2183,8 @@
     try {
       if (el.id === 'menu') { toggleMenu(); return; }
       if (el.id === 'custexit') { audit('Left customer view', cust); setCust(''); drawer = null; hdr(); location.hash = 'customer'; rerender(); return; }
-      if (el.id === 'signout') { audit('Signed out', ''); setMe(null); authMode = 'signin'; authMsg = ''; await flushAuditNow(); rerender(); return; }
-      if (el.id === 'wspick') await openWS(await window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }));
+      if (el.id === 'signout' || el.id === 'signout2') { audit('Signed out', ''); setMe(null); authMode = 'signin'; authMsg = ''; await flushAuditNow(); rerender(); return; }
+      if (el.id === 'wspick' || el.id === 'wspick3') await openWS(await window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }));
       if (el.id === 'wsre' && pendingWS && (await pendingWS.requestPermission({ mode: 'readwrite' })) === 'granted') await openWS(pendingWS);
     } catch (err) {
       if (err.name !== 'AbortError') say('Could not open the folder: ' + err.message);
@@ -2339,6 +2394,8 @@
     if (el.id === 'hm-save') { saveHealth(Number(d.pid), 'hm'); return; }
     if (el.id === 'hm-ok') { confirmHealth(Number(d.pid)); return; }
     if (el.id === 'hm-later') { closeHealth(true); return; }
+    if (el.id === 'at-ok') { confirmHealth(Number(d.pid)); return; }
+    if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
     if (d.gohealth) {
       projTab[d.gohealth] = 'overview'; drawer = null; rerender();
       const sec = document.getElementById('s-health'); if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
