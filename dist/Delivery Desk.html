@@ -1141,21 +1141,27 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 
   /* ---------- Excel reading ---------- */
 
-  // Newest first; the older copy is only a fallback until SheetJS 0.20.3 is fetched (see build.py).
-  const SHEETJS_FILES = ['vendor/xlsx-0.20.3.full.min.js', 'vendor/xlsx-0.18.5.full.min.js'];
-  function loadScript(src) {
+  // Newest first; the older copies are only fallbacks until SheetJS 0.20.3 is fetched (see build.py).
+  // The CDN copy is pinned with Subresource Integrity, so a changed file is refused by the browser.
+  const SHEETJS_FILES = [
+    { src: 'vendor/xlsx-0.20.3.full.min.js' },
+    { src: 'vendor/xlsx-0.18.5.full.min.js' },
+    { src: 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', integrity: 'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw' },
+  ];
+  function loadScript(file) {
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = src;
+      s.src = file.src;
+      if (file.integrity) { s.integrity = file.integrity; s.crossOrigin = 'anonymous'; }
       s.onload = () => resolve();
       s.onerror = () => { s.remove(); reject(new Error('not found')); };
       document.head.appendChild(s);
     });
   }
   async function loadSheetJS() {
-    for (const src of SHEETJS_FILES) {
+    for (const file of SHEETJS_FILES) {
       if (window.XLSX) return;
-      try { await loadScript(src); } catch (e) { /* try the next file */ }
+      try { await loadScript(file); } catch (e) { /* try the next file */ }
     }
     if (!window.XLSX) throw new Error('Could not load the Excel reader');
   }
