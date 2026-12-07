@@ -1146,6 +1146,8 @@
     if (!el || el === document.body || !el.closest) return null;
     if (el.id) return '#' + CSS.escape(el.id);
     const d = el.dataset || {};
+    if (d.sumf) return `[data-sumf="${CSS.escape(d.sumf)}"][value="${CSS.escape(el.value)}"]`;
+    if (d.sumpre) return `[data-sumpre="${CSS.escape(d.sumpre)}"]`;
     if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
     for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab']) {
       if (d[a] != null) return `[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
@@ -1155,7 +1157,34 @@
 
   /* ---------- summary for email or print ---------- */
 
-  const sumOpt = { pid: 'all', billing: true, revenue: true, actions: true, delays: true, openOnly: true };
+  const sumOpt = { pid: 'all', billing: true, revenue: true, actions: true, risks: true, delays: true };
+  /* Per-section filters for the summary: which statuses, severities and so on to include. All ticked = no filter. */
+  const SUMF = {
+    billing: [['status', 'Status', O.billingStatus]],
+    actions: [['status', 'Status', O.actionStatus], ['severity', 'Severity', O.severity], ['urgency', 'Urgency', O.urgency]],
+    risks: [['status', 'Status', O.riskStatus], ['impact', 'Impact', O.level], ['prob', 'Probability', O.level]],
+    delays: [['reason', 'Root cause', O.delayReason]],
+  };
+  const SUM_OPEN = {
+    billing: O.billingStatus.filter((x) => x !== 'Invoiced' && x !== 'Paid'),
+    actions: O.actionStatus.filter((x) => C.isOpenAction({ status: x })),
+    risks: O.riskStatus.filter((x) => x !== 'Closed'),
+  };
+  const SUM_LABEL = { billing: 'Billing', actions: 'Action item register', risks: 'Risks', delays: 'Delay tracker' };
+  const sumF = {};
+  for (const [sec, fs] of Object.entries(SUMF)) {
+    sumF[sec] = {};
+    for (const [k, , opts] of fs) sumF[sec][k] = new Set(k === 'status' && SUM_OPEN[sec] ? SUM_OPEN[sec] : opts);
+  }
+  /** Whether a row passes its summary section's filters. */
+  const sumPass = (sec, r) => SUMF[sec].every(([k, , opts]) => { const set = sumF[sec][k]; return set.size === opts.length || set.has(r[k]); });
+  /** Short text of the active filters, e.g. "New, Work in progress · Critical". */
+  const sumFilterText = (sec) => SUMF[sec].map(([k, l, opts]) => {
+    const set = sumF[sec][k];
+    if (set.size === opts.length) return '';
+    if (k === 'status' && SUM_OPEN[sec] && set.size === SUM_OPEN[sec].length && SUM_OPEN[sec].every((o) => set.has(o))) return 'open';
+    return l.toLowerCase() + ' ' + (opts.filter((o) => set.has(o)).join(', ') || 'none');
+  }).filter(Boolean).join(' · ');
   /** Email-friendly HTML (inline styles only) for the chosen projects and sections. */
   function summaryHtml() {
     const ps = sumOpt.pid === 'all' ? S.projects.filter((p) => inType(p.id)) : [proj(sumOpt.pid)].filter(Boolean);
@@ -1180,9 +1209,9 @@
         if (v.variance != null) out += `<p style="margin:6px 0;font-size:13px"><b>Billing vs revenue:</b> billing ${pct(v.billPct)} complete, revenue ${pct(v.revPct)} recognized. ${v.level === 'bad' ? red(esc(bvrText(v))) : esc(bvrText(v))}</p>`;
       }
       if (sumOpt.billing) {
-        const B = S.billing.filter((b) => b.pid === pid && (!sumOpt.openOnly || C.isOpenBilling(b)));
+        const B = S.billing.filter((b) => b.pid === pid && sumPass('billing', b));
         const all = S.billing.filter((b) => b.pid === pid), sum = (xs) => xs.reduce((a, b) => a + (+b.amount || 0), 0);
-        out += h3(`Billing (${money(sum(all.filter((b) => !C.isOpenBilling(b))))} invoiced of ${money(sum(all))})`)
+        out += h3(`Billing (${money(sum(all.filter((b) => !C.isOpenBilling(b))))} invoiced of ${money(sum(all))})${sumFilterText('billing') ? ': ' + sumFilterText('billing') : ''}`)
           + table(['Milestone', 'Amount', 'Planned', 'Forecast', 'Status', 'Slip'], B.map((b) => [esc(b.name), esc(money(b.amount)), d(b.planned), d(b.forecast), esc(b.status),
             billLate(b) ? red(`Overdue ${daysBetween(b.forecast, today)}d`) : billSlip(b) > 0 ? red(`+${billSlip(b)} days`) : C.isOpenBilling(b) ? 'On plan' : 'Done']), [1]);
       }
@@ -1194,14 +1223,21 @@
             C.revenueGap(r) > 0 ? red('−' + esc(money(C.revenueGap(r)))) : 'None']), [1, 2, 3, 5]);
       }
       if (sumOpt.actions) {
-        const A = S.actions.filter((a) => a.pid === pid && (!sumOpt.openOnly || C.isOpenAction(a)))
+        const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-        out += h3(`Action items${sumOpt.openOnly ? ' (open)' : ''}: ${A.length}`)
-          + table(['Action', 'Owner', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title), esc(a.owner || '–'), actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), esc(a.severity || '')]));
+        out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
+          + table(['Action', 'Owner organization', 'Responsible group', 'Responsible resource', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title), esc(a.org || '–'), esc(a.group || '–'), esc(a.owner || '–'),
+            actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
+      }
+      if (sumOpt.risks) {
+        const K = S.risks.filter((k) => k.pid === pid && sumPass('risks', k));
+        out += h3(`Risks${sumFilterText('risks') ? ' (' + sumFilterText('risks') + ')' : ''}: ${K.length}`)
+          + table(['Risk', 'Impact area', 'Probability', 'Impact', 'Mitigation', 'Owner', 'Status'], K.map((k) => [esc(k.title), esc(k.area || '–'), esc(k.prob || ''),
+            k.impact === 'High' ? red(esc(k.impact)) : esc(k.impact || ''), esc(k.mitigation || '–'), esc(k.owner || '–'), esc(k.status || '')]));
       }
       if (sumOpt.delays) {
-        const D = S.delays.filter((x) => x.pid === pid);
-        out += h3(`Delay tracker: ${plural(D.length, 'entry', 'entries')}`)
+        const D = S.delays.filter((x) => x.pid === pid && sumPass('delays', x));
+        out += h3(`Delay tracker${sumFilterText('delays') ? ' (' + sumFilterText('delays') + ')' : ''}: ${plural(D.length, 'entry', 'entries')}`)
           + table(['What slipped', 'Original', 'Current', 'Delay', 'Root cause', 'Recovery action'], D.map((x) => [esc(x.item || '–'), d(x.from), d(x.to),
             C.isDate(x.from) && C.isDate(x.to) ? red(daysBetween(x.from, x.to) + ' days') : '–', esc(x.reason || ''), esc(x.recovery || '')]));
       }
@@ -1214,7 +1250,11 @@
     const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
     return `<div class="head noprint"><div><h1>Summary</h1><p class="sub">Pick the project and sections, then copy it into an email or print it.</p></div><div class="up"><button class="pri" id="sum-copy">Copy for email</button><button id="sum-print">Print</button></div></div>`
       + `<section class="pnl noprint"><div class="up auditf"><label>Project <select id="sum-pid">${projOpts}</select></label>`
-      + `${chk('billing', 'Billing')}${chk('revenue', 'Revenue')}${chk('actions', 'Action item register')}${chk('delays', 'Delay tracker')}${chk('openOnly', 'Open items only')}</div></section>`
+      + `${chk('billing', 'Billing')}${chk('revenue', 'Revenue')}${chk('actions', 'Action item register')}${chk('risks', 'Risks')}${chk('delays', 'Delay tracker')}</div>`
+      + Object.keys(SUMF).filter((sec) => sumOpt[sec]).map((sec) => `<div class="sfrow"><b>${SUM_LABEL[sec]}</b>${SUMF[sec].map(([k, l, opts]) => `<div class="sfg" role="group" aria-label="${esc(SUM_LABEL[sec] + ' ' + l)}"><span class="cs-i">${l}</span>`
+        + opts.map((o) => `<label class="fchip"><input type="checkbox" data-sumf="${sec}.${k}" value="${esc(o)}"${sumF[sec][k].has(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')
+        + (k === 'status' && SUM_OPEN[sec] ? `<button class="tl" data-sumpre="${sec}.${k}.open">Open only</button>` : '') + `<button class="tl" data-sumpre="${sec}.${k}.all">All</button></div>`).join('')}</div>`).join('')
+      + '</section>'
       + `<section class="pnl printable" id="sumdoc">${summaryHtml()}</section>`;
   }
 
@@ -1235,7 +1275,7 @@
       say('Could not copy automatically. Select the summary and press Ctrl+C.');
     }
   }
-  const summaryLabel = () => ['billing', 'revenue', 'actions', 'delays'].filter((k) => sumOpt[k]).join(', ') + ' for ' + (sumOpt.pid === 'all' ? 'all projects' : (proj(sumOpt.pid) || {}).name);
+  const summaryLabel = () => ['billing', 'revenue', 'actions', 'risks', 'delays'].filter((k) => sumOpt[k]).map((k) => k + (SUMF[k] && sumFilterText(k) ? ' (' + sumFilterText(k) + ')' : '')).join(', ') + ' for ' + (sumOpt.pid === 'all' ? 'all projects' : (proj(sumOpt.pid) || {}).name);
 
   /* ---------- search ---------- */
 
@@ -2040,6 +2080,7 @@
     if (el.id === 's-owner' || el.id === 's-org' || el.id === 's-group' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
     if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
+    if (el.dataset.sumf) { const [sec, k] = el.dataset.sumf.split('.'); if (el.checked) sumF[sec][k].add(el.value); else sumF[sec][k].delete(el.value); rerender(); return; }
     if (el.dataset.k) onFieldChange(el);
   });
 
@@ -2156,6 +2197,12 @@
       if (location.hash === '#p-' + pid) rerender();
       setTimeout(() => { const t = document.getElementById(sec); if (t) t.scrollIntoView(); }, 50);
       return;
+    }
+    if (d.sumpre) {
+      const [sec, k, which] = d.sumpre.split('.');
+      const opts = SUMF[sec].find((f) => f[0] === k)[2];
+      sumF[sec][k] = new Set(which === 'open' ? SUM_OPEN[sec] : opts);
+      rerender(); return;
     }
     if (el.id === 'sum-copy') { copySummary(); return; }
     if (el.id === 'sum-print') { audit('Printed summary', summaryLabel()); window.print(); return; }

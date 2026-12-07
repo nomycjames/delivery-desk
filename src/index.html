@@ -290,6 +290,14 @@ th.selc,td.selc{width:2.4em}.selc input{min-width:0!important;width:18px;height:
 #s-groups textarea{max-width:40em}
 table.ed th,table.ed td{padding-inline:6px}
 #s-actions td.wide{min-width:12em}
+
+.sfrow{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:10px 0;border-top:1px solid var(--line);margin-top:10px}.sfrow>b{min-width:11em;font-size:14px}
+.sfg{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.sfg .cs-i{margin-right:2px}.sfg .tl{font-size:13px;min-height:26px;margin-left:2px}
+.fchip{display:inline-flex;align-items:center;gap:5px;padding:2px 10px 2px 7px;border-radius:99px;border:1px solid var(--glass-line);background:light-dark(rgba(255,255,255,.6),rgba(255,255,255,.05));color:var(--ink);font-size:13px;font-weight:500;cursor:pointer;min-height:30px}
+.fchip:hover{border-color:color-mix(in srgb,var(--pri) 45%,transparent)}
+.fchip:has(input:checked){background:color-mix(in srgb,var(--pri) 14%,transparent);border-color:color-mix(in srgb,var(--pri) 40%,transparent);color:var(--pri)}
+.fchip input{width:15px;height:15px;min-height:0;padding:0;margin:0;accent-color:#4338ca}
+.fchip:focus-within{outline:2px solid var(--pri);outline-offset:2px}
 button.edb{min-width:32px;padding:3px 8px;font-size:15px}
 @media(max-width:600px){.stack td.selc{grid-template-columns:7.5em auto}.tabs{width:100%}}
 </style></head><body>
