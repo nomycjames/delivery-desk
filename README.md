@@ -38,8 +38,8 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 - Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
 - **Health** is changed only through **Update health**, which needs a comment. Every update is kept, newest first, in the project's **Health history** with its date, time and who made it.
-- **Update health** opens from the button at the top of every project page, from the health pill in the project header, and from the health pill on each Portfolio row. It asks for the new health and a required comment.
-- **Critical-items prompt:** when you open a project that has open Critical action items, or open risks with High impact and High probability, a window lists them and asks whether the health needs updating. Choose **Update health** (comment required), **No change needed** (adds a "reviewed, no change" entry to the health history listing the items), or **Ask me later** (asks again in a new browser tab). It asks again whenever the set of critical items changes. It never appears in customer view.
+- **Update health** opens from the health pill in the project header, the **Update health** button in the Overview's Project health panel, and the health pill on each Portfolio row. It asks for the new health and a required comment. The Overview shows the latest health note, with the full history behind **Health history**.
+- **Critical items:** when a project has open Critical action items, or open risks with High impact and High probability, a red bar at the top of the project page lists them and asks whether the health needs updating, without blocking the page. Choose **Update health** (comment required), **No change needed** (adds a "reviewed, no change" entry to the health history listing the items), or **Ask me later** (asks again in a new browser tab). It asks again whenever the set of critical items changes. The top bar shows **N attention needed** while any project has unreviewed critical items; select it to go there. None of this appears in customer view.
 - **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab.
 
 ## Action items
@@ -62,7 +62,7 @@ A page opened from a file on the PC cannot sign in to SharePoint, so it cannot u
 
 ## Look
 
-The default look is light and compact: a grey sidebar, flat white sections, dense rows and small status pills. Status comes right after the item name. Tables are split into collapsible groups, each with a header showing its count, how many are done and how many are late:
+The default look is calm and compact: muted steel-blue accents on soft stone surfaces, regular-weight text (nothing heavier than medium), a powder-blue table header strip, single-line rows with a warm tint on items in progress and a blue rail on hover, and small status pills with a leading dot. KPI figures stay neutral; a small **Needs action** or **Watch** pill marks the card that needs attention. Tables are split into collapsible groups, each with a header showing its count, how many are done and how many are late, followed by a hairline:
 
 | Table | Grouped by |
 | --- | --- |
@@ -87,10 +87,14 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 ## Screens and editing
 
-- **Sidebar:** views (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to give tables more room. On a phone it becomes a top bar with a project picker; ☰ opens the menu.
+- **Top bar:** Delivery Desk on the left; on the right the attention pill, Search, who is signed in (or Guest with Sign in), and **Open shared folder** in sample mode.
+- **Sidebar:** views with icons (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to icons only. On a phone the top bar has a project picker; ☰ opens the menu.
+- **Action rows** stay on one line: the responsible group is the group header (the column is hidden when grouped), the resource's email shows on hover and in the drawer, the late pill sits next to the due date, and **Priority** shows one badge only for Critical/High severity or High/Critical urgency.
+- **Portfolio:** the Projects table comes right after the four cards, then billing vs revenue and the billing runway.
+- **Search:** select any action row to edit it in the drawer. **Summary:** the per-section filters sit under **Filter items**, with a one-line summary when folded.
 - **Project page:** four headline cards (billing at risk, revenue vs billing, delivery and delays, actions and risks), then five tabs: Overview (health, billing vs revenue, overdue actions, high risks, runways), Financials, Delivery, Actions & risks, and Details & setup. A red badge on a tab counts what needs attention there.
 - **Tables** show formatted values (currency, dates) that wrap rather than scroll. Status stays editable in the row, and delays keep **Reset forecast** and **History** in the row. To edit anything else, click the row or **Edit**: a side drawer opens with every field. **+ Add** opens the drawer for the new row. Delete is at the bottom of the drawer. Esc or **Done** closes it.
-- **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes).
+- **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes). The drawer footer shows **Changes save automatically** (or **Saved** in a shared workspace).
 
 ## Sign-in and audit log
 
