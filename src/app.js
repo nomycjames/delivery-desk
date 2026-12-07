@@ -442,14 +442,14 @@
       const p = proj(a.pid); if (!p) continue;
       const d = daysBetween(today, a.due), r = C.actionReminder(d);
       if (!r) continue;
-      add(r === 'overdue' ? 'Overdue action' : 'Action due', r === 'overdue' ? 'p-bad' : 'p-amb', who(a.ownerEmail, a.owner),
+      add(r === 'overdue' ? 'Overdue action' : 'Action due', r === 'overdue' ? 'p-bad' : 'p-amb', who(a.ownerEmail || p.dmEmail, a.owner || p.dm),
         a.side === 'Customer' ? p.dmEmail : '', `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
     }
     for (const b of S.billing.filter(C.isOpenBilling)) {
       const p = proj(b.pid); if (!p) continue;
       const d = daysBetween(today, b.forecast), r = C.dueReminder(d);
-      if (r === 'due') add('Billing due', 'p-amb', who(b.ownerEmail, b.owner), p.dmEmail, `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
-      if (r === 'overdue') add('Billing overdue', 'p-bad', who(b.ownerEmail, b.owner), C.recipients(p.dmEmail, p.stake), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
+      if (r === 'due') add('Billing due', 'p-amb', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), p.dmEmail, `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
+      if (r === 'overdue') add('Billing overdue', 'p-bad', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), C.recipients(p.dmEmail, p.stake), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
     }
     for (const m of S.milestones.filter(C.isOpenMilestone)) {
       const p = proj(m.pid); if (!p) continue;
