@@ -1,0 +1,997 @@
+/*
+ * Delivery Desk app.
+ * Renders the screens, handles edits, Excel imports and the shared workspace folder.
+ * Pure logic lives in core.js (window.DDCore) so it can be unit tested.
+ */
+(function () {
+  'use strict';
+
+  const C = window.DDCore;
+  const { esc, fmtDate, money, moneyShort, daysBetween, OPTIONS: O } = C;
+  const STORAGE_KEY = 'dd-proto-v2';
+  const DATA_FILE = 'delivery-desk-data.json';
+  const POLL_MS = 20000;
+  const SAVE_DEBOUNCE_MS = 400;
+
+  const app = document.getElementById('app');
+  const nav = document.getElementById('nav');
+  const toastEl = document.getElementById('toast');
+
+  /* ---------- today, with midnight rollover ---------- */
+
+  let today = C.todayISO();
+  const t = (n) => C.addDays(n);
+  setInterval(() => {
+    const now = C.todayISO();
+    if (now !== today) { today = now; queueRender(); }
+  }, 60000);
+
+  /* ---------- toast ---------- */
+
+  let toastTimer = null;
+  let pendingToast = '';
+  function say(msg) {
+    toastEl.textContent = msg;
+    toastEl.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 6000);
+  }
+
+  /* ---------- sample data ---------- */
+
+  function sample(forWorkspace) {
+    const P = [
+      [1, 'Northwind ERP rollout', 'Northwind Logistics', 'A. Patel', 'Amber', 1200000, 'Ratable'],
+      [2, 'Harbor Bank CRM migration', 'Harbor Bank', 'R. Chen', 'Red', 900000, 'CC/Manual'],
+      [3, 'Cedar Health data platform', 'Cedar Health', 'M. Okafor', 'Green', 650000, 'POC'],
+      [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual'],
+    ].map(([id, name, customer, dm, health, value, ptype]) => ({
+      id, name, customer, dm, health, value, ptype,
+      start: t(-120), end: t(150), stake: 'finance@company.com; sponsor@company.com',
+      oracle: 'PRJ-' + (24010 + id * 37), dyn: 'OPP-' + (88120 + id * 211), funding: Math.round(value * 0.92),
+      // The demo link only makes sense outside a workspace, where links are SharePoint URLs.
+      src: !forWorkspace && id === 1 ? 'https://yourcompany.sharepoint.com/sites/Delivery/Shared Documents/Northwind/Northwind financials.xlsx' : '',
+      srcFile: !forWorkspace && id === 1 ? 'Northwind financials.xlsx' : '',
+      srcRead: !forWorkspace && id === 1 ? fmtDate(t(-1)) + ', 8:05 AM' : '',
+    }));
+    const dm = (pid) => P[pid - 1].dm;
+    let i = 101;
+    const B = [
+      [1, 'Phase 1 sign-off', 120000, -20, -20, 'Invoiced', -18], [1, 'UAT complete', 180000, 5, 19, 'Not started'],
+      [1, 'Go-live', 150000, 60, 60, 'Not started'], [2, 'Design approval', 90000, -12, -3, 'Ready to bill'],
+      [2, 'Data migration', 210000, 25, 46, 'At risk'], [2, 'Hypercare', 60000, 90, 90, 'Not started'],
+      [3, 'Sprint 4 acceptance', 75000, 7, 7, 'Ready to bill'], [3, 'Platform live', 140000, 40, 40, 'Not started'],
+      [4, 'Store pilot', 50000, 2, 2, 'Ready to bill'], [4, 'Rollout wave 1', 95000, 30, 37, 'Not started'],
+    ].map(([pid, name, amount, a, b, status, inv]) => ({
+      id: i++, pid, name, amount, planned: t(a), forecast: t(b), actual: inv == null ? '' : t(inv), status, owner: dm(pid),
+    }));
+    const R = [];
+    [[1, [140, 160, 180], [140, 120, 150]], [2, [110, 130, 90], [80, 95, 90]], [3, [70, 80, 80], [70, 80, 85]], [4, [40, 50, 60], [40, 50, 48]]]
+      .forEach(([pid, pl, fc]) => pl.forEach((v, k) => R.push({
+        id: i++, pid, period: C.monthFromNow(k), planned: v * 1000, forecast: fc[k] * 1000, actual: '',
+        status: fc[k] < v ? 'At risk' : 'On track',
+      })));
+    const A = [
+      [1, 'Customer to provide UAT test data', 'Northwind PMO', 'Customer', -3, 'Open', 'Action', 'High', 'High', 14],
+      [1, 'Confirm cutover window with infra team', 'A. Patel', 'Internal', 2, 'In progress', 'Dependency', 'Medium', 'High', 9],
+      [1, 'Send steering committee deck', 'A. Patel', 'Internal', 0, 'Open', 'Action', 'Low', 'Medium', 5],
+      [2, 'Sign design approval letter', 'Harbor Bank sponsor', 'Customer', -6, 'Open', 'Decision', 'Critical', 'High', 20],
+      [2, 'Re-plan data migration waves', 'R. Chen', 'Internal', 4, 'In progress', 'Action', 'High', 'Medium', 6],
+      [2, 'Raise change request for extra data sources', 'R. Chen', 'Internal', -1, 'Open', 'Issue', 'Medium', 'High', 3],
+      [3, 'Book acceptance demo', 'M. Okafor', 'Internal', 5, 'Open', 'Action', 'Low', 'Low', 4],
+      [3, 'Share security review', 'Cedar IT', 'Customer', -9, 'Done', 'Dependency', 'Medium', 'Low', 25],
+      [4, 'Return pilot store feedback form', 'Lakeside ops', 'Customer', 2, 'Open', 'Request', 'Low', 'Medium', 7],
+    ].map(([pid, title, owner, side, d, status, type, severity, urgency, age]) => ({
+      id: i++, pid, title, type, severity, urgency, created: t(-age), owner, side, due: t(d), status,
+    }));
+    const M = [
+      [1, 'Design', 'Solution design approved', -40, -40, -38, 'Complete'], [1, 'Build', 'UAT complete', 5, 19, null, 'Delayed'],
+      [1, 'Deploy', 'Go-live', 60, 60, null, 'Not started'], [2, 'Design', 'Design approval', -12, -3, null, 'Delayed'],
+      [2, 'Build', 'Data migration complete', 25, 46, null, 'Delayed'], [3, 'Build', 'Sprint 4 accepted', 7, 7, null, 'In progress'],
+      [3, 'Deploy', 'Platform live', 40, 40, null, 'Not started'], [4, 'Pilot', 'Store pilot live', 2, 2, null, 'In progress'],
+      [4, 'Rollout', 'Wave 1 stores live', 30, 37, null, 'Not started'],
+    ].map(([pid, phase, name, a, b, c, status]) => ({
+      id: i++, pid, phase, name, planned: t(a), forecast: t(b), actual: c == null ? '' : t(c), status, owner: dm(pid),
+    }));
+    const D = [
+      [1, 'Milestone', 'UAT complete', 5, 19, 'Customer dependency', 'UAT test data arrived 2 weeks late', 180000, 'Masked production extract as fallback', -4],
+      [2, 'Billing', 'Design approval', -12, -3, 'Customer dependency', 'Sponsor on leave; approval letter unsigned', 90000, 'Escalated through account lead', -8],
+      [2, 'Milestone', 'Data migration complete', 25, 46, 'Scope change', '3 extra source systems added', 210000, 'Change request raised; re-planned waves', -2],
+      [4, 'Milestone', 'Wave 1 stores live', 30, 37, 'Third party', 'Hardware vendor shipping delay', 95000, 'Second supplier for pilot spares', -1],
+    ].map(([pid, kind, item, a, b, reason, detail, impact, recovery, l]) => ({
+      id: i++, pid, kind, item, from: t(a), to: t(b), reason, detail, impact, owner: dm(pid), recovery, logged: t(l),
+    }));
+    const K = [
+      [2, 'Slow customer approvals are blocking billing', 'Billing', 'High', 'High', 'Weekly sponsor call; escalate through account lead', 'R. Chen', 'Open'],
+      [1, 'UAT test data arriving late', 'Revenue', 'Medium', 'High', 'Use masked production extract as fallback', 'A. Patel', 'Mitigating'],
+      [4, 'Hardware delivery delay for wave 1', 'Schedule', 'Medium', 'Medium', 'Order pilot spares from second supplier', 'A. Patel', 'Open'],
+    ].map(([pid, title, area, prob, impact, mitigation, owner, status]) => ({ id: i++, pid, title, area, prob, impact, mitigation, owner, status }));
+    return C.normalizeState({ projects: P, billing: B, revenue: R, actions: A, risks: K, milestones: M, delays: D, next: i });
+  }
+
+  /* ---------- state ---------- */
+
+  function loadLocal() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (raw && Array.isArray(raw.projects) && Array.isArray(raw.delays)) return C.normalizeState(raw);
+    } catch (e) { /* storage unavailable or corrupt: fall back to sample data */ }
+    return sample(false);
+  }
+
+  let S = loadLocal();
+  let ptype = 'All';
+
+  const proj = (id) => S.projects.find((p) => p.id === Number(id));
+  const inType = (pid) => { const p = proj(pid); return !!p && (ptype === 'All' || p.ptype === ptype); };
+  const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
+  const nextId = () => S.next++;
+
+  function save() {
+    if (WS) { scheduleWrite(); return; }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(S)); } catch (e) { /* private mode: edits last for this session */ }
+  }
+
+  /* ---------- derived figures ---------- */
+
+  const billSlip = (b) => C.slipDays(b, C.isOpenBilling);
+  const billLate = (b) => C.isOverdue(b, C.isOpenBilling, today);
+  const msSlip = (m) => C.slipDays(m, C.isOpenMilestone);
+  const msLate = (m) => C.isOverdue(m, C.isOpenMilestone, today);
+  const actLate = (a) => C.isOpenAction(a) && C.isDate(a.due) && a.due < today;
+
+  function stats(pid) {
+    const f = (x) => (pid == null ? inType(x.pid) : x.pid === pid);
+    const B = S.billing.filter(f), R = S.revenue.filter(f), A = S.actions.filter(f);
+    const K = S.risks.filter(f), M = S.milestones.filter(f), D = S.delays.filter(f);
+    const sum = (xs, fn) => xs.reduce((s, x) => s + fn(x), 0);
+    const slipped = B.filter((b) => billSlip(b) > 0), overdue = B.filter(billLate);
+    return {
+      slipAmt: sum(slipped, (b) => +b.amount || 0), slipN: slipped.length,
+      slipProjects: new Set(slipped.map((b) => b.pid)).size,
+      ovAmt: sum(overdue, (b) => +b.amount || 0), ovN: overdue.length,
+      next30: sum(B.filter((b) => C.isOpenBilling(b) && C.isDate(b.forecast) && b.forecast >= today && daysBetween(today, b.forecast) <= 30), (b) => +b.amount || 0),
+      gap: sum(R, C.revenueGap),
+      actOver: A.filter(actLate).length, actOpen: A.filter(C.isOpenAction).length,
+      risk: K.filter((k) => k.status !== 'Closed' && k.impact === 'High').length,
+      msLate: M.filter((m) => msSlip(m) > 0 || msLate(m)).length, msOpen: M.filter(C.isOpenMilestone).length,
+      delN: D.length, delDays: sum(D, C.delayDays),
+    };
+  }
+
+  /* ---------- editable tables ---------- */
+
+  const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
+
+  const SCHEMA = {
+    milestones: [
+      { k: 'phase', l: 'Phase' }, { k: 'name', l: 'Milestone' }, { k: 'planned', l: 'Planned', t: 'date' },
+      { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Actual', t: 'date' },
+      { k: 'status', l: 'Status', o: O.milestoneStatus }, { k: 'owner', l: 'Owner' },
+      { l: 'Variance', c: (m) => {
+        if (!C.isOpenMilestone(m)) {
+          const late = daysBetween(m.planned, m.actual);
+          return late > 0 ? pill('p-amb', `Done +${late}d`) : pill('p-ok', 'Done');
+        }
+        if (msLate(m)) return pill('p-bad', `Overdue ${daysBetween(m.forecast, today)}d`);
+        const s = msSlip(m);
+        return s > 0 ? pill('p-bad', `+${s} days`) : C.isDate(m.forecast) ? pill('p-ok', 'On plan') : '';
+      } },
+    ],
+    billing: [
+      { k: 'name', l: 'Milestone' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
+      { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' },
+      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' },
+      { l: 'Slip', c: (b) => {
+        if (!C.isOpenBilling(b)) return pill('p-mut', 'Done');
+        if (billLate(b)) return pill('p-bad', `Overdue ${daysBetween(b.forecast, today)}d`);
+        const s = billSlip(b);
+        return s > 0 ? pill('p-bad', `+${s} days`) : C.isDate(b.forecast) ? pill('p-ok', 'On plan') : '';
+      } },
+    ],
+    revenue: [
+      { k: 'period', l: 'Month', t: 'month' }, { k: 'planned', l: 'Planned', t: 'num' }, { k: 'forecast', l: 'Forecast', t: 'num' },
+      { k: 'actual', l: 'Actual', t: 'num' }, { k: 'status', l: 'Status', o: O.revenueStatus },
+      { l: 'Gap', c: (r) => (C.revenueGap(r) > 0 ? pill('p-bad', '−' + money(C.revenueGap(r))) : pill('p-ok', 'None')) },
+    ],
+    actions: [
+      { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
+      { k: 'urgency', l: 'Urgency', o: O.urgency }, { k: 'owner', l: 'Owner' }, { k: 'side', l: 'Side', o: O.side },
+      { k: 'created', l: 'Created', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
+      { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
+        : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
+    ],
+    risks: [
+      { k: 'title', l: 'Risk' }, { k: 'area', l: 'Impact area', o: O.riskArea }, { k: 'prob', l: 'Probability', o: O.level },
+      { k: 'impact', l: 'Impact', o: O.level }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
+      { k: 'status', l: 'Status', o: O.riskStatus },
+    ],
+    delays: [
+      { k: 'kind', l: 'Area', o: O.delayArea }, { k: 'item', l: 'What slipped' }, { k: 'from', l: 'Was due', t: 'date' },
+      { k: 'to', l: 'Now due', t: 'date' },
+      { l: 'Delay', c: (d) => (C.isDate(d.from) && C.isDate(d.to) ? pill(C.delayDays(d) > 0 ? 'p-bad' : 'p-ok', `${daysBetween(d.from, d.to)} days`) : '') },
+      { k: 'reason', l: 'Root cause', o: O.delayReason }, { k: 'detail', l: 'Detail' }, { k: 'impact', l: 'Value at risk', t: 'num' },
+      { k: 'owner', l: 'Owner' }, { k: 'recovery', l: 'Recovery action' }, { k: 'logged', l: 'Logged', t: 'date' },
+    ],
+  };
+
+  const BLANK = {
+    billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '' }),
+    revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
+    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, owner: '', side: 'Internal', due: t(7), status: 'Open' }),
+    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open' }),
+    milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '' }),
+    delays: () => ({ kind: 'Milestone', item: '', from: today, to: t(7), reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today }),
+  };
+  const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay' };
+
+  function inputCell(e, r, c) {
+    const a = `data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
+    const v = r[c.k] == null ? '' : r[c.k];
+    if (c.o) {
+      const opts = c.o.includes(v) ? c.o : [v, ...c.o].filter((x) => x !== '');
+      return `<select ${a}>${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+    }
+    const type = c.t === 'num' ? 'number' : c.t || 'text';
+    return `<input ${a} type="${type}" value="${esc(v)}">`;
+  }
+
+  function readOnlyCell(r, c) {
+    const v = r[c.k];
+    if (v === '' || v == null) return '–';
+    if (c.t === 'num') return esc(money(v));
+    if (c.t === 'date') return esc(fmtDate(v));
+    return esc(v);
+  }
+
+  function editTable(e, pid) {
+    const rows = S[e].filter((r) => r.pid === pid);
+    const cols = SCHEMA[e];
+    const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
+    const head = cols.map((c) => `<th>${esc(c.l)}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
+    const body = rows.map((r) => `<tr>${cols.map((c) => `<td data-l="${esc(c.l)}">${c.c ? c.c(r) : ro ? readOnlyCell(r, c) : inputCell(e, r, c)}</td>`).join('')}`
+      + `<td data-l="">${ro ? '' : `<button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}" aria-label="Delete row">Delete</button>`}</td></tr>`).join('')
+      || `<tr><td class="empty" colspan="${cols.length + 1}">Nothing yet.</td></tr>`;
+    const foot = ro
+      ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
+      : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${esc(ADD_LABEL[e])}</button></p>`;
+    return `<div class="scroll"><table class="stack"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
+  }
+
+  /* ---------- timeline ---------- */
+
+  const legend = '<div class="legend"><span><i style="border:2px solid var(--mut)"></i>Planned</span><span><i style="background:var(--blue)"></i>Forecast on plan</span><span><i style="background:var(--acc)"></i>Forecast slipped</span></div>';
+
+  function runway(pid, milestones) {
+    const src = milestones ? S.milestones : S.billing;
+    const open = milestones ? C.isOpenMilestone : C.isOpenBilling;
+    const slip = milestones ? msSlip : billSlip;
+    const late = milestones ? msLate : billLate;
+    const items = src
+      .filter((b) => open(b) && (pid == null ? inType(b.pid) : b.pid === pid) && C.isDate(b.forecast))
+      .sort((a, b) => a.forecast.localeCompare(b.forecast) || String(a.name).localeCompare(String(b.name)));
+    if (!items.length) return '<p class="empty">Nothing open.</p>';
+    const { lo, span } = C.runwayBounds(items, today);
+    const x = (s) => Math.min(100, Math.max(0, ((daysBetween(today, s) - lo) / span) * 100)).toFixed(2);
+    const todayX = ((-lo / span) * 100).toFixed(2);
+    let ticks = '';
+    for (let k = 0; k < 6; k++) {
+      const d = C.addDays(lo + Math.round((span * (k + 0.5)) / 6));
+      ticks += `<span style="left:${x(d)}%">${esc(fmtDate(d))}</span>`;
+    }
+    const axis = `<div class="tl-axis"><div class="tl-lab"></div><div class="ax">${ticks}<span style="left:${todayX}%;font-weight:600;color:var(--ink)">Today</span></div></div>`;
+    return axis + items.map((b) => {
+      const s = slip(b), ov = late(b), hasPlan = C.isDate(b.planned);
+      const a = hasPlan ? x(b.planned) : null, f = x(b.forecast);
+      const sub = (pid == null ? esc((proj(b.pid) || {}).name || '') + ' · ' : '') + (milestones ? esc(b.phase || '') : esc(money(b.amount))) + ' · ' + esc(b.status);
+      return `<div class="tl-row"><div class="tl-lab"><b>${esc(b.name)}</b><span>${sub}</span></div><div class="tl-tr"><i class="today" style="left:${todayX}%"></i>`
+        + (s > 0 && hasPlan ? `<span class="seg" style="left:${a}%;width:${(f - a).toFixed(2)}%"></span>` : '')
+        + (hasPlan ? `<i class="dot pl" style="left:${a}%" title="Planned ${esc(fmtDate(b.planned))}"></i>` : '')
+        + `<i class="dot fc${s > 0 ? ' late' : ''}${ov ? ' over' : ''}" style="left:${f}%" title="Forecast ${esc(fmtDate(b.forecast))}"></i>`
+        + (s > 0 || ov ? `<em style="left:${f}%">${ov ? 'overdue' : '+' + s + 'd'}</em>` : '') + '</div></div>';
+    }).join('');
+  }
+
+  /* ---------- screens ---------- */
+
+  function figs(st) {
+    const fg = (bad, big, text) => `<div class="fg${bad ? ' bad' : ''}"><b>${esc(big)}</b><span>${esc(text)}</span></div>`;
+    return '<div class="figs">'
+      + fg(st.slipN, moneyShort(st.slipAmt), `billing slipped past plan (${st.slipN})`)
+      + fg(st.ovN, moneyShort(st.ovAmt), 'billing overdue, not invoiced')
+      + fg(false, moneyShort(st.next30), 'to bill in next 30 days')
+      + fg(st.gap, moneyShort(st.gap), 'revenue below plan')
+      + fg(st.msLate, String(st.msLate), `milestones late of ${st.msOpen} open`)
+      + fg(st.actOver, String(st.actOver), `overdue actions of ${st.actOpen} open`)
+      + fg(false, st.delDays + 'd', `total delay logged (${st.delN} entries)`)
+      + '</div>';
+  }
+
+  const healthClass = (h) => (h === 'Red' ? 'p-bad' : h === 'Amber' ? 'p-amb' : 'p-ok');
+
+  function portfolio() {
+    if (!S.projects.length) {
+      return '<div class="head"><div><h1>No projects yet</h1><p class="sub">Add your first project, or load the sample projects to look around.</p></div></div>'
+        + '<p class="up"><button class="pri" id="addP">+ New project</button><button id="loadSample">Load sample projects</button></p>';
+    }
+    const st = stats(null);
+    const shown = S.projects.filter((p) => inType(p.id));
+    const title = st.slipN
+      ? `${moneyShort(st.slipAmt)} of billing has slipped across ${st.slipProjects} project${st.slipProjects === 1 ? '' : 's'}`
+      : 'All billing is on plan';
+    const tabs = ['All', ...O.projectType].map((k) => {
+      const n = k === 'All' ? S.projects.length : S.projects.filter((p) => p.ptype === k).length;
+      return `<button role="tab" aria-selected="${k === ptype}" class="tab${k === ptype ? ' on' : ''}" data-pt="${esc(k)}">${esc(k)} <span>${n}</span></button>`;
+    }).join('');
+    const rows = shown.map((p) => {
+      const s = stats(p.id);
+      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
+        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="Manager">${esc(p.dm)}</td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td>`
+        + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
+        + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td></tr>`;
+    }).join('');
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}: ${shown.length} projects · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
+      + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${figs(st)}`
+      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>`
+      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>Manager</th><th>Health</th><th>Billing slipped</th><th>Revenue gap</th><th>Overdue actions</th><th>High risks</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="8">No projects of this type.</td></tr>'}</tbody></table></div></section>`;
+  }
+
+  function finTemplateButton() { return '<button class="x" id="fintpl">Copy sheet headers</button>'; }
+
+  /** Billing and revenue source panel, sample mode (SharePoint URL plus a picked copy of the file). */
+  function srcPanelDemo(p) {
+    const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
+    const head = '<h2>Billing and revenue source</h2>';
+    if (p.src && !p.srcEdit) {
+      const url = C.safeUrl(p.src);
+      const link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--blue);overflow-wrap:anywhere">${esc(url)}</a>` : `<span style="overflow-wrap:anywhere">${esc(p.src)}</span>`;
+      return `<section class="pnl" id="s-fin">${head}<p style="margin:0 0 6px">Linked to ${link}</p>`
+        + `<p class="sub" style="margin:0 0 12px">${p.srcRead ? `Last read ${esc(p.srcRead)} from ${esc(p.srcFile || 'the file')}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months. This path stays in use until you change it.</p>`
+        + `<div class="up"><label class="upb">Refresh from file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button data-srcedit="${esc(p.id)}">Change path</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div>`
+        + '<p id="finmsg" class="sub" role="status"></p><p class="sub">In sample mode the tool can\'t open SharePoint directly, so Refresh asks you to pick the downloaded file.</p></section>';
+    }
+    return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Paste the SharePoint link to this project's billing and revenue workbook. It needs a sheet named Billing and a sheet named Revenue.</p>`
+      + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || '')}" style="flex:1 1 22em"><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}</div><p id="srcmsg" class="sub" role="status"></p></section>`;
+  }
+
+  /** Billing and revenue source panel, workspace mode (a synced file inside the shared folder). */
+  function srcPanelWS(p) {
+    const head = '<h2>Billing and revenue source</h2>', err = srcErr[p.id];
+    const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
+    if (!p.srcRel && !p.srcLocal) {
+      return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Choose this project's billing and revenue workbook from your synced SharePoint folder. It needs a sheet named Billing and a sheet named Revenue. The tool re-reads it whenever the file changes.</p>`
+        + `<div class="up"><button class="pri" data-pickfin="${esc(p.id)}">Choose Excel file</button>${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p></section>`;
+    }
+    return `<section class="pnl" id="s-fin">${head}<p style="margin:0 0 6px">Linked to <b style="overflow-wrap:anywhere">${esc(p.srcRel || p.srcFile)}</b>${p.srcRel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}</p>`
+      + `<p class="sub" style="margin:0 0 12px">${p.srcRead ? `Last read ${esc(p.srcRead)}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months. Checked every 20 seconds while the tool is open. This file stays linked until you change it.</p>`
+      + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '')
+      + `<div class="up"><button data-readfin="${esc(p.id)}">Read now</button><button data-pickfin="${esc(p.id)}">Change file</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p></section>`;
+  }
+
+  function project(p) {
+    const st = stats(p.id);
+    const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label><input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}"></div>`;
+    const select = (k, l, opts, blankLabel) => `<div><label for="pf-${k}">${esc(l)}</label><select id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}">${(blankLabel ? [''] : []).concat(opts).map((o) => `<option value="${esc(o)}"${o === (p[k] || '') ? ' selected' : ''}>${o ? esc(o) : esc(blankLabel)}</option>`).join('')}</select></div>`;
+    const jump = [['s-milestones', 'Milestones'], ['s-fin', 'Financials source'], ['s-billing', 'Billing'], ['s-revenue', 'Revenue'], ['s-actions', 'Action items'], ['s-risks', 'Risks'], ['s-delays', 'Delays'], ['s-details', 'Project details']]
+      .map(([id, l]) => `<button class="lk" data-sc="${id}">${l}</button>`).join('');
+    return `<div class="head"><div><h1>${esc(p.name)}</h1><p class="sub">${esc(p.customer)} · ${esc(p.dm)} · ${pill(healthClass(p.health), p.health || 'Green')}</p>`
+      + `<p class="sub" style="margin-top:2px">${esc(p.ptype || 'No type')} · Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
+      + '<a href="#portfolio" class="back">← Portfolio</a></div>' + figs(st)
+      + `<div class="links">${jump}</div>`
+      + `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${legend}</div>${runway(p.id, true)}<div style="height:14px"></div>${editTable('milestones', p.id)}</section>`
+      + (WS ? srcPanelWS(p) : srcPanelDemo(p))
+      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`
+      + `<section class="pnl" id="s-billing"><h2>Billing milestones</h2>${editTable('billing', p.id)}</section>`
+      + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`
+      + `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xl" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tpl">Copy column headers</button></div></div><p id="xlmsg" class="sub" role="status"></p>${editTable('actions', p.id)}</section>`
+      + `<section class="pnl" id="s-risks"><h2>Risks</h2>${editTable('risks', p.id)}</section>`
+      + `<section class="pnl" id="s-delays"><h2>Delay tracker</h2><p class="sub" style="margin-top:0">Moving an open milestone or billing forecast date later adds an entry here automatically. Fill in the root cause and recovery action.</p>${editTable('delays', p.id)}</section>`
+      + `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${field('dm', 'Delivery manager')}`
+      + `${select('health', 'Health', O.health)}${select('ptype', 'Project type', O.projectType, 'Choose…')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
+      + `${field('value', 'Contract value', 'number')}${field('funding', 'Delivery funding', 'number')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}</div>`
+      + `<p><button class="x" data-delp="${esc(p.id)}">Delete project</button></p></section>`;
+  }
+
+  function delaysView() {
+    const D = S.delays.filter((d) => proj(d.pid));
+    const total = D.reduce((s, d) => s + C.delayDays(d), 0);
+    const by = {};
+    for (const d of D) {
+      const r = d.reason || 'Not set';
+      by[r] = by[r] || { n: 0, days: 0, val: 0 };
+      by[r].n++; by[r].days += C.delayDays(d); by[r].val += +d.impact || 0;
+    }
+    const rows = Object.entries(by).sort((a, b) => b[1].days - a[1].days || a[0].localeCompare(b[0]));
+    const max = Math.max(1, ...rows.map((r) => r[1].days));
+    const top = rows.find((r) => r[0] !== 'Not set') || rows[0];
+    const title = !D.length ? 'No delays logged'
+      : `${total} days of delay logged; ${!top || top[0] === 'Not set' ? 'root causes still to fill in' : top[0].toLowerCase() + ' causes the most'}`;
+    const bars = rows.map(([k, v]) => `<div class="br"><span>${esc(k)}</span><div class="tr"><i style="width:${((v.days / max) * 100).toFixed(1)}%"></i></div><span class="v">${v.days}d · ${v.n} ${v.n > 1 ? 'entries' : 'entry'}${v.val ? ' · ' + esc(moneyShort(v.val)) : ''}</span></div>`).join('');
+    const log = D.slice().sort((a, b) => String(b.logged || '').localeCompare(String(a.logged || '')) || b.id - a.id).map((d) => {
+      const p = proj(d.pid), n = daysBetween(d.from, d.to);
+      return `<tr class="click" data-go="p-${esc(d.pid)}"><td data-l="Logged">${esc(fmtDate(d.logged)) || '–'}</td><td data-l="Project"><a class="rowlink" href="#p-${esc(d.pid)}">${esc(p.name)}</a></td><td data-l="Area">${esc(d.kind)}</td><td data-l="What slipped">${esc(d.item)}</td>`
+        + `<td class="n" data-l="Delay">${isFinite(n) ? n + 'd' : '–'}</td><td data-l="Root cause">${d.reason === 'Not set' || !d.reason ? pill('p-amb', 'Not set') : esc(d.reason)}</td>`
+        + `<td class="n" data-l="Value at risk">${d.impact ? esc(money(d.impact)) : '–'}</td><td data-l="Recovery action">${esc(d.recovery) || '–'}</td></tr>`;
+    }).join('');
+    const value = D.reduce((s, d) => s + (+d.impact || 0), 0);
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${D.length} delay entries across ${new Set(D.map((d) => d.pid)).size} projects · ${esc(money(value))} value at risk</p></div></div>`
+      + `<section class="pnl"><h2>Days of delay by root cause</h2><div class="bars">${bars || '<p class="empty">Nothing yet.</p>'}</div></section>`
+      + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Value at risk</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="8">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
+  }
+
+  function remindersView() {
+    const out = [];
+    const add = (kind, cls, to, subject) => out.push({ kind, cls, to, subject });
+    const cc = (x) => (String(x || '').trim() ? 'CC ' + String(x).trim() : '');
+    for (const a of S.actions.filter(C.isOpenAction)) {
+      const p = proj(a.pid); if (!p) continue;
+      const d = daysBetween(today, a.due), r = C.actionReminder(d);
+      if (!r) continue;
+      const to = a.side === 'Customer' ? C.recipients(a.owner && a.owner + ' (customer)', cc(p.dm)) : C.recipients(a.owner || p.dm);
+      add(r === 'overdue' ? 'Overdue action' : 'Action due', 'p-amb', to, `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
+    }
+    for (const b of S.billing.filter(C.isOpenBilling)) {
+      const p = proj(b.pid); if (!p) continue;
+      const d = daysBetween(today, b.forecast), r = C.dueReminder(d);
+      if (r === 'due') add('Billing due', 'p-amb', C.recipients(b.owner, cc(p.dm)), `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
+      if (r === 'overdue') add('Billing overdue', 'p-bad', C.recipients(b.owner, p.dm, cc(p.stake)), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
+      if (billSlip(b) > 0) add('Billing slip', 'p-bad', C.recipients(p.dm, cc(p.stake)), `Billing slip: ${b.name} (${p.name}) moved ${billSlip(b)} days`);
+    }
+    for (const m of S.milestones.filter(C.isOpenMilestone)) {
+      const p = proj(m.pid); if (!p) continue;
+      const d = daysBetween(today, m.forecast), r = C.dueReminder(d);
+      if (r === 'due') add('Milestone due', 'p-amb', C.recipients(m.owner || p.dm), `Milestone in ${d} days: ${m.name} (${p.name})`);
+      if (r === 'overdue') add('Milestone overdue', 'p-bad', C.recipients(m.owner || p.dm, cc(p.stake)), `OVERDUE milestone: ${m.name} (${p.name})`);
+    }
+    for (const r of S.revenue) {
+      const p = proj(r.pid);
+      if (p && C.revenueGap(r) > 0) add('Revenue slip', 'p-bad', C.recipients(p.dm, cc(p.stake)), `Revenue slip: ${p.name} ${r.period} down ${money(C.revenueGap(r))}`);
+    }
+    const queue = out.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><b>${esc(r.subject)}</b><div class="to">To ${esc(r.to || 'no recipient set')}</div></div></div>`).join('');
+    const rule = (a, b, c) => `<tr><td data-l="Reminder">${a}</td><td data-l="When">${b}</td><td data-l="Who">${c}</td></tr>`;
+    return `<div class="head"><div><h1>${out.length} reminder${out.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the reminder emails, using the rules below.</p></div></div>`
+      + `<section class="pnl"><h2>Today's queue</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
+      + '<section class="pnl"><h2>Rules</h2><div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>When</th><th>Who</th></tr></thead><tbody>'
+      + rule('Action due', '2 days before, on the day, then every 3 days overdue', 'Owner; customer owners with the manager in CC')
+      + rule('Billing due', '7 and 2 days before the forecast date', 'Billing owner, manager in CC')
+      + rule('Billing overdue', 'Every 3 days past the forecast date, until invoiced', 'Billing owner, manager, stakeholders')
+      + rule('Billing slip', 'While the forecast is past the planned date', 'Manager, stakeholders')
+      + rule('Milestone due', '7 and 2 days before, then every 3 days overdue', 'Milestone owner; stakeholders when overdue')
+      + rule('Revenue slip', 'While the forecast or actual is below plan', 'Manager, stakeholders')
+      + `</tbody></table></div>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
+  }
+
+  /* ---------- rendering, keeping keyboard focus ---------- */
+
+  function focusKey(el) {
+    if (!el || el === document.body || !el.closest) return null;
+    if (el.id) return '#' + CSS.escape(el.id);
+    const d = el.dataset || {};
+    if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
+    for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit']) {
+      if (d[a] != null) return `[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
+    }
+    return null;
+  }
+
+  function render() {
+    const h = location.hash.slice(1) || 'portfolio';
+    const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
+    const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
+    nav.innerHTML = navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders')
+      + `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${S.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+    if (h === 'reminders') app.innerHTML = remindersView();
+    else if (h === 'delays') app.innerHTML = delaysView();
+    else if (p) app.innerHTML = project(p);
+    else app.innerHTML = portfolio();
+  }
+
+  function rerender() {
+    const y = window.scrollY;
+    const key = focusKey(document.activeElement);
+    render();
+    window.scrollTo(0, y);
+    if (key) {
+      const el = document.querySelector(key);
+      if (el) el.focus({ preventScroll: true });
+    }
+    if (pendingToast) { say(pendingToast); pendingToast = ''; }
+  }
+
+  // Re-render after the browser has moved focus (a change event fires before focus moves on Tab).
+  let renderQueued = false;
+  function queueRender() {
+    if (renderQueued) return;
+    renderQueued = true;
+    setTimeout(() => { renderQueued = false; rerender(); }, 0);
+  }
+
+  const typing = () => {
+    const a = document.activeElement;
+    return !!a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.type !== 'file';
+  };
+
+  /* ---------- edits ---------- */
+
+  /**
+   * Log a delay when an open item's forecast moves later. Repeated moves of the same item on the same day
+   * (for example arrow keys stepping a date) update one entry instead of adding many.
+   */
+  function logForecastMove(kind, r, oldVal, newVal) {
+    const before = Object.assign({}, r, { forecast: oldVal });
+    const wasOpen = kind === 'Billing' ? C.isOpenBilling(before) : C.isOpenMilestone(before);
+    if (!wasOpen || !C.isDate(oldVal) || !C.isDate(newVal)) return '';
+    const prev = S.delays.find((d) => d.pid === r.pid && d.kind === kind && d.srcId === r.id && d.logged === today && d.reason === 'Not set' && d.to === oldVal);
+    if (prev) {
+      if (daysBetween(prev.from, newVal) > 0) { prev.to = newVal; return `Updated the delay for “${r.name}” to ${daysBetween(prev.from, newVal)} days.`; }
+      S.delays = S.delays.filter((d) => d !== prev);
+      return `“${r.name}” is back on its earlier date, so its delay entry was removed.`;
+    }
+    if (daysBetween(oldVal, newVal) <= 0) return '';
+    S.delays.push({ id: nextId(), pid: r.pid, srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
+      impact: +r.amount || 0, owner: r.owner || '', recovery: '', logged: today });
+    if (kind === 'Milestone' && r.status !== 'Complete') r.status = 'Delayed';
+    return `Logged a ${daysBetween(oldVal, newVal)}-day delay for “${r.name}” in the delay tracker.`;
+  }
+
+  function onFieldChange(el) {
+    const coll = el.dataset.e, k = el.dataset.k;
+    const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
+    if (!r) return;
+    const old = r[k];
+    r[k] = el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+    if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
+      const msg = logForecastMove(coll === 'billing' ? 'Billing' : 'Milestone', r, old, r[k]);
+      if (msg) pendingToast = msg;
+    }
+    save();
+    queueRender();
+  }
+
+  /* ---------- Excel reading ---------- */
+
+  // Newest first; the older copy is only a fallback until SheetJS 0.20.3 is fetched (see build.py).
+  const SHEETJS_FILES = ['vendor/xlsx-0.20.3.full.min.js', 'vendor/xlsx-0.18.5.full.min.js'];
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = () => resolve();
+      s.onerror = () => { s.remove(); reject(new Error('not found')); };
+      document.head.appendChild(s);
+    });
+  }
+  async function loadSheetJS() {
+    for (const src of SHEETJS_FILES) {
+      if (window.XLSX) return;
+      try { await loadScript(src); } catch (e) { /* try the next file */ }
+    }
+    if (!window.XLSX) throw new Error('Could not load the Excel reader');
+  }
+
+  /** Read a File into {sheets by name, opts for date parsing}. Dates come back as Excel serials (no cellDates). */
+  async function readWorkbook(file) {
+    await loadSheetJS();
+    const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const props = (wb.Workbook && wb.Workbook.WBProps) || {};
+    const opts = { date1904: !!props.date1904, SSF: window.XLSX.SSF };
+    const rows = (name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: true, defval: '' });
+    return { wb, opts, rows };
+  }
+
+  /** Read a project's financials workbook and apply it in one step. Throws on any problem, changing nothing. */
+  async function importFin(file, pid) {
+    const p = proj(pid);
+    if (!p) throw new Error('That project no longer exists');
+    const { wb, opts, rows } = await readWorkbook(file);
+    const billingName = wb.SheetNames.find((n) => /bill/i.test(n));
+    const revenueName = wb.SheetNames.find((n) => /rev/i.test(n));
+    if (!billingName && !revenueName) throw new Error('No sheet named Billing or Revenue. Sheets found: ' + wb.SheetNames.join(', '));
+    const parsed = C.parseFinancials(
+      { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
+      Object.assign({ defaultOwner: p.dm || '' }, opts),
+    );
+    // Everything parsed: now commit in one go.
+    const notes = [];
+    let delays = [];
+    if (parsed.billing) {
+      const old = S.billing.filter((b) => b.pid === pid);
+      delays = C.billingDelays(old, parsed.billing, { file: file.name });
+      S.billing = S.billing.filter((b) => b.pid !== pid).concat(parsed.billing.map((b) => Object.assign({ id: nextId(), pid }, b)));
+      notes.push(`${parsed.billing.length} billing milestones`);
+    }
+    if (parsed.revenue) {
+      S.revenue = S.revenue.filter((r) => r.pid !== pid).concat(parsed.revenue.map((r) => Object.assign({ id: nextId(), pid }, r)));
+      notes.push(`${parsed.revenue.length} revenue months`);
+    }
+    for (const d of delays) S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d));
+    p.srcFile = file.name;
+    p.srcRead = fmtDate(today) + ', ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    save();
+    return `Read ${notes.join(' and ')} from ${file.name}.` + (delays.length ? ` Logged ${delays.length} new billing delay${delays.length > 1 ? 's' : ''}.` : '');
+  }
+
+  async function importActions(file, pid) {
+    const msg = document.getElementById('xlmsg');
+    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+    try {
+      const { wb, opts, rows } = await readWorkbook(file);
+      const data = rows(wb.SheetNames[0]);
+      if (!data.length) throw new Error('The first sheet has no rows under a header row');
+      const res = C.parseActions(data, Object.assign({ today }, opts));
+      for (const it of res.items) S.actions.push(Object.assign({ id: nextId(), pid }, it));
+      save();
+      pendingToast = `Imported ${res.items.length} action items from ${file.name}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
+      queueRender();
+    } catch (err) {
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+    }
+  }
+
+  /* ---------- shared workspace folder ---------- */
+
+  const FS = 'showDirectoryPicker' in window && window.self === window.top;
+  let WS = null;            // directory handle of the open workspace
+  let wsName = '';
+  let wsRev = 0;            // revision of the data file we last loaded or wrote
+  let wsSaved = '';
+  let dirty = false;        // local edits not yet written
+  let writeTimer = null;
+  let pendingWS = null;     // remembered folder waiting for permission
+  const srcErr = {};
+
+  // One queue for every read or write of the workspace, so they never interleave.
+  let chain = Promise.resolve();
+  function locked(fn) {
+    const run = chain.then(fn);
+    chain = run.catch(() => {});
+    return run;
+  }
+
+  // IndexedDB key-value store for folder and file handles. Each call opens and closes its own connection.
+  function idb(mode, fn) {
+    return new Promise((resolve, reject) => {
+      let req;
+      try { req = indexedDB.open('delivery-desk', 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => req.result.createObjectStore('kv');
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('kv', mode);
+        const q = fn(tx.objectStore('kv'));
+        tx.oncomplete = () => { db.close(); resolve(q && q.result); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+  }
+  const kvGet = (k) => idb('readonly', (st) => st.get(k)).catch(() => null);
+  const kvSet = (k, v) => idb('readwrite', (st) => st.put(v, k)).catch(() => null);
+  const handleKey = (pid) => 'src-' + (S.wsId || 'local') + '-' + pid;
+  const newWsId = () => 'ws-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+  async function readDataFile(dir) {
+    const f = await (await dir.getFileHandle(DATA_FILE)).getFile();
+    const text = await f.text();
+    return C.normalizeState(JSON.parse(text));
+  }
+
+  function scheduleWrite() {
+    dirty = true;
+    clearTimeout(writeTimer);
+    writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, SAVE_DEBOUNCE_MS);
+    hdr();
+  }
+
+  function flushNow() {
+    if (!WS || !dirty) return Promise.resolve();
+    clearTimeout(writeTimer);
+    writeTimer = null;
+    return locked(writeWS);
+  }
+
+  /**
+   * Write local changes. The file carries a revision number: if someone else saved since we last read it,
+   * their version wins, it is loaded, and this person is asked to redo their last edit.
+   */
+  async function writeWS() {
+    if (!WS || !dirty) return;
+    const dir = WS;
+    try {
+      let current = null;
+      try { current = await readDataFile(dir); } catch (e) {
+        if (e.name !== 'NotFoundError') throw e; // unreadable (for example mid-sync): keep edits and retry
+      }
+      if (current && current.rev !== wsRev) {
+        S = current; wsRev = current.rev; dirty = false;
+        pendingToast = 'Another manager saved changes first. Their version is loaded, so please redo your last edit.';
+        hdr(); queueRender();
+        return;
+      }
+      S.wsId = S.wsId || (current && current.wsId) || newWsId();
+      S.rev = wsRev + 1;
+      const fh = await dir.getFileHandle(DATA_FILE, { create: true });
+      const w = await fh.createWritable();
+      await w.write(JSON.stringify(S));
+      await w.close();
+      wsRev = S.rev; dirty = false; wsSaved = clock();
+      hdr();
+    } catch (e) {
+      say('Could not save to the workspace folder (' + e.message + '). Retrying shortly.');
+      clearTimeout(writeTimer);
+      writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, 5000);
+    }
+  }
+
+  async function openWS(dir) {
+    await locked(async () => {
+      // Finish writing the old workspace before switching, so its edits can't land in the new folder.
+      if (WS && dirty) { clearTimeout(writeTimer); writeTimer = null; await writeWS(); }
+      clearTimeout(writeTimer); writeTimer = null;
+      let state;
+      try {
+        state = await readDataFile(dir);
+      } catch (e) {
+        if (e.name !== 'NotFoundError') { say('Could not read ' + DATA_FILE + ': ' + e.message); return; }
+        state = C.blankState();
+        state.wsId = newWsId();
+      }
+      WS = dir; wsName = dir.name; pendingWS = null;
+      S = state; wsRev = state.rev; dirty = !state.rev; wsSaved = '';
+      for (const k of Object.keys(srcErr)) delete srcErr[k];
+      await kvSet('ws', dir);
+      if (dirty) await writeWS();
+    });
+    hdr(); rerender();
+    locked(syncSources);
+  }
+
+  async function srcHandle(p) {
+    if (p.srcRel) {
+      let h = WS;
+      const parts = p.srcRel.split('/');
+      for (const d of parts.slice(0, -1)) h = await h.getDirectoryHandle(d);
+      return h.getFileHandle(parts[parts.length - 1]);
+    }
+    return p.srcLocal ? kvGet(handleKey(p.id)) : null;
+  }
+
+  /** Re-read linked workbooks that are newer than the last import. Runs inside the workspace lock. */
+  async function syncSources() {
+    if (!WS) return;
+    let changed = false;
+    const setErr = (id, msg) => { if (srcErr[id] !== msg) { changed = true; if (msg) srcErr[id] = msg; else delete srcErr[id]; } };
+    for (const p of S.projects) {
+      if (!p.srcRel && !p.srcLocal) continue;
+      try {
+        const fh = await srcHandle(p);
+        if (!fh) { setErr(p.id, 'This file was linked on another laptop. Select Change file to choose it on this one.'); continue; }
+        if (fh.queryPermission && (await fh.queryPermission({ mode: 'read' })) !== 'granted') { setErr(p.id, 'Select Read now to allow access to this file.'); continue; }
+        const f = await fh.getFile();
+        // Only newer files: an older copy still syncing must never roll the data back.
+        if (f.lastModified > (Number(p.srcMod) || 0)) {
+          if (typing()) continue;
+          pendingToast = await importFin(f, p.id);
+          p.srcMod = f.lastModified;
+          save();
+          changed = true;
+        }
+        setErr(p.id, '');
+      } catch (e) {
+        setErr(p.id, e.name === 'NotFoundError'
+          ? `Can’t find ${p.srcRel || p.srcFile}. Check that the folder is still syncing, or choose the file again.`
+          : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It will be tried again.`);
+      }
+    }
+    if (changed && !typing()) queueRender();
+  }
+
+  async function pickFin(pid) {
+    const p = proj(pid), msg = document.getElementById('finmsg');
+    let fh;
+    try {
+      [fh] = await window.showOpenFilePicker({
+        startIn: WS,
+        types: [{ description: 'Excel workbook', accept: {
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
+          'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'],
+          'application/vnd.ms-excel': ['.xls'] } }],
+      });
+    } catch (e) {
+      if (e.name !== 'AbortError' && msg) msg.textContent = 'Could not open the file picker: ' + e.message;
+      return;
+    }
+    await locked(async () => {
+      try {
+        const rel = await WS.resolve(fh);
+        if (rel) { p.srcRel = rel.join('/'); p.srcLocal = false; }
+        else { p.srcRel = ''; p.srcLocal = true; await kvSet(handleKey(pid), fh); }
+        p.src = ''; p.srcFile = fh.name;
+        const f = await fh.getFile();
+        pendingToast = await importFin(f, pid);
+        p.srcMod = f.lastModified;
+        delete srcErr[pid];
+        save();
+      } catch (e) {
+        srcErr[pid] = 'Could not read the file: ' + e.message + '.';
+      }
+    });
+    queueRender();
+  }
+
+  async function readFin(pid) {
+    const p = proj(pid);
+    try {
+      const fh = await srcHandle(p);
+      if (!fh) throw new Error('This file was linked on another laptop. Select Change file to choose it here.');
+      if (fh.requestPermission && (await fh.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission to read the file was not given');
+      await locked(async () => {
+        const f = await fh.getFile();
+        pendingToast = await importFin(f, pid);
+        p.srcMod = f.lastModified;
+        delete srcErr[pid];
+        save();
+      });
+    } catch (e) {
+      srcErr[pid] = e.name === 'NotFoundError' ? `Can’t find ${p.srcRel || p.srcFile}.` : e.message;
+    }
+    queueRender();
+  }
+
+  function hdr() {
+    const bar = document.getElementById('wsbar');
+    if (!bar) return;
+    if (WS) {
+      const state = dirty ? 'saving…' : wsSaved ? 'saved ' + wsSaved : 'up to date';
+      bar.innerHTML = `Workspace: <b>${esc(wsName)}</b>, shared through SharePoint sync · ${esc(state)} <button class="hb" id="wspick">Change folder</button>`;
+    } else if (FS) {
+      bar.innerHTML = 'Sample mode: edits stay in this browser only. '
+        + (pendingWS ? `<button class="hb" id="wsre">Reconnect to ${esc(pendingWS.name)}</button> ` : '')
+        + '<button class="hb" id="wspick">Open shared Delivery Desk folder</button>';
+    } else {
+      bar.textContent = 'Sample mode with example projects. Edits stay in this browser. To use your shared SharePoint folder, open Delivery Desk in Microsoft Edge or Google Chrome on your laptop.';
+    }
+  }
+
+  // Poll for other managers' saves and for changed workbooks.
+  setInterval(() => {
+    if (!WS || document.hidden) return;
+    locked(async () => {
+      if (!dirty && !writeTimer && !typing()) {
+        try {
+          const state = await readDataFile(WS);
+          if (state.rev !== wsRev) {
+            S = state; wsRev = state.rev;
+            pendingToast = 'Loaded changes saved by another manager.';
+            queueRender();
+          }
+        } catch (e) { /* file mid-sync or missing: try again next round */ }
+      }
+      await syncSources();
+    });
+  }, POLL_MS);
+
+  window.addEventListener('beforeunload', (e) => {
+    if (WS && (dirty || writeTimer)) { flushNow(); e.preventDefault(); e.returnValue = ''; }
+  });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); });
+
+  /* ---------- events ---------- */
+
+  document.querySelector('header').addEventListener('click', async (e) => {
+    const el = e.target.closest('button');
+    if (!el) return;
+    try {
+      if (el.id === 'wspick') await openWS(await window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }));
+      if (el.id === 'wsre' && pendingWS && (await pendingWS.requestPermission({ mode: 'readwrite' })) === 'granted') await openWS(pendingWS);
+    } catch (err) {
+      if (err.name !== 'AbortError') say('Could not open the folder: ' + err.message);
+    }
+  });
+
+  app.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; importActions(f, Number(el.dataset.pid)); return; }
+    if (el.id === 'fin' && el.files[0]) {
+      const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
+      el.value = ''; // so picking the same file again after fixing it still works
+      if (msg) msg.textContent = 'Reading ' + f.name + '…';
+      importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => { if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.'; });
+      return;
+    }
+    if (el.dataset.k) onFieldChange(el);
+  });
+
+  /** Two-step confirm for destructive buttons. Returns true on the second click. */
+  function confirmed(el, prompt) {
+    if (el.dataset.armed === '1') return true;
+    el.dataset.armed = '1';
+    el.textContent = prompt;
+    return false;
+  }
+
+  app.addEventListener('click', (e) => {
+    const el = e.target.closest('button,tr[data-go]');
+    if (!el) return;
+    const d = el.dataset;
+    if (el.tagName === 'TR') { if (!e.target.closest('a')) location.hash = d.go; return; }
+    if (d.sc) { const s = document.getElementById(d.sc); if (s) { s.scrollIntoView({ behavior: 'smooth' }); s.setAttribute('tabindex', '-1'); s.focus({ preventScroll: true }); } return; }
+    if (d.pt) { ptype = d.pt; rerender(); return; }
+    if (d.pickfin) { pickFin(Number(d.pickfin)); return; }
+    if (d.readfin) { readFin(Number(d.readfin)); return; }
+    if (d.add) {
+      const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
+      if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
+      S[d.add].push(r); save(); rerender(); return;
+    }
+    if (d.del) {
+      if (!confirmed(el, 'Confirm delete')) return;
+      S[d.del] = S[d.del].filter((x) => x.id !== Number(d.id)); save(); rerender(); return;
+    }
+    if (d.delp) {
+      if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
+      const id = Number(d.delp);
+      for (const k of C.COLLECTIONS) S[k] = S[k].filter((x) => (k === 'projects' ? x.id : x.pid) !== id);
+      save(); location.hash = 'portfolio'; return;
+    }
+    if (d.srcsave) {
+      const p = proj(d.srcsave), v = document.getElementById('srcpath').value.trim(), m = document.getElementById('srcmsg');
+      if (!/^https:\/\/[^/]+\.sharepoint\.com\//i.test(v)) { m.textContent = 'Paste a link that starts with https:// and points to a sharepoint.com site.'; return; }
+      if (!/\.(xlsx|xlsm|xls)(\?|$)/i.test(v) && !/:x:/i.test(v)) { m.textContent = 'That link does not look like an Excel file. Use the file’s link, not a folder.'; return; }
+      if (p.src !== v) { p.srcRead = ''; p.srcFile = ''; }
+      p.src = v; p.srcEdit = false; save();
+      pendingToast = 'Linked. Select Refresh from file to read it.'; rerender(); return;
+    }
+    if (d.srcedit) { proj(d.srcedit).srcEdit = true; rerender(); return; }
+    if (d.srccancel) { proj(d.srccancel).srcEdit = false; rerender(); return; }
+    if (d.unlink) {
+      if (!confirmed(el, 'Click again to unlink')) return;
+      const p = proj(d.unlink);
+      Object.assign(p, { src: '', srcRead: '', srcFile: '', srcRel: '', srcLocal: false, srcMod: 0 });
+      delete srcErr[p.id]; save();
+      pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
+    }
+    if (el.id === 'fintpl') {
+      const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
+      copyText(h, 'Sheet headers copied.'); return;
+    }
+    if (el.id === 'tpl') {
+      const h = 'Action\tType\tSeverity\tUrgency\tOwner\tSide\tCreated\tDue date\tStatus';
+      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
+    }
+    if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev }); save(); rerender(); return; }
+    if (el.id === 'addP') {
+      const id = nextId();
+      S.projects.push({ id, name: 'New project', customer: '', dm: '', ptype: ptype === 'All' ? '' : ptype, oracle: '', dyn: '', funding: '', health: 'Green', value: '', start: today, end: t(180), stake: '' });
+      save(); location.hash = 'p-' + id; return;
+    }
+    if (el.id === 'reset' && !WS) {
+      if (!confirmed(el, 'Click again to replace all data with the samples')) return;
+      S = sample(false); save(); rerender();
+    }
+  });
+
+  function copyText(text, okMsg) {
+    const fallback = () => say(text.replace(/\t/g, ', '));
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => say(okMsg), fallback);
+    else fallback();
+  }
+
+  nav.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
+  window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); app.focus({ preventScroll: true }); });
+
+  /* ---------- start ---------- */
+
+  render();
+  hdr();
+  (async () => {
+    if (!FS) return;
+    const h = await kvGet('ws');
+    if (!h) return;
+    pendingWS = h;
+    try {
+      if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') { await openWS(h); return; }
+    } catch (e) { /* permission check unsupported: wait for a click */ }
+    hdr();
+  })();
+})();

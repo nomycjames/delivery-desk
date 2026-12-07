@@ -1,6 +1,6 @@
 # Delivery Desk
 
-A single-file delivery management tool for delivery managers. It tracks billing, revenue, delivery milestones, action items, risks and delays for each project. It flags revenue and billing slip, and it previews the reminder emails that are due.
+A delivery management tool for delivery managers. It tracks billing, revenue, delivery milestones, action items, risks and delays for each project. It flags revenue and billing slip, and it previews the reminder emails that are due.
 
 ## Run it
 
@@ -11,9 +11,15 @@ Open `dist/Delivery Desk.html` in Microsoft Edge or Google Chrome. There is noth
 
 Firefox and Safari can't open local folders, so they run in sample mode only.
 
+### When two people save at once
+
+The data file carries a revision number. If someone else saved after you last loaded it, **the first save wins**. Your copy reloads with their changes, and you're asked to redo your last edit. Edits are written 0.4 seconds after you make them, and the browser warns you if you try to close the tab before that write finishes.
+
 ## Billing and revenue from Excel
 
-On each project, select **Choose Excel file** and pick that project's workbook inside the synced folder. The link is stored as a path relative to the folder, so it works on every laptop. While the tool is open, it re-reads the workbook every 20 seconds whenever the file changes. A forecast date moved later is logged in the delay tracker.
+On each project, select **Choose Excel file** and pick that project's workbook inside the synced folder. The link is stored as a path relative to the folder, so it works on every laptop. While the tool is open, it checks the workbook every 20 seconds and re-reads it when the file is newer than the last read. An older copy that is still syncing is ignored. If a read fails, nothing is changed, the error shows on the project, and the read is tried again.
+
+A forecast date moved later on an open billing milestone is logged in the delay tracker.
 
 The workbook needs two sheets (see `samples/sample-project-financials.xlsx`):
 
@@ -22,18 +28,35 @@ The workbook needs two sheets (see `samples/sample-project-financials.xlsx`):
 | Billing | Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner |
 | Revenue | Month, Planned, Forecast, Actual, Status |
 
-Action items can be uploaded from any Excel sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
+Dates can be real Excel dates, `YYYY-MM-DD` or `YYYY-MM` text. Amounts can use formats such as `$1,200`, `(5,000)` or `1.234,56`.
+
+Action items can be uploaded from any Excel or CSV sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
 
 ## Project layout
 
-- `src/index.html`: the app. It loads SheetJS from cdnjs when needed.
-- `dist/Delivery Desk.html`: the same app with SheetJS inlined for offline use.
-- `build.py`: rebuilds `dist/` from `src/`.
-- `samples/`: an example financials workbook.
+| Path | What it is |
+| --- | --- |
+| `src/core.js` | Pure helpers (dates, numbers, workbook parsing, business rules). No DOM. Unit tested. |
+| `src/app.js` | Screens, edits, Excel import and the shared workspace. |
+| `src/index.html` | Page shell and styles. It loads `core.js` and `app.js`, and SheetJS from `src/vendor/` when an Excel file is read. |
+| `src/vendor/` | SheetJS builds, with checksums in `SHA256SUMS`. |
+| `dist/Delivery Desk.html` | Everything above in one offline file, made by `build.py`. |
+| `tests/` | Unit tests for `core.js`. |
+| `samples/` | An example financials workbook. |
+
+## Build and test
+
+```bash
+node --test tests/*.test.js             # unit tests (Node 18+)
+python3 build.py --fetch        # download SheetJS 0.20.3, pin its checksum, build dist/
+python3 build.py                # rebuild dist/ once SheetJS 0.20.3 is in src/vendor/
+```
+
+SheetJS 0.18.5, the last version on npm, has known security issues (CVE-2023-30533, CVE-2024-22363). Newer versions are published only on cdn.sheetjs.com. Until `python3 build.py --fetch` has been run once, the committed `dist/` file was built with `--allow-old-sheetjs` and uses 0.18.5. The risk is limited to opening a crafted workbook. Run the fetch step and commit `src/vendor/` and `dist/` to finish the upgrade.
 
 ## Known limits
 
-- When two people save at the same moment, the last save wins and the other person is asked to redo their edit.
-- Reminder emails are previewed in the app but not sent yet. Sending them is planned as a Power Automate flow that reads `delivery-desk-data.json`.
+- Reminder emails are previewed in the app but not sent. Sending them is planned as a Power Automate flow that reads `delivery-desk-data.json`.
+- Edits are not merged: when two people save at the same moment, the second person redoes their edit.
 
 SheetJS Community Edition is used under the Apache 2.0 licence.
