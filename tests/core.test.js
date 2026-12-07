@@ -167,3 +167,13 @@ test('owner emails are validated and default to the delivery manager', () => {
   const acts = C.parseActions([{ Action: 'Do it', 'Owner email': 'o@co.com' }]);
   assert.equal((acts.items || acts)[0].ownerEmail, 'o@co.com');
 });
+
+test('mergeBilling updates matching names with only the columns present, and adds new ones', () => {
+  const old = [{ id: 1, name: 'Design', amount: 10, forecast: '2026-12-01', ownerEmail: 'keep@co.com' }, { id: 2, name: 'Build', amount: 20 }];
+  const res = C.parseFinancials({ billing: [{ Milestone: 'design', Amount: 15, 'Forecast date': '2026-12-20' }, { Milestone: 'Go-live', Amount: 30 }], revenue: null });
+  const out = C.mergeBilling(old, res.billing, res.billingColumns.fields);
+  assert.equal(out[0].prev, old[0]);
+  assert.deepEqual(out[0].row, { name: 'design', amount: 15, forecast: '2026-12-20' });
+  assert.equal(out[1].prev, null);
+  assert.equal(out[1].row.name, 'Go-live');
+});

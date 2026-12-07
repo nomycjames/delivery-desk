@@ -296,6 +296,7 @@
             status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
           };
         });
+      result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
     }
     if (sheets.revenue) {
       const m = mapRows(sheets.revenue, REVENUE_HEADERS);
@@ -366,6 +367,34 @@
       }
     }
     return out;
+  }
+
+  /**
+   * Merge uploaded billing rows into a project's existing rows. Rows are matched by name and occurrence (as in
+   * billingDelays). A matched row takes only the fields the sheet has columns for, so a sheet without, say, an
+   * Owner email column never blanks existing emails. Unmatched uploaded rows are added; existing rows that are
+   * not in the sheet are kept. Returns [{ prev, row }] where prev is the matched existing row or null.
+   */
+  function mergeBilling(oldRows, newRows, fields) {
+    const has = new Set(fields || []);
+    if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
+    const seen = new Map();
+    const byName = new Map();
+    for (const r of oldRows) {
+      const k = norm(r.name);
+      if (!byName.has(k)) byName.set(k, []);
+      byName.get(k).push(r);
+    }
+    return newRows.map((r) => {
+      const k = norm(r.name);
+      const i = seen.get(k) || 0;
+      seen.set(k, i + 1);
+      const prev = (byName.get(k) || [])[i] || null;
+      if (!prev) return { prev: null, row: r };
+      const row = {};
+      for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
+      return { prev, row };
+    });
   }
 
   /* ---------- business rules ---------- */
@@ -470,7 +499,7 @@
 
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
-    excelSerialToISO, toISODate, toMonth, esc, norm, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
+    excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
     isOpenBilling, isOpenMilestone, isOpenAction, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState,

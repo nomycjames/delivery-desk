@@ -30,6 +30,8 @@ The workbook needs two sheets (see `samples/sample-project-financials.xlsx`):
 
 Dates can be real Excel dates, `YYYY-MM-DD` or `YYYY-MM` text. Amounts can use formats such as `$1,200`, `(5,000)` or `1.234,56`.
 
+Billing milestones can also be uploaded once from Excel, for projects that have no linked workbook. The upload uses the sheet named Billing, or else the first sheet, with the same columns as above. A row whose milestone name matches an existing one updates only the columns the sheet has, and a later forecast date is logged in the delay tracker. New names are added, and rows not in the sheet are kept. Projects with a linked workbook take billing from that file instead.
+
 Action items can be uploaded from any Excel or CSV sheet with columns such as Action, Type, Severity, Urgency, Owner, Side, Created, Due date and Status.
 
 ## Project layout

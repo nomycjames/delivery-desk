@@ -385,7 +385,7 @@
       + `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${legend}</div>${runway(p.id, true)}<div style="height:14px"></div>${editTable('milestones', p.id)}</section>`
       + (WS ? srcPanelWS(p) : srcPanelDemo(p))
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`
-      + `<section class="pnl" id="s-billing"><h2>Billing milestones</h2>${editTable('billing', p.id)}</section>`
+      + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tplb">Copy column headers</button></div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
       + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`
       + `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xl" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tpl">Copy column headers</button></div></div><p id="xlmsg" class="sub" role="status"></p>${editTable('actions', p.id)}</section>`
       + `<section class="pnl" id="s-risks"><h2>Risks</h2>${editTable('risks', p.id)}</section>`
@@ -650,6 +650,44 @@
     p.srcRead = fmtDate(today) + ', ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     save();
     return `Read ${notes.join(' and ')} from ${file.name}.` + (delays.length ? ` Logged ${delays.length} new billing delay${delays.length > 1 ? 's' : ''}.` : '');
+  }
+
+  /**
+   * One-off upload of billing milestones into a project that has no linked workbook. Uses the sheet named
+   * Billing if there is one, else the first sheet. Matching names are updated and forecast moves are logged
+   * as delays; new names are added; rows not in the sheet are kept.
+   */
+  async function importBilling(file, pid) {
+    const msg = document.getElementById('xlbmsg');
+    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+    try {
+      const p = proj(pid);
+      if (!p) throw new Error('That project no longer exists');
+      if (linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
+      const { wb, opts, rows } = await readWorkbook(file);
+      const sheet = wb.SheetNames.find((n) => /bill/i.test(n)) || wb.SheetNames[0];
+      const data = rows(sheet);
+      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
+      const parsed = C.parseFinancials({ billing: data, revenue: null },
+        Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, opts));
+      const cols = parsed.billingColumns;
+      if (!parsed.billing.length) throw new Error('No rows with a milestone name were found');
+      const old = S.billing.filter((b) => b.pid === pid);
+      const delays = C.billingDelays(old, parsed.billing, { file: file.name });
+      let added = 0, updated = 0;
+      for (const { prev, row } of C.mergeBilling(old, parsed.billing, cols.fields)) {
+        if (prev) { Object.assign(prev, row); updated++; }
+        else { S.billing.push(Object.assign({ id: nextId(), pid }, row)); added++; }
+      }
+      for (const d of delays) S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d));
+      save();
+      pendingToast = `Billing from ${file.name}: ${added} added, ${updated} updated`
+        + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '')
+        + `. Matched columns: ${Object.entries(cols.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${cols.unused.join(', ') || 'none'}.`;
+      queueRender();
+    } catch (err) {
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+    }
   }
 
   async function importActions(file, pid) {
@@ -953,6 +991,7 @@
 
   app.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.id === 'xlb' && el.files[0]) { const f = el.files[0]; el.value = ''; importBilling(f, Number(el.dataset.pid)); return; }
     if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; importActions(f, Number(el.dataset.pid)); return; }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
@@ -1019,6 +1058,10 @@
     if (el.id === 'fintpl') {
       const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
       copyText(h, 'Sheet headers copied.'); return;
+    }
+    if (el.id === 'tplb') {
+      const h = 'Milestone\tAmount\tPlanned date\tForecast date\tInvoiced on\tStatus\tOwner\tOwner email';
+      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'tpl') {
       const h = 'Action\tType\tSeverity\tUrgency\tOwner\tOwner email\tSide\tCreated\tDue date\tStatus';
