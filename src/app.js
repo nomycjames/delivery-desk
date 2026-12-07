@@ -928,7 +928,7 @@
     const rowFor = (p) => {
       const s = stats(p.id);
       return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
-        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP">${tx(p.pm)}${cs(p.rvp ? 'RVP ' + esc(p.rvp) : '')}</td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td>`
+        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP">${tx(p.pm)}${cs(p.rvp ? 'RVP ' + esc(p.rvp) : '')}</td><td data-l="Health">${healthBtn(p)}</td>`
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td>`
         + `<td class="n" data-l="Billed vs revenue">${(() => { const v = bvrFor(p.id); return v.variance == null ? '–' : `${pct(v.billPct)} / ${pct(v.revPct)} ${bvrPill(v)}`; })()}</td></tr>`;
@@ -1055,9 +1055,9 @@
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
         ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div></div>`
-        : `<p class="sub">${pill(healthClass(p.health), p.health || 'Green')} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
+        : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
-          + `<div class="up"><button class="btnlink" data-gohealth="${esc(p.id)}">Update health</button><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
+          + `<div class="up"><button class="pri" data-health="${esc(p.id)}">Update health</button><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
           + figs(st, p.id))
       + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
@@ -1089,7 +1089,7 @@
         + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${field('rvp', 'RVP')}${field('rvpEmail', 'RVP email', 'email')}`
         + `${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
         + `${field('value', 'Contract value', 'money')}${field('funding', 'Delivery funding', 'money')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}`
-        + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-gohealth="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
+        + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-health="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
         + `<section class="pnl" id="s-groups"><h2>Responsible groups</h2><p class="cs" style="margin:0 0 10px">The teams an action item can be assigned to on this project, one per line, for example RAN integration, Core, Customer IT. Action items pick from this list.</p>`
         + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
         + contacts
@@ -1194,7 +1194,7 @@
     if (d.sumf) return `[data-sumf="${CSS.escape(d.sumf)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sumpre) return `[data-sumpre="${CSS.escape(d.sumpre)}"]`;
     if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
-    for (const a of ['fold', 'look', 'del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab']) {
+    for (const a of ['health', 'fold', 'look', 'del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab']) {
       if (d[a] != null) return `[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
     }
     return null;
@@ -1493,6 +1493,9 @@
     else app.innerHTML = portfolio();
     if (!WS && !cust && h === 'portfolio') app.insertAdjacentHTML('afterbegin', `<div class="banner noprint"><b>Sample mode</b><span>You're looking at example projects; edits stay in this browser.</span>${FS ? '<button id="wspick2">Open shared folder</button>' : ''}</div>`);
     app.insertAdjacentHTML('beforeend', drawerHtml());
+    if (p && !cust && !hmodal && !drawer && needsHealthPrompt(p)) { hmodal = { pid: p.id, critical: true }; hmFocus = true; }
+    app.insertAdjacentHTML('beforeend', healthModalHtml());
+    if (hmFocus && hmodal) { hmFocus = false; const f = document.getElementById(hmodal.critical ? 'hm-save' : 'hm-val'); if (f) setTimeout(() => f.focus(), 0); }
   }
 
   function rerender() {
@@ -1745,15 +1748,79 @@
     }
   }
 
-  /** Record a health update. A comment is required, and every update stays in the project's health history. */
-  function saveHealth(pid) {
+  /* ---------- health update window ----------
+   * Opens from the project header, the health badge (project or portfolio) and the details tab. It also opens by
+   * itself on a project page when critical items are open and nobody has reviewed the health since they appeared:
+   * open Critical action items, and open risks with high probability and high impact. */
+  let hmodal = null;              // { pid, critical } while the window is open
+  let hmFocus = false;            // focus the window on the next render
+  const askLater = new Set((() => { try { return JSON.parse(sessionStorage.getItem('dd-later') || '[]'); } catch (e) { return []; } })()); // "pid|items" postponed (this tab only)
+  const healthBtn = (p) => `<button class="hpill" data-health="${esc(p.id)}" title="Update health" aria-label="Health ${esc(p.health || 'Green')}. Update health">${pill(healthClass(p.health), p.health || 'Green')}<span class="hpe" aria-hidden="true">✎</span></button>`;
+  function criticalItems(pid) {
+    const A = S.actions.filter((a) => a.pid === pid && C.isOpenAction(a) && a.severity === 'Critical').map((a) => ({ e: 'actions', r: a, why: 'Critical action' + (actLate(a) ? ', ' + daysBetween(a.due, today) + 'd late' : '') }));
+    const K = S.risks.filter((k) => k.pid === pid && k.status !== 'Closed' && k.impact === 'High' && k.prob === 'High').map((k) => ({ e: 'risks', r: k, why: 'High probability, high impact risk' }));
+    return A.concat(K);
+  }
+  const critSig = (items) => items.map((x) => x.e[0] + x.r.id).sort().join(',');
+  /** Whether to prompt: critical items are open and this set has not been reviewed (or postponed in this tab). */
+  function needsHealthPrompt(p) {
+    const items = criticalItems(p.id);
+    if (!items.length) return false;
+    const sig = critSig(items);
+    return p.healthAck !== sig && !askLater.has(p.id + '|' + sig);
+  }
+  function openHealth(pid, critical) { hmodal = { pid: Number(pid), critical: !!critical }; hmFocus = true; drawer = null; rerender(); }
+  function closeHealth(later) {
+    if (!hmodal) return;
+    const p = proj(hmodal.pid);
+    if (later && p) { askLater.add(p.id + '|' + critSig(criticalItems(p.id))); try { sessionStorage.setItem('dd-later', JSON.stringify([...askLater])); } catch (e) { /* private mode */ } }
+    hmodal = null; rerender();
+  }
+  function healthModalHtml() {
+    if (!hmodal) return '';
+    const p = proj(hmodal.pid);
+    if (!p || cust) { hmodal = null; return ''; }
+    const items = criticalItems(p.id), crit = hmodal.critical && items.length;
+    const dr = healthDraft[p.id] || { health: p.health || 'Green', note: '' };
+    const last = (p.healthLog || []).slice(-1)[0];
+    const list = items.map((x) => `<li><span>${pill('p-bad', x.e === 'actions' ? 'Critical' : 'High risk')} ${esc(rowLabel(x.e, x.r))}</span><span class="cs-i">${esc(x.why)}</span></li>`).join('');
+    return `<div class="scrim" data-hmclose="1"></div><div class="hmodal" id="hmodal" role="dialog" aria-modal="true" aria-labelledby="hm-title">`
+      + `<div class="ph"><h2 id="hm-title">${crit ? `${plural(items.length, 'critical item')} open on ${esc(p.name)}` : 'Update health: ' + esc(p.name)}</h2><button class="ic" data-hmclose="1" aria-label="Close">×</button></div>`
+      + (crit ? `<p class="sub" style="margin-top:0">Health is ${pill(healthClass(p.health), p.health || 'Green')}${last ? ' since ' + esc(when(last.at)) : ''}. Does it need updating?</p><ul class="mini hmlist">${list}</ul>`
+        : `<p class="sub" style="margin-top:0">Now ${pill(healthClass(p.health), p.health || 'Green')}${last ? ` · last updated ${esc(when(last.at))}${last.note ? ': “' + esc(last.note) + '”' : ''}` : ''}${items.length ? ` · ${plural(items.length, 'critical item')} open` : ''}</p>`)
+      + `<div class="hform"><div><label for="hm-val">Health</label><select id="hm-val" data-pid="${esc(p.id)}">${O.health.map((h) => `<option${h === dr.health ? ' selected' : ''}>${h}</option>`).join('')}</select></div>`
+      + `<div class="grow"><label for="hm-note">Comment <span class="req">(required to update)</span></label><textarea id="hm-note" data-pid="${esc(p.id)}" rows="3" placeholder="What changed, and what happens next">${esc(dr.note)}</textarea></div></div>`
+      + `<p id="hm-msg" class="sub err" role="alert"></p>`
+      + `<div class="hmf"><button class="pri" id="hm-save" data-pid="${esc(p.id)}">Update health</button>`
+      + (crit ? `<button id="hm-ok" data-pid="${esc(p.id)}">No change needed</button><button class="x" id="hm-later">Ask me later</button>` : '<button class="x" data-hmclose="1">Cancel</button>')
+      + `</div></div>`;
+  }
+  /** "No change needed": record that the health was reviewed against the open critical items. */
+  function confirmHealth(pid) {
     const p = proj(pid);
     if (!p) return;
-    const health = (document.getElementById('hl-val') || {}).value || p.health || 'Green';
-    const noteEl = document.getElementById('hl-note');
+    const items = criticalItems(pid);
+    const typed = ((document.getElementById('hm-note') || {}).value || '').trim();
+    const note = typed || `Reviewed with ${plural(items.length, 'critical item')} open (${items.map((x) => rowLabel(x.e, x.r)).join('; ')}); no change needed.`;
+    p.healthLog = (p.healthLog || []).concat({ at: new Date().toISOString(), health: p.health || 'Green', from: p.health || 'Green', note, by: byName() });
+    p.healthAck = critSig(items);
+    delete healthDraft[pid];
+    save();
+    audit('Health reviewed', `${p.health || 'Green'}, no change: ${note}`, pid);
+    pendingToast = `Health kept at ${p.health || 'Green'}. The review is in the health history.`;
+    hmodal = null; rerender();
+  }
+
+  /** Record a health update. A comment is required, and every update stays in the project's health history. */
+  function saveHealth(pid, pre) {
+    pre = pre || 'hl';
+    const p = proj(pid);
+    if (!p) return;
+    const health = (document.getElementById(pre + '-val') || {}).value || p.health || 'Green';
+    const noteEl = document.getElementById(pre + '-note');
     const note = (noteEl ? noteEl.value : '').trim();
     if (note.length < 3) {
-      const m = document.getElementById('hl-msg');
+      const m = document.getElementById(pre + '-msg');
       if (m) m.textContent = 'Add a comment that explains the health, then select Update health.';
       if (noteEl) { noteEl.setAttribute('aria-invalid', 'true'); noteEl.focus(); }
       return;
@@ -1761,7 +1828,9 @@
     const from = p.health || 'Green';
     p.healthLog = (p.healthLog || []).concat({ at: new Date().toISOString(), health, from, note, by: byName() });
     p.health = health;
+    p.healthAck = critSig(criticalItems(pid)); // an update counts as a review of the open critical items
     delete healthDraft[pid];
+    if (hmodal && hmodal.pid === pid) hmodal = null;
     save();
     audit('Health updated', `${from} → ${health}: ${note}`, pid);
     pendingToast = from === health ? `Health comment added (${health}).` : `Health changed from ${from} to ${health}.`;
@@ -2087,7 +2156,10 @@
   }
   try { if (localStorage.getItem('dd-navmin')) document.body.classList.add('navmin'); } catch (e) { /* storage blocked */ }
   if (narrow()) { const b = document.getElementById('menu'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', 'Open menu'); }
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer) { e.preventDefault(); closeDrawer(); } });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && hmodal) { e.preventDefault(); closeHealth(hmodal.critical); return; }
+    if (e.key === 'Escape' && drawer) { e.preventDefault(); closeDrawer(); }
+  });
 
   app.addEventListener('change', (e) => {
     const el = e.target;
@@ -2102,8 +2174,8 @@
     }
     if (el.id === 'ai-org' || el.id === 'ai-group') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
-    if (el.id === 'fl-q' || el.id === 'hl-note') return;
-    if (el.id === 'hl-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
+    if (el.id === 'fl-q' || el.id === 'hl-note' || el.id === 'hm-note') return;
+    if (el.id === 'hl-val' || el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
       const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
@@ -2177,7 +2249,7 @@
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
-    if (id === 'hl-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
+    if (id === 'hl-note' || id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
     if (id === 's-q' || id === 's-kq') {
       srch[id === 's-q' ? 'q' : 'kq'] = e.target.value;
       clearTimeout(app._sTimer);
@@ -2191,7 +2263,7 @@
   });
 
   app.addEventListener('click', (e) => {
-    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose]');
+    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose]');
     if (!el) return;
     const d = el.dataset;
     if (el.tagName === 'TR') {
@@ -2262,6 +2334,11 @@
     if (d.cust) { setCust(d.cust); drawer = null; audit('Started customer view', d.cust); hdr(); location.hash = 'portfolio'; rerender(); return; }
     if (el.id === 'ai-clear') { actF[d.pid] = { org: '', group: '' }; rerender(); return; }
     if (el.id === 'fl-clear') { pf.pm = ''; pf.rvp = ''; pf.q = ''; rerender(); return; }
+    if (d.health) { openHealth(d.health, false); return; }
+    if (d.hmclose) { closeHealth(hmodal && hmodal.critical); return; }
+    if (el.id === 'hm-save') { saveHealth(Number(d.pid), 'hm'); return; }
+    if (el.id === 'hm-ok') { confirmHealth(Number(d.pid)); return; }
+    if (el.id === 'hm-later') { closeHealth(true); return; }
     if (d.gohealth) {
       projTab[d.gohealth] = 'overview'; drawer = null; rerender();
       const sec = document.getElementById('s-health'); if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2368,7 +2445,7 @@
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; topbar.classList.remove('open');
+    drawer = null; hmodal = null; topbar.classList.remove('open');
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });
 

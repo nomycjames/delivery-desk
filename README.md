@@ -38,6 +38,8 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 - Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
 - **Health** is changed only through **Update health**, which needs a comment. Every update is kept, newest first, in the project's **Health history** with its date, time and who made it.
+- **Update health** opens from the button at the top of every project page, from the health pill in the project header, and from the health pill on each Portfolio row. It asks for the new health and a required comment.
+- **Critical-items prompt:** when you open a project that has open Critical action items, or open risks with High impact and High probability, a window lists them and asks whether the health needs updating. Choose **Update health** (comment required), **No change needed** (adds a "reviewed, no change" entry to the health history listing the items), or **Ask me later** (asks again in a new browser tab). It asks again whenever the set of critical items changes. It never appears in customer view.
 - **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab.
 
 ## Action items
