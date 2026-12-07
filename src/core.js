@@ -190,7 +190,26 @@
     activityStatus: ['Planned', 'In progress', 'Done', 'On hold', 'Cancelled'],
     handoverStatus: ['Not started', 'In progress', 'Done', 'Not applicable'],
   };
-  const DEFAULT_SYSTEMS = ['Lab', 'Staging', 'Production'];
+  const SYSTEM_TYPES = ['Lab', 'Staging', 'Production', 'DR', 'Other'];
+  const DEFAULT_SYSTEMS = [{ name: 'Lab', type: 'Lab' }, { name: 'Staging', type: 'Staging' }, { name: 'Production', type: 'Production' }];
+  /** Guess an environment type from its name: "Lab 2" is a lab, "Prod-East" is production. */
+  const systemType = (name) => {
+    const n = norm(name);
+    return /^(prod|live)/.test(n) || n.includes('production') ? 'Production' : /^(stag|preprod|uat|test|qa)/.test(n) || n.includes('staging') ? 'Staging'
+      : /^(lab|dev|sandbox|poc)/.test(n) ? 'Lab' : /^(dr|disaster)/.test(n) ? 'DR' : 'Other';
+  };
+  /** Systems are named environments with a type, e.g. { name: 'Lab 2', type: 'Lab' }. Older data held names only. */
+  function normalizeSystems(v) {
+    const raw = Array.isArray(v) ? v : String(v || '').split(/[\n;,]/);
+    const out = [];
+    for (const x of raw) {
+      const name = String(x && typeof x === 'object' ? x.name : x || '').trim().slice(0, 80);
+      if (!name || out.some((o) => norm(o.name) === norm(name))) continue;
+      const type = x && typeof x === 'object' && SYSTEM_TYPES.includes(x.type) ? x.type : systemType(name);
+      out.push({ name, type });
+    }
+    return out;
+  }
   const DEFAULT_HANDOVER = [
     'Signed contract / SOW shared with delivery', 'Purchase order received', 'Scope, deliverables and exclusions walked through',
     'Commercials: price, billing milestones and payment terms', 'Customer contacts and escalation path', 'Solution design and bill of materials',
@@ -634,7 +653,7 @@
     const byId = new Map(s.projects.map((p) => [p.id, p]));
     for (const p of s.projects) {
       for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
-      p.systems = listOf(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
+      p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
       for (const k of ['po', 'invTo', 'invCc']) if (p[k] == null) p[k] = '';
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
@@ -651,6 +670,7 @@
       if (!OPTIONS.share.includes(a.share)) a.share = 'Internal only';
     }
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
+    for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
@@ -747,6 +767,6 @@
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
-    listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
+    listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });
