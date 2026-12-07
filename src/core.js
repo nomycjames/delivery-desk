@@ -173,7 +173,8 @@
     actionType: ['Action', 'Decision', 'Issue', 'Dependency', 'Request'],
     severity: ['Critical', 'High', 'Medium', 'Low'],
     urgency: ['High', 'Medium', 'Low'],
-    actionStatus: ['Open', 'In progress', 'Done', 'Cancelled'],
+    actionStatus: ['New', 'Work in progress', 'Cancelled', 'Duplicate', 'Closed', 'Invalid', 'On hold'],
+    share: ['Internal only', 'Shared with customer'],
     side: ['Internal', 'Customer'],
     billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
     revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
@@ -192,6 +193,14 @@
     'Done': ['done', 'closed', 'complete', 'completed', 'finished', 'resolved'],
     'Complete': ['complete', 'completed', 'done', 'finished', 'closed'],
     'In progress': ['inprogress', 'wip', 'ongoing', 'started', 'active'],
+    'New': ['new', 'open', 'notstarted', 'raised', 'todo'],
+    'Work in progress': ['inprogress', 'wip', 'ongoing', 'started', 'active', 'workinprogress'],
+    'Closed': ['closed', 'done', 'complete', 'completed', 'resolved', 'finished'],
+    'On hold': ['onhold', 'hold', 'paused', 'blocked', 'parked'],
+    'Duplicate': ['duplicate', 'dup', 'dupe'],
+    'Invalid': ['invalid', 'notvalid', 'rejected', 'notanissue'],
+    'Shared with customer': ['yes', 'y', 'true', 'shared', 'customer', 'external', 'customerfacing', 'visible'],
+    'Internal only': ['no', 'n', 'false', 'internal', 'private', 'hidden'],
     'Invoiced': ['invoiced', 'billed', 'done', 'complete', 'completed'],
     'Paid': ['paid', 'received', 'collected'],
     'Cancelled': ['cancelled', 'canceled', 'dropped'],
@@ -235,12 +244,26 @@
     type: ['type', 'itemtype', 'category'],
     severity: ['severity', 'sev', 'impact'],
     urgency: ['urgency', 'priority', 'urgent'],
-    owner: ['owner', 'assignedto', 'assignee', 'responsible', 'actionowner'],
-    ownerEmail: ['owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail'],
+    org: ['ownerorganization', 'ownerorganisation', 'ownerorg', 'organization', 'organisation', 'org', 'company'],
+    group: ['responsiblegroup', 'group', 'team', 'responsibleteam'],
+    owner: ['responsibleresource', 'resource', 'owner', 'assignedto', 'assignee', 'responsible', 'actionowner'],
+    ownerEmail: ['owneremail', 'email', 'emailaddress', 'assigneeemail', 'actionowneremail', 'resourceemail'],
     side: ['side', 'party', 'customerinternal', 'ownedby'],
+    share: ['customerview', 'visibility', 'shared', 'sharewithcustomer', 'customervisible', 'customerfacing', 'share'],
     created: ['created', 'createddate', 'creationdate', 'dateraised', 'raised', 'raisedon', 'opened', 'dateopened', 'datecreated'],
     due: ['due', 'duedate', 'targetdate', 'deadline', 'dueon', 'target'],
     status: ['status', 'state'],
+  };
+
+  const RISK_HEADERS = {
+    title: ['risk', 'riskdescription', 'description', 'title', 'item'],
+    area: ['impactarea', 'area', 'category'],
+    prob: ['probability', 'likelihood', 'prob'],
+    impact: ['impact', 'severity'],
+    mitigation: ['mitigation', 'mitigationplan', 'response', 'plan'],
+    owner: ['owner', 'riskowner', 'responsible'],
+    status: ['status', 'state'],
+    share: ['customerview', 'visibility', 'shared', 'sharewithcustomer', 'customervisible', 'customerfacing', 'share'],
   };
 
   /** Match sheet headers to fields. Returns {map: header->field, rows: [{field: value}], unused: [header]}. */
@@ -324,20 +347,51 @@
     const m = mapRows(rows, ACTION_HEADERS);
     if (!m.fields.has('title')) throw new Error('No column called Action, Item, Task or Description was found');
     const today = opts.today || todayISO();
+    const orgName = opts.orgName || DEFAULT_ORG, customer = opts.customer || '';
+    const str = (v) => String(v == null ? '' : v).trim();
     const items = m.rows
-      .filter((o) => String(o.title == null ? '' : o.title).trim())
-      .map((o) => ({
-        title: String(o.title).trim(),
-        type: pick(o.type, OPTIONS.actionType, 'Action'),
-        severity: pick(o.severity, OPTIONS.severity, 'Medium'),
-        urgency: pick(o.urgency, OPTIONS.urgency, 'Medium'),
-        owner: String(o.owner == null ? '' : o.owner).trim(),
-        ownerEmail: emailOrBlank(o.ownerEmail),
-        side: pick(o.side, OPTIONS.side, 'Internal'),
-        created: toISODate(o.created, dateOpts) || today,
-        due: toISODate(o.due, dateOpts),
-        status: pick(o.status, OPTIONS.actionStatus, 'Open'),
-      }));
+      .filter((o) => str(o.title))
+      .map((o) => {
+        let org = str(o.org);
+        if (org && norm(org) === norm(orgName)) org = orgName;
+        else if (org && customer && norm(org) === norm(customer)) org = customer;
+        else if (!org) org = pick(o.side, OPTIONS.side, 'Internal') === 'Customer' && customer ? customer : orgName;
+        const groups = opts.groups || [];
+        const g = str(o.group), group = groups.find((x) => norm(x) === norm(g)) || g;
+        return {
+          title: str(o.title),
+          type: pick(o.type, OPTIONS.actionType, 'Action'),
+          severity: pick(o.severity, OPTIONS.severity, 'Medium'),
+          urgency: pick(o.urgency, OPTIONS.urgency, 'Medium'),
+          org, group,
+          owner: str(o.owner),
+          ownerEmail: emailOrBlank(o.ownerEmail),
+          side: org === orgName ? 'Internal' : 'Customer',
+          created: toISODate(o.created, dateOpts) || today,
+          due: toISODate(o.due, dateOpts),
+          status: pick(o.status, OPTIONS.actionStatus, 'New'),
+          share: pick(o.share, OPTIONS.share, opts.defaultShare || 'Internal only'),
+        };
+      });
+    return { items, map: m.map, unused: m.unused };
+  }
+
+  /** Parse a risk register sheet. Returns {items, map, unused}. */
+  function parseRisks(rows, opts) {
+    opts = opts || {};
+    const m = mapRows(rows, RISK_HEADERS);
+    if (!m.fields.has('title')) throw new Error('No column called Risk, Description or Title was found');
+    const str = (v) => String(v == null ? '' : v).trim();
+    const items = m.rows.filter((o) => str(o.title)).map((o) => ({
+      title: str(o.title),
+      area: pick(o.area, OPTIONS.riskArea, 'Schedule'),
+      prob: pick(o.prob, OPTIONS.level, 'Medium'),
+      impact: pick(o.impact, OPTIONS.level, 'Medium'),
+      mitigation: str(o.mitigation),
+      owner: str(o.owner),
+      status: pick(o.status, OPTIONS.riskStatus, 'Open'),
+      share: pick(o.share, OPTIONS.share, opts.defaultShare || 'Internal only'),
+    }));
     return { items, map: m.map, unused: m.unused };
   }
 
@@ -401,7 +455,11 @@
 
   const isOpenBilling = (b) => !b.actual && b.status !== 'Invoiced' && b.status !== 'Paid';
   const isOpenMilestone = (m) => m.status !== 'Complete' && !m.actual;
-  const isOpenAction = (a) => a.status === 'Open' || a.status === 'In progress';
+  /** Open = still to be resolved (New, Work in progress, On hold). Active = open and not on hold: these go late and get reminders. */
+  const isOpenAction = (a) => a.status === 'New' || a.status === 'Work in progress' || a.status === 'On hold';
+  const isActiveAction = (a) => a.status === 'New' || a.status === 'Work in progress';
+  const SHARED = 'Shared with customer';
+  const isShared = (r) => !!r && r.share === SHARED;
 
   /** Days a forecast sits past its plan, for open items with both dates. 0 otherwise. */
   function slipDays(item, isOpen) {
@@ -487,7 +545,48 @@
 
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts'];
 
-  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], users: [], next: 1, rev: 0 });
+  const DEFAULT_ORG = 'Mavenir';
+  const blankSettings = () => ({ orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports' });
+  const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], users: [], settings: blankSettings(), next: 1, rev: 0 });
+
+  /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
+  function normalizeSettings(raw) {
+    const s = blankSettings();
+    if (raw && typeof raw === 'object') {
+      const t = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
+      s.orgName = t(raw.orgName, 80) || DEFAULT_ORG;
+      s.spUrl = safeUrl(raw.spUrl);
+      // A plain folder name inside the workspace: no slashes or dots that could leave it.
+      s.exportDir = t(raw.exportDir, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim() || 'Exports';
+    }
+    return s;
+  }
+
+  const LEGACY_ACTION_STATUS = { 'Open': 'New', 'In progress': 'Work in progress', 'Done': 'Closed' };
+
+  /** Bring rows saved by earlier versions up to date. Mutates and returns s. */
+  function migrate(s) {
+    const org = s.settings.orgName;
+    const byId = new Map(s.projects.map((p) => [p.id, p]));
+    for (const p of s.projects) {
+      for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
+      p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
+        .filter((g, i, a) => a.indexOf(g) === i);
+      p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
+        .map((h) => ({ at: h.at, health: OPTIONS.health.includes(h.health) ? h.health : 'Green', from: String(h.from || ''), note: String(h.note || ''), by: String(h.by || '') }));
+    }
+    for (const a of s.actions) {
+      if (LEGACY_ACTION_STATUS[a.status]) a.status = LEGACY_ACTION_STATUS[a.status];
+      else if (!OPTIONS.actionStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.actionStatus, 'New');
+      const cust = (byId.get(a.pid) || {}).customer || '';
+      if (!a.org) a.org = a.side === 'Customer' && cust ? cust : org;
+      a.side = a.org === org ? 'Internal' : 'Customer'; // kept for the reminder flow's CC rule
+      if (a.group == null) a.group = '';
+      if (!OPTIONS.share.includes(a.share)) a.share = 'Internal only';
+    }
+    for (const k of ['risks', 'delays']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
+    return s;
+  }
 
   /* ---------- sign-in accounts and audit log ---------- */
 
@@ -550,6 +649,7 @@
       s.rev = Number.isInteger(raw.rev) ? raw.rev : 0;
       if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
       s.users = normalizeUsers(raw.users);
+      s.settings = normalizeSettings(raw.settings);
     }
     let max = 0;
     for (const k of COLLECTIONS) {
@@ -568,15 +668,15 @@
     for (const k of COLLECTIONS) if (k !== 'projects') s[k] = s[k].filter((x) => pids.has(x.pid));
     const n = raw && Number.isInteger(raw.next) ? raw.next : 1;
     s.next = Math.max(n, max + 1);
-    return s;
+    return migrate(s);
   }
 
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
-    OPTIONS, pick, mapRows, parseFinancials, parseActions, billingDelays,
-    isOpenBilling, isOpenMilestone, isOpenAction, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
-    BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS,
+    BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
   };
 });

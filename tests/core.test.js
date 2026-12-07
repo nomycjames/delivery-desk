@@ -38,8 +38,11 @@ test('pick never returns a value outside the options', () => {
   const billing = C.OPTIONS.billingStatus;
   assert.equal(C.pick('WIP', billing, 'Not started'), 'Not started');
   assert.equal(C.pick('Completed', billing, 'Not started'), 'Invoiced');
-  assert.equal(C.pick('WIP', C.OPTIONS.actionStatus, 'Open'), 'In progress');
-  assert.equal(C.pick('closed', C.OPTIONS.actionStatus, 'Open'), 'Done');
+  assert.equal(C.pick('WIP', C.OPTIONS.actionStatus, 'New'), 'Work in progress');
+  assert.equal(C.pick('In progress', C.OPTIONS.actionStatus, 'New'), 'Work in progress');
+  assert.equal(C.pick('done', C.OPTIONS.actionStatus, 'New'), 'Closed');
+  assert.equal(C.pick('Open', C.OPTIONS.actionStatus, 'New'), 'New');
+  assert.equal(C.pick('on hold', C.OPTIONS.actionStatus, 'New'), 'On hold');
   assert.equal(C.pick('', billing, 'Not started'), 'Not started');
   for (const v of ['wip', 'done', 'xyz', 'paid', 'complete']) assert.ok(billing.includes(C.pick(v, billing, 'Not started')));
 });
@@ -208,4 +211,66 @@ test('the earliest account becomes admin when none is marked', () => {
   assert.deepEqual(u.map((x) => x.admin), [false, true]);
   const v = C.normalizeUsers([{ ...base, email: 'b@co.com', created: '2026-12-02', admin: true }, { ...base, email: 'a@co.com', created: '2026-12-01' }]);
   assert.deepEqual(v.map((x) => x.admin), [true, false]);
+});
+
+test('action statuses: open includes On hold, but only New and Work in progress go late', () => {
+  assert.deepEqual(C.OPTIONS.actionStatus, ['New', 'Work in progress', 'Cancelled', 'Duplicate', 'Closed', 'Invalid', 'On hold']);
+  for (const st of ['New', 'Work in progress', 'On hold']) assert.equal(C.isOpenAction({ status: st }), true, st);
+  for (const st of ['Cancelled', 'Duplicate', 'Closed', 'Invalid']) assert.equal(C.isOpenAction({ status: st }), false, st);
+  assert.equal(C.isActiveAction({ status: 'On hold' }), false);
+  assert.equal(C.isActiveAction({ status: 'New' }), true);
+});
+
+test('normalizeState migrates older actions, risks, delays and projects', () => {
+  const s = C.normalizeState({
+    projects: [{ id: 1, name: 'P', customer: 'Acme' }],
+    actions: [
+      { id: 2, pid: 1, title: 'a', status: 'Open', side: 'Customer' },
+      { id: 3, pid: 1, title: 'b', status: 'In progress', side: 'Internal' },
+      { id: 4, pid: 1, title: 'c', status: 'Done' },
+    ],
+    risks: [{ id: 5, pid: 1, title: 'r' }], delays: [{ id: 6, pid: 1, item: 'd' }],
+  });
+  assert.equal(s.settings.orgName, 'Mavenir');
+  assert.deepEqual(s.actions.map((a) => a.status), ['New', 'Work in progress', 'Closed']);
+  assert.deepEqual(s.actions.map((a) => a.org), ['Acme', 'Mavenir', 'Mavenir']);
+  assert.deepEqual(s.actions.map((a) => a.side), ['Customer', 'Internal', 'Internal']);
+  assert.ok(s.actions.every((a) => a.share === 'Internal only'));
+  assert.equal(s.risks[0].share, 'Internal only');
+  assert.equal(s.delays[0].share, 'Internal only');
+  assert.deepEqual(s.projects[0].groups, []);
+  assert.deepEqual(s.projects[0].healthLog, []);
+  assert.equal(s.projects[0].pm, '');
+});
+
+test('normalizeState keeps groups and health history, and cleans settings', () => {
+  const s = C.normalizeState({
+    projects: [{ id: 1, name: 'P', groups: ['RAN', ' Core ', 'RAN', ''], healthLog: [{ at: '2026-12-07T10:00:00Z', health: 'Red', note: 'x' }, 'junk'] }],
+    settings: { orgName: ' Mavenir ', spUrl: 'javascript:alert(1)', exportDir: '../x' },
+  });
+  assert.deepEqual(s.projects[0].groups, ['RAN', 'Core']);
+  assert.equal(s.projects[0].healthLog.length, 1);
+  assert.equal(s.projects[0].healthLog[0].health, 'Red');
+  assert.equal(s.settings.orgName, 'Mavenir');
+  assert.equal(s.settings.spUrl, '');
+  assert.ok(!s.settings.exportDir.includes('/') && !s.settings.exportDir.startsWith('.'));
+});
+
+test('parseActions reads owner organization, group, resource and customer view', () => {
+  const res = C.parseActions([
+    { Action: 'A', 'Owner organization': 'acme', 'Responsible group': 'core team', 'Responsible resource': 'Jo', 'Customer view': 'Yes', Status: 'WIP', Side: '' },
+    { Action: 'B', 'Owner organization': '', Side: 'Customer' },
+    { Action: 'C', 'Owner organization': '', Side: '' },
+  ], { orgName: 'Mavenir', customer: 'Acme', groups: ['Core team'], today: '2026-12-07' });
+  const [a, b, c] = res.items;
+  assert.equal(a.org, 'Acme'); assert.equal(a.side, 'Customer'); assert.equal(a.group, 'Core team');
+  assert.equal(a.owner, 'Jo'); assert.equal(a.share, 'Shared with customer'); assert.equal(a.status, 'Work in progress');
+  assert.equal(b.org, 'Acme');
+  assert.equal(c.org, 'Mavenir'); assert.equal(c.share, 'Internal only'); assert.equal(c.status, 'New');
+});
+
+test('parseRisks maps a risk register sheet', () => {
+  const res = C.parseRisks([{ Risk: 'Late kit', Likelihood: 'high', Impact: 'Low', 'Mitigation plan': 'Order early', Owner: 'Sam', 'Customer view': 'no' }]);
+  assert.deepEqual(res.items[0], { title: 'Late kit', area: 'Schedule', prob: 'High', impact: 'Low', mitigation: 'Order early', owner: 'Sam', status: 'Open', share: 'Internal only' });
+  assert.throws(() => C.parseRisks([{ Foo: 1 }]));
 });

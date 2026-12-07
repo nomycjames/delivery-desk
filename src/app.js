@@ -32,23 +32,38 @@
 
   let toastTimer = null;
   let pendingToast = '';
-  function say(msg) {
+  function say(msg, link) {
     toastEl.textContent = msg;
+    const url = link && C.safeUrl(link.href);
+    if (url) {
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = link.text;
+      toastEl.append(' ', a);
+    }
     toastEl.style.display = 'block';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 6000);
+    toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, url ? 12000 : 6000);
   }
 
   /* ---------- sample data ---------- */
 
   function sample(forWorkspace) {
+    const mail = (n) => n.replace(/[^A-Za-z]+/g, '.').replace(/^\.|\.$/g, '').toLowerCase() + '@company.com';
+    const at = (n, h) => new Date(C.parseDate(t(n)).getTime() + h * 36e5).toISOString();
+    const HL = {
+      1: [['Green', 'Kick-off done and plan baselined.', -60], ['Amber', 'UAT test data is two weeks late from the customer; go-live date holds for now.', -4]],
+      2: [['Amber', 'Design approval is waiting on the sponsor.', -20], ['Red', 'Three extra source systems added; migration re-planned and billing moved by three weeks.', -2]],
+      3: [['Green', 'Sprints on track; acceptance demo next week.', -10]],
+      4: [['Amber', 'Hardware shipping delay for wave 1.', -9], ['Green', 'Second supplier confirmed; pilot back on plan.', -1]],
+    };
     const P = [
-      [1, 'Northwind ERP rollout', 'Northwind Logistics', 'A. Patel', 'Amber', 1200000, 'Ratable'],
-      [2, 'Harbor Bank CRM migration', 'Harbor Bank', 'R. Chen', 'Red', 900000, 'CC/Manual'],
-      [3, 'Cedar Health data platform', 'Cedar Health', 'M. Okafor', 'Green', 650000, 'POC'],
-      [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual'],
-    ].map(([id, name, customer, dm, health, value, ptype]) => ({
-      id, name, customer, dm, health, value, ptype, dmEmail: dm.replace(/[^A-Za-z]+/g, '.').replace(/^\.|\.$/g, '').toLowerCase() + '@company.com',
+      [1, 'Northwind ERP rollout', 'Northwind Logistics', 'A. Patel', 'Amber', 1200000, 'Ratable', 'S. Kumar', 'J. Morales', ['Delivery', 'Integration', 'Customer IT', 'Customer PMO']],
+      [2, 'Harbor Bank CRM migration', 'Harbor Bank', 'R. Chen', 'Red', 900000, 'CC/Manual', 'L. Fischer', 'J. Morales', ['Delivery', 'Data migration', 'Commercial', 'Customer sponsor office']],
+      [3, 'Cedar Health data platform', 'Cedar Health', 'M. Okafor', 'Green', 650000, 'POC', 'K. Osei', 'T. Nakamura', ['Delivery', 'Platform', 'Customer IT security']],
+      [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual', 'S. Kumar', 'T. Nakamura', ['Delivery', 'Logistics', 'Store operations']],
+    ].map(([id, name, customer, dm, health, value, ptype, pm, rvp, groups]) => ({
+      id, name, customer, dm, health, value, ptype, dmEmail: mail(dm), pm, pmEmail: mail(pm), rvp, rvpEmail: mail(rvp), groups,
+      healthLog: HL[id].map(([h, note, n], k, a) => ({ at: at(n, 9 + k), health: h, from: k ? a[k - 1][0] : '', note, by: dm })),
       start: t(-120), end: t(150), stake: 'finance@company.com; sponsor@company.com',
       oracle: 'PRJ-' + (24010 + id * 37), dyn: 'OPP-' + (88120 + id * 211), funding: Math.round(value * 0.92),
       // The demo link only makes sense outside a workspace, where links are SharePoint URLs.
@@ -79,18 +94,21 @@
         id: i++, pid, period: C.monthFromNow(k), planned: v * 1000, forecast: fc[k] * 1000, actual: '',
         status: fc[k] < v ? 'At risk' : 'On track',
       })));
+    const SH = 'Shared with customer', IN = 'Internal only';
     const A = [
-      [1, 'Customer to provide UAT test data', 'Northwind PMO', 'Customer', -3, 'Open', 'Action', 'High', 'High', 14],
-      [1, 'Confirm cutover window with infra team', 'A. Patel', 'Internal', 2, 'In progress', 'Dependency', 'Medium', 'High', 9],
-      [1, 'Send steering committee deck', 'A. Patel', 'Internal', 0, 'Open', 'Action', 'Low', 'Medium', 5],
-      [2, 'Sign design approval letter', 'Harbor Bank sponsor', 'Customer', -6, 'Open', 'Decision', 'Critical', 'High', 20],
-      [2, 'Re-plan data migration waves', 'R. Chen', 'Internal', 4, 'In progress', 'Action', 'High', 'Medium', 6],
-      [2, 'Raise change request for extra data sources', 'R. Chen', 'Internal', -1, 'Open', 'Issue', 'Medium', 'High', 3],
-      [3, 'Book acceptance demo', 'M. Okafor', 'Internal', 5, 'Open', 'Action', 'Low', 'Low', 4],
-      [3, 'Share security review', 'Cedar IT', 'Customer', -9, 'Done', 'Dependency', 'Medium', 'Low', 25],
-      [4, 'Return pilot store feedback form', 'Lakeside ops', 'Customer', 2, 'Open', 'Request', 'Low', 'Medium', 7],
-    ].map(([pid, title, owner, side, d, status, type, severity, urgency, age]) => ({
-      id: i++, pid, title, type, severity, urgency, created: t(-age), owner, side, due: t(d), status,
+      [1, 'Customer to provide UAT test data', 'Northwind PMO', 'Customer', -3, 'New', 'Action', 'High', 'High', 14, 'Customer PMO', SH],
+      [1, 'Confirm cutover window with infra team', 'A. Patel', 'Internal', 2, 'Work in progress', 'Dependency', 'Medium', 'High', 9, 'Integration', SH],
+      [1, 'Send steering committee deck', 'A. Patel', 'Internal', 0, 'New', 'Action', 'Low', 'Medium', 5, 'Delivery', IN],
+      [1, 'Agree internal margin recovery plan', 'J. Morales', 'Internal', 6, 'On hold', 'Decision', 'High', 'Medium', 3, 'Delivery', IN],
+      [2, 'Sign design approval letter', 'Harbor Bank sponsor', 'Customer', -6, 'New', 'Decision', 'Critical', 'High', 20, 'Customer sponsor office', SH],
+      [2, 'Re-plan data migration waves', 'R. Chen', 'Internal', 4, 'Work in progress', 'Action', 'High', 'Medium', 6, 'Data migration', SH],
+      [2, 'Raise change request for extra data sources', 'R. Chen', 'Internal', -1, 'New', 'Issue', 'Medium', 'High', 3, 'Commercial', IN],
+      [3, 'Book acceptance demo', 'M. Okafor', 'Internal', 5, 'New', 'Action', 'Low', 'Low', 4, 'Delivery', SH],
+      [3, 'Share security review', 'Cedar IT', 'Customer', -9, 'Closed', 'Dependency', 'Medium', 'Low', 25, 'Customer IT security', SH],
+      [4, 'Return pilot store feedback form', 'Lakeside ops', 'Customer', 2, 'New', 'Request', 'Low', 'Medium', 7, 'Store operations', SH],
+    ].map(([pid, title, owner, side, d, status, type, severity, urgency, age, group, share]) => ({
+      id: i++, pid, title, type, severity, urgency, created: t(-age), owner, side, due: t(d), status, group, share,
+      org: side === 'Customer' ? P[pid - 1].customer : C.DEFAULT_ORG,
       ownerEmail: side === 'Customer' ? owner.split(' ')[0].toLowerCase() + '.pm@' + P[pid - 1].customer.split(' ')[0].toLowerCase() + '.example' : dmEmail(pid),
     }));
     const M = [
@@ -108,7 +126,7 @@
       [2, 'Milestone', 'Data migration complete', 25, 46, 'Scope change', '3 extra source systems added', 210000, 'Change request raised; re-planned waves', -2],
       [4, 'Milestone', 'Wave 1 stores live', 30, 37, 'Third party', 'Hardware vendor shipping delay', 95000, 'Second supplier for pilot spares', -1],
     ].map(([pid, kind, item, a, b, reason, detail, impact, recovery, l]) => ({
-      id: i++, pid, kind, item, from: t(a), to: t(b), reason, detail, impact, owner: dm(pid), recovery, logged: t(l),
+      id: i++, pid, kind, item, from: t(a), to: t(b), reason, detail, impact, owner: dm(pid), recovery, logged: t(l), share: pid === 1 || pid === 4 ? 'Shared with customer' : 'Internal only',
       history: [{ at: t(l), what: 'Logged automatically', from: t(a), to: t(b), note: 'Forecast moved' }],
     }));
     D[2].history[0].to = t(39);
@@ -117,7 +135,7 @@
       [2, 'Slow customer approvals are blocking billing', 'Billing', 'High', 'High', 'Weekly sponsor call; escalate through account lead', 'R. Chen', 'Open'],
       [1, 'UAT test data arriving late', 'Revenue', 'Medium', 'High', 'Use masked production extract as fallback', 'A. Patel', 'Mitigating'],
       [4, 'Hardware delivery delay for wave 1', 'Schedule', 'Medium', 'Medium', 'Order pilot spares from second supplier', 'A. Patel', 'Open'],
-    ].map(([pid, title, area, prob, impact, mitigation, owner, status]) => ({ id: i++, pid, title, area, prob, impact, mitigation, owner, status }));
+    ].map(([pid, title, area, prob, impact, mitigation, owner, status], k) => ({ id: i++, pid, title, area, prob, impact, mitigation, owner, status, share: k === 0 ? 'Internal only' : 'Shared with customer' }));
     const CT = [
       [1, 'Dana Whitfield', 'IT Director', 'd.whitfield@northwind.example', '+1 416 555 0142', 'America/Toronto'],
       [1, 'Priya Raman', 'ERP Program Manager', 'northwind.pm@northwind.example', '+1 416 555 0177', 'America/Toronto'],
@@ -142,7 +160,41 @@
   let ptype = 'All';
 
   const proj = (id) => S.projects.find((p) => p.id === Number(id));
-  const inType = (pid) => { const p = proj(pid); return !!p && (ptype === 'All' || p.ptype === ptype); };
+  const lc = (x) => String(x == null ? '' : x).toLowerCase();
+  /* Portfolio filters: project manager, RVP and free text. They apply to the portfolio figures, runway and table. */
+  const pf = { pm: '', rvp: '', q: '' };
+  const matchesFilter = (p) => (!pf.pm || lc(p.pm).trim() === pf.pm) && (!pf.rvp || lc(p.rvp).trim() === pf.rvp)
+    && (!pf.q.trim() || lc([p.name, p.customer, p.pm, p.rvp, p.dm, p.oracle, p.dyn].join(' ')).includes(lc(pf.q).trim()));
+  const inType = (pid) => {
+    const p = proj(pid);
+    if (!p) return false;
+    if (cust) return p.customer === cust;
+    return (ptype === 'All' || p.ptype === ptype) && matchesFilter(p);
+  };
+
+  /* ---------- customer view ----------
+   * Used while screen sharing with a customer. Only that customer's projects show, and only action items, risks and
+   * delays marked "Shared with customer". Financials, health, internal IDs and every cross-project view are hidden.
+   * Anything added here is shared with the customer. Kept per tab, so a reload stays in customer view. */
+  let cust = '';
+  try { cust = sessionStorage.getItem('dd-cust') || ''; } catch (e) { /* storage blocked */ }
+  const SHARED = C.SHARED;
+  const SHARE_COLLS = new Set(['actions', 'risks', 'delays']);
+  function setCust(name) {
+    cust = name || '';
+    toastEl.style.display = 'none'; // never carry an internal message onto the shared screen
+    try { if (cust) sessionStorage.setItem('dd-cust', cust); else sessionStorage.removeItem('dd-cust'); } catch (e) { /* storage blocked */ }
+  }
+  /** Whether a row may be shown right now. Outside customer view, everything. */
+  function visible(coll, r) {
+    if (!cust) return true;
+    const p = proj(coll === 'projects' ? r.id : r.pid);
+    if (!p || p.customer !== cust) return false;
+    if (SHARE_COLLS.has(coll)) return C.isShared(r);
+    return coll === 'projects' || coll === 'milestones' || coll === 'contacts';
+  }
+  const custProjects = () => S.projects.filter((p) => p.customer === cust);
+  const orgName = () => (S.settings && S.settings.orgName) || C.DEFAULT_ORG;
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
   const stamp = () => today + ' ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -281,7 +333,7 @@
   const billLate = (b) => C.isOverdue(b, C.isOpenBilling, today);
   const msSlip = (m) => C.slipDays(m, C.isOpenMilestone);
   const msLate = (m) => C.isOverdue(m, C.isOpenMilestone, today);
-  const actLate = (a) => C.isOpenAction(a) && C.isDate(a.due) && a.due < today;
+  const actLate = (a) => C.isActiveAction(a) && C.isDate(a.due) && a.due < today;
 
   function stats(pid) {
     const f = (x) => (pid == null ? inType(x.pid) : x.pid === pid);
@@ -309,9 +361,9 @@
   const ST_KEYS = new Set(['status', 'severity', 'urgency', 'prob', 'impact', 'health']);
   const ST_COLORS = {
     green: ['Done', 'Complete', 'Paid', 'Invoiced', 'Recognized', 'Closed', 'On track', 'Green'],
-    orange: ['Amber', 'High'],
+    orange: ['Amber', 'High', 'On hold'],
     red: ['At risk', 'Delayed', 'Slipped', 'Red', 'Critical'],
-    blue: ['Open', 'In progress', 'Mitigating'],
+    blue: ['Open', 'In progress', 'Mitigating', 'New', 'Work in progress'],
     purple: ['Ready to bill'],
   };
   const stColor = (v) => Object.keys(ST_COLORS).find((c) => ST_COLORS[c].includes(v)) || 'grey';
@@ -349,15 +401,18 @@
     ],
     actions: [
       { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
-      { k: 'urgency', l: 'Urgency', o: O.urgency }, { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'side', l: 'Side', o: O.side },
+      { k: 'urgency', l: 'Urgency', o: O.urgency },
+      { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
+      { k: 'owner', l: 'Responsible resource' }, { k: 'ownerEmail', l: 'Resource email', t: 'email' },
       { k: 'created', l: 'Created', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
+      { k: 'share', l: 'Customer view', o: O.share },
       { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
         : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
     ],
     risks: [
       { k: 'title', l: 'Risk' }, { k: 'area', l: 'Impact area', o: O.riskArea }, { k: 'prob', l: 'Probability', o: O.level },
       { k: 'impact', l: 'Impact', o: O.level }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
-      { k: 'status', l: 'Status', o: O.riskStatus },
+      { k: 'status', l: 'Status', o: O.riskStatus }, { k: 'share', l: 'Customer view', o: O.share },
     ],
     contacts: [
       { k: 'name', l: 'Name' }, { k: 'designation', l: 'Designation' }, { k: 'email', l: 'Email', t: 'email' },
@@ -370,17 +425,26 @@
       { l: 'Delay', c: (d) => (C.isDate(d.from) && C.isDate(d.to) ? pill(C.delayDays(d) > 0 ? 'p-bad' : 'p-ok', `${daysBetween(d.from, d.to)} days`) : '') },
       { k: 'reason', l: 'Root cause', o: O.delayReason }, { k: 'detail', l: 'Detail' }, { k: 'impact', l: 'Value at risk', t: 'num' },
       { k: 'owner', l: 'Owner' }, { k: 'recovery', l: 'Recovery action' }, { k: 'logged', l: 'Logged', t: 'date' },
+      { k: 'share', l: 'Customer view', o: O.share },
     ],
   };
+  /** Owner organization: the internal organization or the project's customer. */
+  const orgOptions = (pid) => [orgName(), (proj(pid) || {}).customer].filter((x, i, a) => x && a.indexOf(x) === i);
+  /** Responsible groups are defined per project, under Details & setup. */
+  const groupOptions = (pid) => [''].concat((proj(pid) || {}).groups || []);
+  const optsOf = (c, r) => (typeof c.o === 'function' ? c.o(r) : c.o);
+  const optTag = (o, v, c) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(o)}</option>`;
+  /** Columns that never show in customer view. */
+  const CUST_HIDDEN = new Set(['share', 'impact']);
 
   const BLANK = {
     billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
-    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'Open' }),
-    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open' }),
+    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only' }),
+    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only' }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '' }),
-    delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today,
+    delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
       history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder' };
@@ -403,9 +467,9 @@
     const a = `data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
-      const opts = c.o.includes(v) ? c.o : [v, ...c.o].filter((x) => x !== '');
-      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
-      return `<select ${a}>${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
+      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
@@ -452,14 +516,15 @@
       { l: 'Actual', n: 1, h: (r) => fm(r.actual) }, { l: 'Status', st: 1 }, { l: 'Gap', h: (r) => calcCol('revenue', 'Gap')(r) },
     ],
     actions: [
-      { l: 'Action', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs(esc([r.type, r.side ? r.side + ' side' : ''].filter(Boolean).join(' · ')))}` },
+      { l: 'Action', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs(esc(r.type || '') + shareTag(r))}` },
       { l: 'Severity / urgency', h: (r) => kv('Sev.', r.severity) + kv('Urg.', r.urgency) },
-      { l: 'Owner', cls: 'mid', h: ownerCell },
+      { l: 'Owner organization / group', h: (r) => `${tx(r.org)}${cs(r.group ? esc(r.group) : '<i>No group</i>')}` },
+      { l: 'Responsible resource', cls: 'mid', h: ownerCell },
       { l: 'Due', h: (r) => fd(r.due) + (actLate(r) ? `<div>${pill('p-bad', daysBetween(r.due, today) + 'd late')}</div>` : C.isOpenAction(r) && r.due === today ? `<div>${pill('p-amb', 'Due today')}</div>` : '') + cs(C.isDate(r.created) ? 'Created ' + fd(r.created) : '') },
       { l: 'Status', st: 1 },
     ],
     risks: [
-      { l: 'Risk', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs(r.area ? esc(r.area) + ' impact' : '')}` },
+      { l: 'Risk', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs((r.area ? esc(r.area) + ' impact' : '') + shareTag(r))}` },
       { l: 'Probability / impact', h: (r) => kv('Prob.', r.prob) + kv('Impact', r.impact) },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) }, { l: 'Owner', h: (r) => tx(r.owner) }, { l: 'Status', st: 1 },
     ],
@@ -469,12 +534,14 @@
       { l: 'Contact number', h: (r) => tx(r.phone) }, { l: 'Time zone', h: (r) => tx(r.tz) }, { l: 'Local time now', h: (r) => esc(localTime(r.tz)) },
     ],
   };
+  /** Outside customer view, a small tag marks rows the customer can see. */
+  const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Customer view</span>' : '');
   const editBtn = (e, r) => `<button class="x" data-edit="${esc(e)}" data-id="${esc(r.id)}" aria-label="Edit ${esc(rowLabel(e, r))}">Edit</button>`;
 
   /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
   function delayTable(pid) {
-    const rows = S.delays.filter((d) => d.pid === pid);
-    const span = 8;
+    const rows = S.delays.filter((d) => d.pid === pid && visible('delays', d));
+    const span = cust ? 8 : 9;
     const body = rows.map((d) => {
       const id = esc(d.id), h = historyOf(d);
       const n = C.isDate(d.from) && C.isDate(d.to) ? daysBetween(d.from, d.to) : NaN;
@@ -482,17 +549,17 @@
       const inDrawer = drawer && drawer.e === 'delays' && drawer.id === d.id;
       const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}<div><button class="tl" data-rsopen="${id}">Reset forecast</button></div>`;
       const hist = openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
-      return `<tr class="click" data-edit="delays" data-id="${id}"><td data-l="What slipped" class="wide"><b>${tx(d.item)}</b>${cs(esc(d.kind || ''))}</td>`
+      return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide"><b>${tx(d.item)}</b>${cs(esc(d.kind || '') + shareTag(d))}</td>`
         + `<td data-l="Original forecast">${fd(d.from)}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
-        + `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`
+        + (cust ? '' : `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`)
         + `<td data-l="Owner / recovery" class="mid">${tx(d.owner)}${cs(d.recovery ? 'Recovery: ' + esc(d.recovery) : '')}</td>`
         + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${editBtn('delays', d)}</div></td></tr>${hist}`;
     }).join('') || `<tr><td class="empty" colspan="${span}">Nothing yet.</td></tr>`;
-    const head = ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause', 'Value at risk', 'Owner / recovery']
+    const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause'].concat(cust ? [] : ['Value at risk'], ['Owner / recovery'])
       .map((l) => `<th${l === 'Value at risk' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
-    return `<div class="scroll"><table class="stack ed"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
-      + `<p><button data-add="delays" data-pid="${esc(pid)}">+ Add delay</button></p>`;
+    return `<div class="scroll"><table class="stack ed sel"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+      + `<p><button data-add="delays" data-pid="${esc(pid)}">+ Add ${cust ? 'shared ' : ''}delay</button></p>`;
   }
   function resetForm(d) {
     const id = esc(d.id);
@@ -513,8 +580,8 @@
     const a = `id="dr-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
-      const opts = c.o.includes(v) ? c.o : [v, ...c.o].filter((x) => x !== '');
-      return `<select ${a}>${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     if (LONG_K.has(c.k)) return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
@@ -523,9 +590,11 @@
   function drawerHtml() {
     if (!drawer) return '';
     const e = drawer.e, r = (S[e] || []).find((x) => x.id === drawer.id), p = r && proj(r.pid);
-    if (!r || !p || ((e === 'billing' || e === 'revenue') && linked(p))) { drawer = null; return ''; }
-    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')));
-    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) ? ' full' : ''}"><label for="dr-${esc(c.k)}">${esc(c.l)}</label>${drawerInput(e, r, c)}</div>`).join('');
+    if (!r || !p || !visible(e, r) || ((e === 'billing' || e === 'revenue') && linked(p))) { drawer = null; return ''; }
+    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k)));
+    const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
+      : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
+    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) ? ' full' : ''}"><label for="dr-${esc(c.k)}">${esc(c.l)}</label>${drawerInput(e, r, c)}${hint(c)}</div>`).join('');
     let extra = '';
     if (e === 'delays') {
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
@@ -564,7 +633,7 @@
   };
   /** Rows for one collection as plain objects keyed by column label, with the project name first. */
   function exportRows(coll, list) {
-    const cols = SCHEMA[coll].filter((c) => c.k);
+    const cols = SCHEMA[coll].filter((c) => c.k && !(cust && CUST_HIDDEN.has(c.k)));
     return list.map((r) => {
       const o = { Project: (proj(r.pid) || {}).name || '' };
       for (const c of cols) o[c.l] = exportVal(c, r[c.k]);
@@ -576,10 +645,28 @@
     });
   }
   const EXPORT_NAMES = { actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders' };
-  async function exportExcel(coll, pid, given, label) {
+  /* Row selection for export: ticked rows of each table, this browser only. */
+  const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set() };
+  const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
+  const selHead = (coll, rows) => `<th class="selc"><input type="checkbox" data-selall="${coll}" aria-label="Select all"${rows.length && rows.every((r) => sel[coll].has(r.id)) ? ' checked' : ''}></th>`;
+  /** What an export holds: the rows on the page (customer view and filters applied), and of those only the ticked ones if any are ticked. */
+  function exportList(coll, pid) {
+    if (coll === 'search') return actionResults();
+    const shown = S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && visible(coll, r));
+    const picked = sel[coll] ? shown.filter((r) => sel[coll].has(r.id)) : [];
+    return picked.length ? picked : shown;
+  }
+  /** Export button with a choice of where the file goes. */
+  function exportMenu(coll, pid) {
+    const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && visible(coll, r)).length;
+    const n = exportList(coll, pid).length, picked = coll !== 'search' && sel[coll] && n < shown;
+    const b = (dest, l) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}">${l}</button>`;
+    return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}</div></details>`;
+  }
+  async function exportExcel(coll, pid, given, label, dest) {
     try {
       await loadSheetJS();
-      const list = given || S[coll].filter((r) => (pid === 'all' ? proj(r.pid) : r.pid === Number(pid)));
+      const list = given || exportList(coll, pid);
       const p = pid === 'all' ? null : proj(pid);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
@@ -591,13 +678,53 @@
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hist), 'Change history');
       }
       const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
-      XLSX.writeFile(wb, safe(`${EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`), { cellDates: true });
+      const name = safe(`${EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`);
+      if (dest === 'sp') {
+        const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
+        if (!where) return;
+        say(`Saved ${name} to ${where}. OneDrive uploads it to SharePoint within a minute or so.`, S.settings.spUrl ? { href: S.settings.spUrl, text: 'Open the SharePoint folder' } : null);
+        audit('Exported', `${EXPORT_NAMES[coll]} (${plural(list.length, 'row')}) to ${where}`, p ? p.id : null);
+        return;
+      }
+      XLSX.writeFile(wb, name, { cellDates: true });
       audit('Exported', `${EXPORT_NAMES[coll]} (${plural(list.length, 'row')}) to Excel`, p ? p.id : null);
     } catch (e) {
       say('Could not export: ' + e.message);
     }
   }
-  const exportBtn = (coll, pid) => `<button class="x" data-export="${coll}" data-pid="${esc(pid)}">Export to Excel</button>`;
+
+  /**
+   * "Upload to SharePoint" from a file opened on the PC: the page can't sign in to SharePoint, so it writes the file
+   * into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it. In a workspace that is the export
+   * subfolder of the shared folder (or a synced folder chosen once on this laptop); in sample mode it is a folder
+   * chosen once. Returns a description of where the file went, or '' when nothing was saved.
+   */
+  const exportKey = () => 'exportdir-' + (S.wsId || 'local');
+  async function exportDir(ask) {
+    if (!FS) throw new Error('This browser can’t write to folders. Use Microsoft Edge or Google Chrome, or choose Download to this PC');
+    let h = await kvGet(exportKey());
+    if (h && h.requestPermission && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') h = null;
+    if (h) return { dir: h, where: `the ${h.name} folder` };
+    if (WS && !ask) {
+      const name = S.settings.exportDir || 'Exports';
+      return { dir: await WS.getDirectoryHandle(name, { create: true }), where: `${wsName}/${name}` };
+    }
+    say('Choose the OneDrive-synced SharePoint folder for exports. Delivery Desk remembers it on this laptop.');
+    h = await window.showDirectoryPicker({ id: 'dd-export', mode: 'readwrite' });
+    await kvSet(exportKey(), h);
+    return { dir: h, where: `the ${h.name} folder` };
+  }
+  async function saveToSharePoint(name, bytes) {
+    let target;
+    try { target = await exportDir(false); } catch (e) {
+      if (e.name === 'AbortError') return '';
+      throw e;
+    }
+    const fh = await target.dir.getFileHandle(name, { create: true });
+    const w = await fh.createWritable();
+    try { await w.write(bytes); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
+    return target.where;
+  }
 
   /** Move a delay's current forecast, record it, and move the milestone or billing row it came from too. */
   function resetForecast(d, to, note) {
@@ -613,20 +740,21 @@
   }
 
   function editTable(e, pid) {
-    const rows = S[e].filter((r) => r.pid === pid);
+    const rows = S[e].filter((r) => r.pid === pid && visible(e, r));
+    const pick = !!sel[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
     const view = VIEW[e];
     const st = SCHEMA[e].find((c) => c.k === 'status');
     const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.h(r));
     const cls = (v) => (v.n ? ' class="n"' : v.cls ? ` class="${v.cls}"` : '');
-    const head = view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
-    const body = rows.map((r) => `<tr${ro ? '' : ` class="click" data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
+    const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
+    const body = rows.map((r) => `<tr${ro ? '' : ` class="click" data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
       + (ro ? '' : `<td data-l="">${editBtn(e, r)}</td>`) + '</tr>').join('')
-      || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1)}">Nothing yet.</td></tr>`;
+      || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
-      : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${esc(ADD_LABEL[e])}</button></p>`;
-    return `<div class="scroll"><table class="stack ed"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
+      : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${cust && SHARE_COLLS.has(e) ? 'shared ' : ''}${esc(ADD_LABEL[e])}</button></p>`;
+    return `<div class="scroll"><table class="stack ed${pick ? ' sel' : ''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
   }
 
   /* ---------- timeline ---------- */
@@ -685,13 +813,62 @@
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
   const healthClass = (h) => (h === 'Red' ? 'p-bad' : h === 'Amber' ? 'p-amb' : 'p-ok');
 
+  /** Customer view home: that customer's projects with what is shared. */
+  function customerHome() {
+    const ps = custProjects();
+    const rows = ps.map((p) => {
+      const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
+      const next = S.milestones.filter((m) => m.pid === p.id && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a></td><td data-l="Project manager">${tx(p.pm)}</td>`
+        + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
+    }).join('');
+    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div></div>`
+      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
+      + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>`;
+  }
+
+  /** Pick the customer to screen-share with. */
+  function customerPicker() {
+    const names = [...new Set(S.projects.map((p) => String(p.customer || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const cards = names.map((n) => {
+      const ps = S.projects.filter((p) => p.customer === n), ids = new Set(ps.map((p) => p.id));
+      const count = (k) => S[k].filter((r) => ids.has(r.pid) && C.isShared(r)).length;
+      const hidden = ['actions', 'risks', 'delays'].reduce((t, k) => t + S[k].filter((r) => ids.has(r.pid) && !C.isShared(r)).length, 0);
+      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
+    }).join('');
+    return `<div class="head"><div><h1>Customer view</h1><p class="sub">For screen sharing with a customer. It shows only that customer's projects, and only the action items, risks and delays marked “Shared with customer”. Financials, health, internal IDs, other customers and all internal items are hidden. Anything you add in customer view is shared with that customer.</p></div></div>`
+      + `<div class="cgrid">${cards || '<p class="empty">Add a customer name to a project first.</p>'}</div>`;
+  }
+
+  /** Shared settings, and where exports go on this laptop. */
+  function settingsView() {
+    const st = S.settings;
+    return `<div class="head"><div><h1>Settings</h1><p class="sub">Saved in the shared data file, so they apply to everyone${WS ? ' in ' + esc(wsName) : ''}.</p></div></div>`
+      + `<section class="pnl"><h2>Internal organization</h2><div class="grid2"><div><label for="set-orgName">Name used for “Owner organization”</label><input id="set-orgName" data-set="orgName" value="${esc(st.orgName)}"></div></div>`
+      + `<p class="cs">Action items are owned either by this organization or by the project's customer.</p></section>`
+      + `<section class="pnl"><h2>Exports to SharePoint</h2>`
+      + `<p class="cs" style="margin-top:0">Delivery Desk runs as a file on your PC, so it can't sign in to SharePoint and upload directly. <b>Save to SharePoint folder</b> writes the export into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it, usually within a minute.</p>`
+      + `<div class="grid2"><div><label for="set-spUrl">SharePoint folder link (opened after an export)</label><input id="set-spUrl" data-set="spUrl" type="url" placeholder="https://yourcompany.sharepoint.com/sites/Delivery/Shared Documents/Exports" value="${esc(st.spUrl)}"></div>`
+      + `<div><label for="set-exportDir">Export folder inside the shared workspace folder</label><input id="set-exportDir" data-set="exportDir" value="${esc(st.exportDir)}"></div></div>`
+      + `<p class="cs">On this laptop exports go to: <b id="exp-where">${esc(expWhere || (WS ? wsName + '/' + st.exportDir : 'a folder you choose on the first export'))}</b></p>`
+      + `<p class="up"><button id="exp-pick">Choose a different synced folder</button>${expWhere ? '<button class="x" id="exp-reset">Use the default</button>' : ''}</p>`
+      + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p></section>`;
+  }
+  let expWhere = '';   // name of the export folder chosen on this laptop, if any
+  const refreshExpWhere = () => kvGet(exportKey()).then((h) => { const n = h ? h.name : ''; if (n !== expWhere) { expWhere = n; if (location.hash === '#settings') rerender(); } });
+
   function portfolio() {
+    if (cust) return customerHome();
     if (!S.projects.length) {
       return '<div class="head"><div><h1>No projects yet</h1><p class="sub">Add your first project, or load the sample projects to look around.</p></div></div>'
         + '<p class="up"><button class="pri" id="addP">+ New project</button><button id="loadSample">Load sample projects</button></p>';
     }
     const st = stats(null);
     const shown = S.projects.filter((p) => inType(p.id));
+    const people = (k) => [...new Map(S.projects.filter((p) => String(p[k] || '').trim()).map((p) => [lc(p[k]).trim(), String(p[k]).trim()])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+    const fsel = (id, k, l) => `<label>${l} <select id="${id}"><option value="">Everyone</option>${people(k).map(([v, n]) => `<option value="${esc(v)}"${v === pf[k] ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+    const filtered = pf.pm || pf.rvp || pf.q.trim();
+    const filters = `<div class="up auditf fbar">${fsel('fl-pm', 'pm', 'Project manager')}${fsel('fl-rvp', 'rvp', 'RVP')}<label style="flex:1 1 14em">Find a project <input id="fl-q" type="search" value="${esc(pf.q)}" placeholder="Name, customer, PM, RVP, Oracle number…"></label>${filtered ? '<button class="x" id="fl-clear">Clear filters</button>' : ''}</div>`;
     const title = st.slipN
       ? `${moneyShort(st.slipAmt)} of billing has slipped across ${st.slipProjects} project${st.slipProjects === 1 ? '' : 's'}`
       : 'All billing is on plan';
@@ -703,7 +880,7 @@
     const rowFor = (p) => {
       const s = stats(p.id);
       return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
-        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="Manager">${esc(p.dm)}</td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td>`
+        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP">${tx(p.pm)}${cs(p.rvp ? 'RVP ' + esc(p.rvp) : '')}</td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td>`
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td>`
         + `<td class="n" data-l="Billed vs revenue">${(() => { const v = bvrFor(p.id); return v.variance == null ? '–' : `${pct(v.billPct)} / ${pct(v.revPct)} ${bvrPill(v)}`; })()}</td></tr>`;
@@ -711,11 +888,12 @@
     // Grouped by project type, each group with its own colour.
     const groups = [...O.projectType, ''].map((t) => [t, shown.filter((p) => (O.projectType.includes(p.ptype) ? p.ptype : '') === t)]).filter(([, ps]) => ps.length);
     const rows = groups.map(([t, ps]) => `<tr class="grp g-${slug(t)}"><td colspan="9">${esc(t || 'No type')}<span>${plural(ps.length, 'project')}</span></td></tr>` + ps.map(rowFor).join('')).join('');
-    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
-      + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${figs(st, null)}`
+    const who = [pf.pm && people('pm').find(([v]) => v === pf.pm), pf.rvp && people('rvp').find(([v]) => v === pf.rvp)].filter(Boolean).map(([, n]) => n);
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}${who.length ? ' for ' + esc(who.join(' and ')) : ''}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
+      + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${filters}${figs(st, null)}`
       + bvrPanel(null)
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>`
-      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>Manager</th><th>Health</th><th>Billing slipped</th><th>Revenue gap</th><th>Overdue actions</th><th>High risks</th><th>Billed / revenue</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="9">No projects of this type.</td></tr>'}</tbody></table></div></section>`;
+      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th>Billing slipped</th><th>Revenue gap</th><th>Overdue actions</th><th>High risks</th><th>Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`;
   }
 
   /* ---------- billing vs revenue ---------- */
@@ -774,49 +952,83 @@
       + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p></section>`;
   }
 
-  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['people', 'Stakeholders & details']];
-  const SEC_TAB = { 's-bvr': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people' };
+  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['people', 'Details & setup']];
+  // Customer view: no financials, and the last tab holds only the customer stakeholders.
+  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['people', 'Stakeholders']];
+  const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people' };
   const projTab = {};   // project id -> open tab (this browser only)
+  const healthDraft = {}; // project id -> { health, note } typed but not saved yet
+
+  /** Long local date and time for history entries, e.g. "Dec 7, 2026, 9:05 AM". */
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso || '') : d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+
+  /** Health with a required comment; every update is kept with its timestamp. */
+  function healthPanel(p) {
+    const dr = healthDraft[p.id] || { health: p.health || 'Green', note: '' };
+    const log = (p.healthLog || []).slice().reverse();
+    const items = log.map((h) => `<li><div class="hl-top">${pill(healthClass(h.health), h.health)}${h.from && h.from !== h.health ? `<span class="cs-i">from ${esc(h.from)}</span>` : ''}<span class="cs-i">${esc(when(h.at))}${h.by ? ' · ' + esc(h.by) : ''}</span></div><div>${esc(h.note)}</div></li>`).join('');
+    return `<section class="pnl" id="s-health"><div class="ph"><h2>Project health ${pill(healthClass(p.health), p.health || 'Green')}</h2><span class="cs-i">${log.length ? 'Last updated ' + esc(when(log[0].at)) : 'No updates yet'}</span></div>`
+      + `<div class="hform"><div><label for="hl-val">Health</label><select id="hl-val" data-pid="${esc(p.id)}">${O.health.map((h) => `<option${h === dr.health ? ' selected' : ''}>${h}</option>`).join('')}</select></div>`
+      + `<div class="grow"><label for="hl-note">Comment <span class="req">(required)</span></label><textarea id="hl-note" data-pid="${esc(p.id)}" rows="2" placeholder="What changed, and what happens next">${esc(dr.note)}</textarea></div>`
+      + `<div><button class="pri" id="hl-save" data-pid="${esc(p.id)}">Update health</button></div></div><p id="hl-msg" class="sub err" role="alert"></p>`
+      + `<details class="hhist"${log.length && log.length <= 3 ? ' open' : ''}><summary>Health history (${log.length})</summary><ul class="hlog">${items || '<li class="cs-i">No health updates recorded yet.</li>'}</ul></details></section>`;
+  }
+
+  /** One-time Excel import, kept small and out of the way. */
+  const lowImport = (id, pid, tplId) => cust ? '' : `<p class="lowp"><label class="tl">One-time import from Excel<input type="file" class="vh" id="${id}" data-pid="${esc(pid)}" accept=".xlsx,.xlsm,.xls,.csv"></label><span aria-hidden="true">·</span><button class="tl" id="${tplId}">Copy column headers</button><span id="${id}msg" role="status"></span></p>`;
 
   function project(p) {
     const st = stats(p.id);
-    const tab = projTab[p.id] || 'overview';
+    const tabsList = cust ? PTABS_CUST : PTABS;
+    const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
       : `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">`}</div>`;
     const select = (k, l, opts, blankLabel) => `<div><label for="pf-${k}">${esc(l)}</label><select id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}">${(blankLabel ? [''] : []).concat(opts).map((o) => `<option value="${esc(o)}"${o === (p[k] || '') ? ' selected' : ''}>${o ? esc(o) : esc(blankLabel)}</option>`).join('')}</select></div>`;
-    const badge = { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk };
-    const tabs = PTABS.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-ptab="${k}" data-pid="${esc(p.id)}">${l}${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}</button>`).join('');
-    const head = `<a href="#portfolio" class="crumb">← Portfolio</a><div class="head"><div><h1>${esc(p.name)}</h1>`
-      + `<p class="sub">${pill(healthClass(p.health), p.health || 'Green')} ${esc(p.customer || 'No customer')} · ${esc(p.dm || 'No manager')} · ${esc(p.ptype || 'No type')}</p>`
-      + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
-      + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
-      + figs(st, p.id) + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
+    const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk };
+    const tabs = tabsList.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-ptab="${k}" data-pid="${esc(p.id)}">${l}${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}</button>`).join('');
+    const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
+    const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
+      + (cust
+        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div></div>`
+        : `<p class="sub">${pill(healthClass(p.health), p.health || 'Green')} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
+          + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
+          + `<div class="up"><button class="btnlink" data-gohealth="${esc(p.id)}">Update health</button><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
+          + figs(st, p.id))
+      + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
     if (tab === 'overview') {
-      const late = S.actions.filter((a) => a.pid === p.id && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
-      const risks = S.risks.filter((k) => k.pid === p.id && k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High')).slice(0, 5);
+      const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
+      const risks = S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High')).slice(0, 5);
       const li = (e, r, right) => `<li><button class="tl" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
-      body = bvrPanel(p.id)
+      body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
         + `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, kv('Impact', k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section></div>`
         + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>`
-        + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`;
+        + (cust ? '' : `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`);
     } else if (tab === 'financials') {
       body = (WS ? srcPanelWS(p) : srcPanelDemo(p))
         + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tplb">Copy column headers</button></div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
       body = `<section class="pnl" id="s-milestones"><h2>Delivery milestones</h2>${editTable('milestones', p.id)}</section>`
-        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${exportBtn('delays', p.id)}</div></div><p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History.</p>${delayTable(p.id)}</section>`;
+        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${exportMenu('delays', p.id)}</div></div>`
+        + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
+        + `${delayTable(p.id)}</section>`;
     } else if (tab === 'actions') {
-      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xl" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tpl">Copy column headers</button>${exportBtn('actions', p.id)}</div></div><p id="xlmsg" class="sub" role="status"></p>${editTable('actions', p.id)}</section>`
-        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportBtn('risks', p.id)}</div></div>${editTable('risks', p.id)}</section>`;
+      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
+        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
     } else {
-      body = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportBtn('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`
-        + `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}`
-        + `${select('health', 'Health', O.health)}${select('ptype', 'Project type', O.projectType, 'Choose…')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
-        + `${field('value', 'Contract value', 'money')}${field('funding', 'Delivery funding', 'money')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}</div></section>`
+      const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
+      body = cust ? contacts
+        : `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${select('ptype', 'Project type', O.projectType, 'Choose…')}`
+        + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${field('rvp', 'RVP')}${field('rvpEmail', 'RVP email', 'email')}`
+        + `${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
+        + `${field('value', 'Contract value', 'money')}${field('funding', 'Delivery funding', 'money')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}`
+        + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-gohealth="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
+        + `<section class="pnl" id="s-groups"><h2>Responsible groups</h2><p class="cs" style="margin:0 0 10px">The teams an action item can be assigned to on this project, one per line, for example RAN integration, Core, Customer IT. Action items pick from this list.</p>`
+        + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
+        + contacts
         + `<section class="pnl"><h2>Danger zone</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays and stakeholders.</p><button class="x" data-delp="${esc(p.id)}">Delete project</button></section>`;
     }
     return head + `<div role="tabpanel">${body}</div>`;
@@ -844,7 +1056,7 @@
         + `<td class="n" data-l="Value at risk">${d.impact ? esc(money(d.impact)) : '–'}</td><td data-l="Recovery action">${esc(d.recovery) || '–'}</td></tr>`;
     }).join('');
     const value = D.reduce((s, d) => s + (+d.impact || 0), 0);
-    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(value))} value at risk</p></div><div class="up">${exportBtn('delays', 'all')}</div></div>`
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(value))} value at risk</p></div><div class="up">${exportMenu('delays', 'all')}</div></div>`
       + `<section class="pnl"><h2>Days of delay by root cause</h2><div class="bars">${bars || '<p class="empty">Nothing yet.</p>'}</div></section>`
       + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Value at risk</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="8">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
   }
@@ -866,7 +1078,7 @@
       return parts.join(';').split(/[;,]/).map((x) => x.trim()).filter((x) => x && !seen.has(x.toLowerCase()) && seen.add(x.toLowerCase())).join('; ');
     };
     const add = (kind, cls, to, cc, subject) => daily.push({ kind, cls, to, cc: ccList(to, cc || ''), subject });
-    for (const a of S.actions.filter(C.isOpenAction)) {
+    for (const a of S.actions.filter(C.isActiveAction)) {
       const p = proj(a.pid); if (!p) continue;
       const d = daysBetween(today, a.due), r = C.actionReminder(d);
       if (!r) continue;
@@ -916,7 +1128,7 @@
     if (el.id) return '#' + CSS.escape(el.id);
     const d = el.dataset || {};
     if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
-    for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen']) {
+    for (const a of ['del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab']) {
       if (d[a] != null) return `[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
     }
     return null;
@@ -1009,7 +1221,6 @@
   /* ---------- search ---------- */
 
   const srch = { mode: 'actions', q: '', owner: '', pid: '', status: 'open', kq: '', kpid: '' };
-  const lc = (x) => String(x == null ? '' : x).toLowerCase();
   /** Escape text and wrap matches of q in <mark>. */
   function hl(text, q) {
     const t = String(text == null ? '' : text);
@@ -1024,15 +1235,15 @@
       && (!srch.pid || a.pid === Number(srch.pid))
       && (!srch.owner || lc(a.owner).trim() === srch.owner)
       && (srch.status === 'all' || (srch.status === 'open' ? C.isOpenAction(a) : srch.status === 'late' ? actLate(a) : a.status === srch.status))
-      && (!q || lc([a.title, a.owner, a.ownerEmail, a.type, a.severity, a.status, (proj(a.pid) || {}).name].join(' ')).includes(q)))
+      && (!q || lc([a.title, a.owner, a.ownerEmail, a.org, a.group, a.type, a.severity, a.status, (proj(a.pid) || {}).name].join(' ')).includes(q)))
       .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   }
   const SEARCH_AREAS = [
-    ['projects', 'Project details', (r) => [r.name, r.customer, r.dm, r.dmEmail, r.oracle, r.dyn, r.ptype, r.stake], (r) => r.name, 's-details'],
+    ['projects', 'Project details', (r) => [r.name, r.customer, r.pm, r.pmEmail, r.rvp, r.rvpEmail, r.dm, r.dmEmail, r.oracle, r.dyn, r.ptype, r.stake].concat(r.groups || []), (r) => r.name, 's-details'],
     ['milestones', 'Milestones', (r) => [r.phase, r.name, r.status, r.owner, r.ownerEmail], (r) => r.name, 's-milestones'],
     ['billing', 'Billing', (r) => [r.name, r.status, r.owner, r.ownerEmail, r.amount], (r) => r.name, 's-billing'],
     ['revenue', 'Revenue', (r) => [r.period, r.status], (r) => r.period, 's-revenue'],
-    ['actions', 'Action items', (r) => [r.title, r.type, r.severity, r.owner, r.ownerEmail, r.status], (r) => r.title, 's-actions'],
+    ['actions', 'Action items', (r) => [r.title, r.type, r.severity, r.org, r.group, r.owner, r.ownerEmail, r.status], (r) => r.title, 's-actions'],
     ['risks', 'Risks', (r) => [r.title, r.area, r.mitigation, r.owner, r.status], (r) => r.title, 's-risks'],
     ['delays', 'Delays', (r) => [r.item, r.kind, r.reason, r.detail, r.owner, r.recovery].concat(historyOf(r).map((h) => h.note)), (r) => r.item, 's-delays'],
     ['contacts', 'Customer stakeholders', (r) => [r.name, r.designation, r.email, r.phone, r.tz], (r) => r.name, 's-contacts'],
@@ -1058,15 +1269,15 @@
     if (srch.mode === 'actions') {
       const owners = [...new Set(S.actions.map((a) => lc(a.owner).trim()).filter(Boolean))].sort();
       const ownerName = (o) => (S.actions.find((a) => lc(a.owner).trim() === o) || {}).owner || o;
-      const st = [['open', 'Open and in progress'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
+      const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide">${hl(a.title, q)}${cs(esc([a.type, a.side ? a.side + ' side' : ''].filter(Boolean).join(' · ')))}</td><td data-l="Owner">${hl(a.owner || '–', q)}</td>`
+      const tr = rows.map((a) => `<tr><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide">${hl(a.title, q)}${cs(esc(a.type || '') + shareTag(a))}</td><td data-l="Owner">${hl(a.owner || '–', q)}${cs(hl([a.org, a.group].filter(Boolean).join(' · '), q))}</td>`
         + `<td data-l="Due">${fd(a.due)}${actLate(a) ? `<div>${pill('p-bad', daysBetween(a.due, today) + 'd late')}</div>` : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="6">No action items match.</td></tr>';
-      body = `<section class="pnl"><div class="up auditf"><label>Owner <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
+      body = `<section class="pnl"><div class="up auditf"><label>Responsible resource <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
         + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><label>Status <select id="s-status">${st.map(([v, l]) => `<option value="${esc(v)}"${v === srch.status ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
-        + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, owner, type…"></label></div>`
-        + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p><button class="x" id="s-export">Export to Excel</button></div>`
+        + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, resource, group, organization…"></label></div>`
+        + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p>${exportMenu('search', 'all')}</div>`
         + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
     } else {
       const res = keywordResults(), q = lc(srch.kq).trim();
@@ -1108,7 +1319,6 @@
     const users = [...new Set(all.map((e) => e.user).filter(Boolean))].sort();
     const actions = [...new Set(all.map((e) => e.action))].sort();
     const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
-    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
     const shown = rows.slice(0, 500);
     const table = shown.map((e) => `<tr><td data-l="When">${esc(when(e.at))}</td><td data-l="Who">${esc(e.name || e.user || '–')}<div class="sub">${esc(e.user)}</div></td>`
       + `<td data-l="Action">${pill(/fail|removed|deleted/i.test(e.action) ? 'p-bad' : /sign/i.test(e.action) ? 'p-ok' : 'p-amb', e.action)}</td><td data-l="Project">${esc(e.project || '–')}</td><td data-l="Detail">${esc(e.detail)}</td></tr>`).join('')
@@ -1140,22 +1350,32 @@
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
     if (h === 'audit' && !isAdmin()) h = 'portfolio'; // the audit log is for admins only
-    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
+    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
+    // Customer view: only the customer's home and their own projects can be reached.
+    if (cust && !custProjects().length) setCust('');
+    if (cust && (p ? p.customer !== cust : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
     const health = { Green: 'var(--s-green)', Amber: 'var(--s-orange)', Red: 'var(--s-red)' };
     const hname = { Green: 'healthy', Amber: 'amber', Red: 'red' };
-    nav.innerHTML = '<div class="navh">Views</div>' + navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary') + (isAdmin() ? navLink('audit', 'Audit log') : '')
+    const navProjects = cust ? custProjects() : S.projects;
+    nav.innerHTML = (cust
+      ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
+      : '<div class="navh">Views</div>' + navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
+        + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + (isAdmin() ? navLink('audit', 'Audit log') : ''))
       + `<div class="navh">Projects</div>`
-      + S.projects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)} (${hname[x.health] || 'healthy'})"><i class="hd" style="background:${health[x.health] || health.Green}"></i><span>${esc(x.name)}</span></a>`).join('');
-    jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${S.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+      + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}">${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
+    jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+    document.body.classList.toggle('custmode', !!cust);
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
+    else if (h === 'customer') app.innerHTML = customerPicker();
+    else if (h === 'settings') { refreshExpWhere(); app.innerHTML = settingsView(); }
     else if (h === 'summary') app.innerHTML = summaryView();
     else if (h === 'search') app.innerHTML = searchView();
     else if (h === 'reminders') app.innerHTML = remindersView();
     else if (h === 'delays') app.innerHTML = delaysView();
     else if (p) app.innerHTML = project(p);
     else app.innerHTML = portfolio();
-    if (!WS && h === 'portfolio') app.insertAdjacentHTML('afterbegin', `<div class="banner noprint"><b>Sample mode</b><span>You're looking at example projects; edits stay in this browser.</span>${FS ? '<button id="wspick2">Open shared folder</button>' : ''}</div>`);
+    if (!WS && !cust && h === 'portfolio') app.insertAdjacentHTML('afterbegin', `<div class="banner noprint"><b>Sample mode</b><span>You're looking at example projects; edits stay in this browser.</span>${FS ? '<button id="wspick2">Open shared folder</button>' : ''}</div>`);
     app.insertAdjacentHTML('beforeend', drawerHtml());
   }
 
@@ -1233,19 +1453,29 @@
     const coll = el.dataset.e, k = el.dataset.k;
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
-    const old = r[k];
-    r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
-      : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
-    if (String(old == null ? '' : old) !== String(r[k])) {
+    const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    if (coll === 'projects' && k === 'groups') {
+      r.groups = el.value.split(/[\n;]/).map((g) => g.trim()).filter((g, i, a) => g && a.indexOf(g) === i);
+    } else {
+      r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
+        : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
+    }
+    if (coll === 'actions' && k === 'org') r.side = r.org === orgName() ? 'Internal' : 'Customer'; // the reminder flow CCs the manager on customer-owned actions
+    if (coll === 'projects' && k === 'customer') {
+      // Keep customer-owned actions pointing at the renamed customer.
+      for (const a of S.actions) if (a.pid === r.id && a.org === old && a.org !== orgName()) a.org = r.customer;
+    }
+    const now = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    if (String(old == null ? '' : old) !== String(now)) {
       const col = (SCHEMA[coll] || []).find((c) => c.k === k);
       const lab = document.querySelector(`label[for="${el.id}"]`);
       const field = col ? col.l : lab ? lab.textContent : el.getAttribute('aria-label') || k;
       if (coll === 'delays') historyOf(r).push({ at: stamp(), what: field + ' changed', from: old == null ? '' : old, to: r[k], by: byName() });
-      audit('Changed', `${coll === 'projects' ? 'Project details' : ADD_LABEL[coll] + ' “' + rowLabel(coll, r) + '”'}: ${field} ${auditVal(old)} → ${auditVal(r[k])}`, coll === 'projects' ? r.id : r.pid);
+      audit('Changed', `${coll === 'projects' ? 'Project details' : ADD_LABEL[coll] + ' “' + rowLabel(coll, r) + '”'}: ${field} ${auditVal(old)} → ${auditVal(now)}`, coll === 'projects' ? r.id : r.pid);
     }
     if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
       const msg = logForecastMove(coll === 'billing' ? 'Billing' : 'Milestone', r, old, r[k]);
-      if (msg) pendingToast = msg;
+      if (msg && !cust) pendingToast = msg; // the delay is logged as internal: don't mention it on a customer's screen
     }
     save();
     queueRender();
@@ -1366,7 +1596,9 @@
       const { wb, opts, rows } = await readWorkbook(file);
       const data = rows(wb.SheetNames[0]);
       if (!data.length) throw new Error('The first sheet has no rows under a header row');
-      const res = C.parseActions(data, Object.assign({ today }, opts));
+      const p = proj(pid);
+      if (!p) throw new Error('That project no longer exists');
+      const res = C.parseActions(data, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, opts));
       for (const it of res.items) S.actions.push(Object.assign({ id: nextId(), pid }, it));
       save();
       audit('Uploaded actions', `${res.items.length} action items from ${file.name}`, pid);
@@ -1375,6 +1607,49 @@
     } catch (err) {
       if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
     }
+  }
+
+  async function importRisks(file, pid) {
+    const msg = document.getElementById('xlrmsg');
+    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+    try {
+      if (!proj(pid)) throw new Error('That project no longer exists');
+      const { wb, opts, rows } = await readWorkbook(file);
+      const sheet = wb.SheetNames.find((n) => /risk/i.test(n)) || wb.SheetNames[0];
+      const data = rows(sheet);
+      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
+      const res = C.parseRisks(data, opts);
+      for (const it of res.items) S.risks.push(Object.assign({ id: nextId(), pid }, it));
+      save();
+      audit('Uploaded risks', `${res.items.length} risks from ${file.name}`, pid);
+      pendingToast = `Imported ${res.items.length} risks from ${file.name}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
+      queueRender();
+    } catch (err) {
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+    }
+  }
+
+  /** Record a health update. A comment is required, and every update stays in the project's health history. */
+  function saveHealth(pid) {
+    const p = proj(pid);
+    if (!p) return;
+    const health = (document.getElementById('hl-val') || {}).value || p.health || 'Green';
+    const noteEl = document.getElementById('hl-note');
+    const note = (noteEl ? noteEl.value : '').trim();
+    if (note.length < 3) {
+      const m = document.getElementById('hl-msg');
+      if (m) m.textContent = 'Add a comment that explains the health, then select Update health.';
+      if (noteEl) { noteEl.setAttribute('aria-invalid', 'true'); noteEl.focus(); }
+      return;
+    }
+    const from = p.health || 'Green';
+    p.healthLog = (p.healthLog || []).concat({ at: new Date().toISOString(), health, from, note, by: byName() });
+    p.health = health;
+    delete healthDraft[pid];
+    save();
+    audit('Health updated', `${from} → ${health}: ${note}`, pid);
+    pendingToast = from === health ? `Health comment added (${health}).` : `Health changed from ${from} to ${health}.`;
+    rerender();
   }
 
   /* ---------- shared workspace folder ---------- */
@@ -1619,6 +1894,7 @@
     const bar = document.getElementById('wsbar');
     if (!bar) return;
     hdrBar(bar);
+    if (cust) bar.insertAdjacentHTML('afterbegin', `<div class="custbar"><span class="chip cust">Customer view</span><b>${esc(cust)}</b><button class="hb" id="custexit">Exit customer view</button></div>`);
     if (me) bar.insertAdjacentHTML('beforeend', `<div class="who"><span>Signed in as <b>${esc(me.name)}</b>${isAdmin() ? ' · admin' : ''}</span><button class="hb" id="signout">Sign out</button></div>`);
     else if (!WS) bar.insertAdjacentHTML('beforeend', '<div class="who"><span>Browsing as guest</span><a class="hb" href="#signin">Sign in</a></div>');
   }
@@ -1666,6 +1942,7 @@
     if (!el) return;
     try {
       if (el.id === 'menu') { toggleMenu(); return; }
+      if (el.id === 'custexit') { audit('Left customer view', cust); setCust(''); drawer = null; hdr(); location.hash = 'customer'; rerender(); return; }
       if (el.id === 'signout') { audit('Signed out', ''); setMe(null); authMode = 'signin'; authMsg = ''; await flushAuditNow(); rerender(); return; }
       if (el.id === 'wspick') await openWS(await window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }));
       if (el.id === 'wsre' && pendingWS && (await pendingWS.requestPermission({ mode: 'readwrite' })) === 'granted') await openWS(pendingWS);
@@ -1700,6 +1977,24 @@
     const el = e.target;
     if (el.id === 'xlb' && el.files[0]) { const f = el.files[0]; el.value = ''; importBilling(f, Number(el.dataset.pid)); return; }
     if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; importActions(f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xlr' && el.files[0]) { const f = el.files[0]; el.value = ''; importRisks(f, Number(el.dataset.pid)); return; }
+    if (el.dataset.sel) { const set = sel[el.dataset.sel], id = Number(el.dataset.id); if (el.checked) set.add(id); else set.delete(id); queueRender(); return; }
+    if (el.dataset.selall) {
+      const coll = el.dataset.selall, pid = Number((location.hash.match(/^#p-(\d+)/) || [])[1]);
+      for (const r of S[coll].filter((x) => x.pid === pid && visible(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
+      queueRender(); return;
+    }
+    if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
+    if (el.id === 'fl-q' || el.id === 'hl-note') return;
+    if (el.id === 'hl-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
+    if (el.dataset.set) {
+      const k = el.dataset.set, old = S.settings[k];
+      const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
+      if (k === 'spUrl' && el.value.trim() && !next.spUrl) { say('Paste a link that starts with https://'); return; }
+      S.settings = next;
+      if (old !== next[k]) { save(); audit('Changed', `Settings: ${k} ${auditVal(old)} → ${auditVal(next[k])}`); }
+      queueRender(); return;
+    }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
       el.value = ''; // so picking the same file again after fixing it still works
@@ -1763,6 +2058,8 @@
 
   app.addEventListener('input', (e) => {
     const id = e.target.id;
+    if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
+    if (id === 'hl-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
     if (id === 's-q' || id === 's-kq') {
       srch[id === 's-q' ? 'q' : 'kq'] = e.target.value;
       clearTimeout(app._sTimer);
@@ -1830,8 +2127,27 @@
     }
     if (el.id === 'sum-copy') { copySummary(); return; }
     if (el.id === 'sum-print') { audit('Printed summary', summaryLabel()); window.print(); return; }
-    if (el.id === 's-export') { exportExcel('actions', 'all', actionResults(), 'Search results'); return; }
-    if (d.export) { exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid)); return; }
+    if (d.export) {
+      const m = el.closest('details'); if (m) m.open = false;
+      if (d.export === 'search') exportExcel('actions', 'all', actionResults(), 'Search results', d.dest);
+      else exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid), null, '', d.dest);
+      return;
+    }
+    if (d.cust) { setCust(d.cust); drawer = null; audit('Started customer view', d.cust); hdr(); location.hash = 'portfolio'; rerender(); return; }
+    if (el.id === 'fl-clear') { pf.pm = ''; pf.rvp = ''; pf.q = ''; rerender(); return; }
+    if (d.gohealth) {
+      projTab[d.gohealth] = 'overview'; drawer = null; rerender();
+      const sec = document.getElementById('s-health'); if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const f = document.getElementById('hl-val'); if (f) f.focus({ preventScroll: true });
+      return;
+    }
+    if (el.id === 'hl-save') { saveHealth(Number(d.pid)); return; }
+    if (el.id === 'exp-pick') {
+      window.showDirectoryPicker({ id: 'dd-export', mode: 'readwrite' }).then((h) => kvSet(exportKey(), h).then(() => { say('Exports from this laptop now go to ' + h.name + '.'); refreshExpWhere(); }))
+        .catch((err) => { if (err.name !== 'AbortError') say('Could not choose the folder: ' + err.message); });
+      return;
+    }
+    if (el.id === 'exp-reset') { idb('readwrite', (st) => st.delete(exportKey())).catch(() => {}).then(refreshExpWhere); return; }
     if (d.hist) { const id = Number(d.hist); if (openHistory.has(id)) openHistory.delete(id); else openHistory.add(id); rerender(); return; }
     if (d.rsopen) { resetOpen.add(Number(d.rsopen)); rerender(); const i = document.getElementById('rs-date-' + d.rsopen); if (i) i.focus(); return; }
     if (d.rscancel) { resetOpen.delete(Number(d.rscancel)); rerender(); return; }
@@ -1848,6 +2164,7 @@
     }
     if (d.add) {
       const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
+      if (cust && 'share' in r) r.share = SHARED; // anything added in customer view is shared with that customer
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
       if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
       S[d.add].push(r); save(); audit('Added', `${ADD_LABEL[d.add]} “${rowLabel(d.add, r)}”`, pid); openDrawer(d.add, r.id, true); return;
@@ -1894,13 +2211,19 @@
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'tpl') {
-      const h = 'Action\tType\tSeverity\tUrgency\tOwner\tOwner email\tSide\tCreated\tDue date\tStatus';
+      const h = 'Action\tType\tSeverity\tUrgency\tOwner organization\tResponsible group\tResponsible resource\tResource email\tCreated\tDue date\tStatus\tCustomer view';
+      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
+    }
+    if (el.id === 'tplr') {
+      const h = 'Risk\tImpact area\tProbability\tImpact\tMitigation\tOwner\tStatus\tCustomer view';
       copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
     }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
-      S.projects.push({ id, name: 'New project', customer: '', dm: '', dmEmail: '', ptype: ptype === 'All' ? '' : ptype, oracle: '', dyn: '', funding: '', health: 'Green', value: '', start: today, end: t(180), stake: '' });
+      S.projects.push({ id, name: 'New project', customer: '', pm: '', pmEmail: '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
+        oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], value: '', start: today, end: t(180), stake: '' });
+      projTab[id] = 'people'; // open on Details & setup
       save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
     }
     if (el.id === 'reset' && !WS) {
