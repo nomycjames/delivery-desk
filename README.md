@@ -42,9 +42,16 @@ Action items can be uploaded from any Excel or CSV sheet with columns such as Ac
 - **Search**: action items across projects filtered by owner, project, status and keyword, or a keyword search across every part of one project or all of them.
 - **Customer stakeholders**: name, designation, email, contact number and time zone, with their local time.
 
+## Screens and editing
+
+- **Sidebar:** views (Portfolio, Delays, Reminders, Search, Summary, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to give tables more room. On a phone it becomes a top bar with a project picker; ☰ opens the menu.
+- **Project page:** four headline cards (billing at risk, revenue vs billing, delivery and delays, actions and risks), then five tabs: Overview, Financials, Delivery, Actions & risks, and Stakeholders & details. A red badge on a tab counts what needs attention there.
+- **Tables** show formatted values (currency, dates) that wrap rather than scroll. Status stays editable in the row, and delays keep **Reset forecast** and **History** in the row. To edit anything else, click the row or **Edit**: a side drawer opens with every field. **+ Add** opens the drawer for the new row. Delete is at the bottom of the drawer. Esc or **Done** closes it.
+- **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes).
+
 ## Sign-in and audit log
 
-Everyone signs in with their work email and a PIN or password. The first person in a workspace creates the first account; others choose **Create your account**. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
+In a shared workspace everyone signs in with their work email and a PIN or password. The first person in a workspace creates the first account; others choose **Create your account**. Sample mode opens straight onto the example projects as a guest; **Sign in** at the bottom of the sidebar creates or uses an account there. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
 
 The first account in a workspace is an **admin**; admins can make others admin. Only admins see the Audit log. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
 
