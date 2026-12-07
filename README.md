@@ -44,6 +44,8 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 Columns: action, type, severity, urgency, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **responsible resource** and email, created, due date, status, and **customer view** (Internal only, or Shared with customer).
 
+Owner organization and responsible group are separate columns. Above each project's register, filter by owner organization and by responsible group (or groups not set); the Search page filters every project's actions by both too. Exports follow the filters.
+
 Statuses: New, Work in progress, Cancelled, Duplicate, Closed, Invalid, On hold. New, Work in progress and On hold count as open. Only New and Work in progress go late and get reminders. Older data is converted on load (Open → New, In progress → Work in progress, Done → Closed).
 
 ## Customer view

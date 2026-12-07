@@ -194,6 +194,11 @@
     return coll === 'projects' || coll === 'milestones' || coll === 'contacts';
   }
   const custProjects = () => S.projects.filter((p) => p.customer === cust);
+  /* Action register filters per project: owner organization and responsible group ('-' = no group). This browser only. */
+  const actF = {};
+  const actPass = (r) => { const f = actF[r.pid] || {}; return (!f.org || r.org === f.org) && (!f.group || (f.group === '-' ? !r.group : r.group === f.group)); };
+  /** A row shows on its project page: allowed in this view and, for action items, passing the register filters. */
+  const shownRow = (coll, r) => visible(coll, r) && (coll !== 'actions' || actPass(r));
   const orgName = () => (S.settings && S.settings.orgName) || C.DEFAULT_ORG;
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
@@ -498,7 +503,7 @@
   const stPill = (v) => (v ? pill('st-' + stColor(v), v) : '–');
   const kv = (l, v) => `<div class="kv"><span>${esc(l)}</span>${stPill(v)}</div>`;
   const fmtMonth = (m) => { const d = C.isDate(m + '-01') ? new Date(m + '-01T00:00:00') : null; return d ? d.toLocaleString('en-US', { month: 'short', year: 'numeric' }) : tx(m); };
-  const ownerCell = (r) => tx(r.owner) + cs(r.ownerEmail ? esc(r.ownerEmail) : '');
+  const ownerCell = (r) => tx(r.owner) + cs(r.ownerEmail ? esc(r.ownerEmail).replace('@', '@<wbr>') : '');
   const calcCol = (e, l) => SCHEMA[e].find((c) => c.l === l && c.c).c;
   const VIEW = {
     milestones: [
@@ -518,8 +523,9 @@
     actions: [
       { l: 'Action', cls: 'wide', h: (r) => `<b>${tx(r.title)}</b>${cs(esc(r.type || '') + shareTag(r))}` },
       { l: 'Severity / urgency', h: (r) => kv('Sev.', r.severity) + kv('Urg.', r.urgency) },
-      { l: 'Owner organization / group', h: (r) => `${tx(r.org)}${cs(r.group ? esc(r.group) : '<i>No group</i>')}` },
-      { l: 'Responsible resource', cls: 'mid', h: ownerCell },
+      { l: 'Owner organization', h: (r) => tx(r.org) },
+      { l: 'Responsible group', h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
+      { l: 'Responsible resource', h: ownerCell },
       { l: 'Due', h: (r) => fd(r.due) + (actLate(r) ? `<div>${pill('p-bad', daysBetween(r.due, today) + 'd late')}</div>` : C.isOpenAction(r) && r.due === today ? `<div>${pill('p-amb', 'Due today')}</div>` : '') + cs(C.isDate(r.created) ? 'Created ' + fd(r.created) : '') },
       { l: 'Status', st: 1 },
     ],
@@ -536,7 +542,7 @@
   };
   /** Outside customer view, a small tag marks rows the customer can see. */
   const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Customer view</span>' : '');
-  const editBtn = (e, r) => `<button class="x" data-edit="${esc(e)}" data-id="${esc(r.id)}" aria-label="Edit ${esc(rowLabel(e, r))}">Edit</button>`;
+  const editBtn = (e, r) => `<button class="x edb" data-edit="${esc(e)}" data-id="${esc(r.id)}" aria-label="Edit ${esc(rowLabel(e, r))}" title="Edit">✎</button>`;
 
   /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
   function delayTable(pid) {
@@ -652,13 +658,13 @@
   /** What an export holds: the rows on the page (customer view and filters applied), and of those only the ticked ones if any are ticked. */
   function exportList(coll, pid) {
     if (coll === 'search') return actionResults();
-    const shown = S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && visible(coll, r));
+    const shown = S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && (pid === 'all' ? visible(coll, r) : shownRow(coll, r)));
     const picked = sel[coll] ? shown.filter((r) => sel[coll].has(r.id)) : [];
     return picked.length ? picked : shown;
   }
   /** Export button with a choice of where the file goes. */
   function exportMenu(coll, pid) {
-    const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && visible(coll, r)).length;
+    const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && (pid === 'all' ? visible(coll, r) : shownRow(coll, r))).length;
     const n = exportList(coll, pid).length, picked = coll !== 'search' && sel[coll] && n < shown;
     const b = (dest, l) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}">${l}</button>`;
     return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}</div></details>`;
@@ -740,7 +746,7 @@
   }
 
   function editTable(e, pid) {
-    const rows = S[e].filter((r) => r.pid === pid && visible(e, r));
+    const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
     const view = VIEW[e];
@@ -977,6 +983,19 @@
   /** One-time Excel import, kept small and out of the way. */
   const lowImport = (id, pid, tplId) => cust ? '' : `<p class="lowp"><label class="tl">One-time import from Excel<input type="file" class="vh" id="${id}" data-pid="${esc(pid)}" accept=".xlsx,.xlsm,.xls,.csv"></label><span aria-hidden="true">·</span><button class="tl" id="${tplId}">Copy column headers</button><span id="${id}msg" role="status"></span></p>`;
 
+  /** Filters above a project's action register: owner organization and responsible group. */
+  function actionFilters(p) {
+    const f = actF[p.id] || (actF[p.id] = { org: '', group: '' });
+    const all = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
+    const orgs = orgOptions(p.id).concat(all.map((a) => a.org)).filter((x, i, a) => x && a.indexOf(x) === i);
+    const groups = (p.groups || []).concat(all.map((a) => a.group)).filter((x, i, a) => x && a.indexOf(x) === i);
+    const o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+    const n = all.filter(actPass).length;
+    return `<div class="up auditf fbar"><label>Owner organization <select id="ai-org" data-pid="${esc(p.id)}">${o('', 'All organizations', f.org)}${orgs.map((x) => o(x, x, f.org)).join('')}</select></label>`
+      + `<label>Responsible group <select id="ai-group" data-pid="${esc(p.id)}">${o('', 'All groups', f.group)}${groups.map((x) => o(x, x, f.group)).join('')}${o('-', 'Not set', f.group)}</select></label>`
+      + (f.org || f.group ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear filters</button>` : '') + '</div>';
+  }
+
   function project(p) {
     const st = stats(p.id);
     const tabsList = cust ? PTABS_CUST : PTABS;
@@ -1016,7 +1035,7 @@
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
         + `${delayTable(p.id)}</section>`;
     } else if (tab === 'actions') {
-      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
+      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
         + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
     } else {
       const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
@@ -1220,7 +1239,7 @@
 
   /* ---------- search ---------- */
 
-  const srch = { mode: 'actions', q: '', owner: '', pid: '', status: 'open', kq: '', kpid: '' };
+  const srch = { mode: 'actions', q: '', owner: '', org: '', group: '', pid: '', status: 'open', kq: '', kpid: '' };
   /** Escape text and wrap matches of q in <mark>. */
   function hl(text, q) {
     const t = String(text == null ? '' : text);
@@ -1234,6 +1253,8 @@
     return S.actions.filter((a) => proj(a.pid)
       && (!srch.pid || a.pid === Number(srch.pid))
       && (!srch.owner || lc(a.owner).trim() === srch.owner)
+      && (!srch.org || lc(a.org).trim() === srch.org)
+      && (!srch.group || (srch.group === '-' ? !String(a.group || '').trim() : lc(a.group).trim() === srch.group))
       && (srch.status === 'all' || (srch.status === 'open' ? C.isOpenAction(a) : srch.status === 'late' ? actLate(a) : a.status === srch.status))
       && (!q || lc([a.title, a.owner, a.ownerEmail, a.org, a.group, a.type, a.severity, a.status, (proj(a.pid) || {}).name].join(' ')).includes(q)))
       .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
@@ -1262,6 +1283,15 @@
     }
     return out;
   }
+  /** A filter select of the distinct values of one action field, across the projects in view. */
+  function distinctSel(id, label, allLabel, k, withBlank) {
+    const vals = new Map();
+    for (const a of S.actions) if (proj(a.pid) && String(a[k] || '').trim()) vals.set(lc(a[k]).trim(), String(a[k]).trim());
+    const cur = srch[k];
+    const o = (v, l) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+    return `<label>${label} <select id="${id}">${o('', allLabel)}${[...vals].sort((a, b) => a[1].localeCompare(b[1])).map(([v, l]) => o(v, l)).join('')}${withBlank ? o('-', 'Not set') : ''}</select></label>`;
+  }
+
   function searchView() {
     const tab = (m, l) => `<button role="tab" aria-selected="${srch.mode === m}" class="tab${srch.mode === m ? ' on' : ''}" data-smode="${m}">${l}</button>`;
     const projOpt = (cur) => `<option value="">All projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(cur) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
@@ -1271,14 +1301,15 @@
       const ownerName = (o) => (S.actions.find((a) => lc(a.owner).trim() === o) || {}).owner || o;
       const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide">${hl(a.title, q)}${cs(esc(a.type || '') + shareTag(a))}</td><td data-l="Owner">${hl(a.owner || '–', q)}${cs(hl([a.org, a.group].filter(Boolean).join(' · '), q))}</td>`
+      const tr = rows.map((a) => `<tr><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide">${hl(a.title, q)}${cs(esc(a.type || '') + shareTag(a))}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Responsible resource">${hl(a.owner || '–', q)}</td>`
         + `<td data-l="Due">${fd(a.due)}${actLate(a) ? `<div>${pill('p-bad', daysBetween(a.due, today) + 'd late')}</div>` : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
-        || '<tr><td class="empty" colspan="6">No action items match.</td></tr>';
+        || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
       body = `<section class="pnl"><div class="up auditf"><label>Responsible resource <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
+        + distinctSel('s-org', 'Owner organization', 'All organizations', 'org') + distinctSel('s-group', 'Responsible group', 'All groups', 'group', true)
         + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><label>Status <select id="s-status">${st.map(([v, l]) => `<option value="${esc(v)}"${v === srch.status ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
         + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, resource, group, organization…"></label></div>`
         + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p>${exportMenu('search', 'all')}</div>`
-        + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
+        + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner organization</th><th>Responsible group</th><th>Responsible resource</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
     } else {
       const res = keywordResults(), q = lc(srch.kq).trim();
       let list = '<p class="sub">Type at least 2 characters.</p>';
@@ -1981,9 +2012,10 @@
     if (el.dataset.sel) { const set = sel[el.dataset.sel], id = Number(el.dataset.id); if (el.checked) set.add(id); else set.delete(id); queueRender(); return; }
     if (el.dataset.selall) {
       const coll = el.dataset.selall, pid = Number((location.hash.match(/^#p-(\d+)/) || [])[1]);
-      for (const r of S[coll].filter((x) => x.pid === pid && visible(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
+      for (const r of S[coll].filter((x) => x.pid === pid && shownRow(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
       queueRender(); return;
     }
+    if (el.id === 'ai-org' || el.id === 'ai-group') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-q' || el.id === 'hl-note') return;
     if (el.id === 'hl-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
@@ -2005,7 +2037,7 @@
     if (el.id === 'af-user') { auditFilter.user = el.value; rerender(); return; }
     if (el.id === 'af-action') { auditFilter.action = el.value; rerender(); return; }
     if (el.id === 'af-text' || el.id === 's-q' || el.id === 's-kq') return;
-    if (el.id === 's-owner' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
+    if (el.id === 's-owner' || el.id === 's-org' || el.id === 's-group' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
     if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
     if (el.dataset.k) onFieldChange(el);
@@ -2134,6 +2166,7 @@
       return;
     }
     if (d.cust) { setCust(d.cust); drawer = null; audit('Started customer view', d.cust); hdr(); location.hash = 'portfolio'; rerender(); return; }
+    if (el.id === 'ai-clear') { actF[d.pid] = { org: '', group: '' }; rerender(); return; }
     if (el.id === 'fl-clear') { pf.pm = ''; pf.rvp = ''; pf.q = ''; rerender(); return; }
     if (d.gohealth) {
       projTab[d.gohealth] = 'overview'; drawer = null; rerender();
