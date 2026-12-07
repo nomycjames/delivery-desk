@@ -46,7 +46,7 @@ Action items can be uploaded from any Excel or CSV sheet with columns such as Ac
 
 Everyone signs in with their work email and a PIN or password. The first person in a workspace creates the first account; others choose **Create your account**. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
 
-Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
+The first account in a workspace is an **admin**; admins can make others admin. Only admins see the Audit log. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
 
 This identifies who did what. It is not access control: anyone who can edit the SharePoint folder can edit the files. SharePoint folder permissions decide who gets in, and SharePoint's version history and Microsoft Purview audit are the tamper-proof records.
 

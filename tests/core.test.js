@@ -201,3 +201,11 @@ test('billingVsRevenue compares billed share with recognized share', () => {
   assert.equal(v.unearned, 30);
   assert.equal(C.billingVsRevenue([], []).variance, null);
 });
+
+test('the earliest account becomes admin when none is marked', () => {
+  const base = { salt: 'ab'.repeat(16), hash: 'cd'.repeat(32) };
+  const u = C.normalizeUsers([{ ...base, email: 'b@co.com', created: '2026-12-02' }, { ...base, email: 'a@co.com', created: '2026-12-01' }]);
+  assert.deepEqual(u.map((x) => x.admin), [false, true]);
+  const v = C.normalizeUsers([{ ...base, email: 'b@co.com', created: '2026-12-02', admin: true }, { ...base, email: 'a@co.com', created: '2026-12-01' }]);
+  assert.deepEqual(v.map((x) => x.admin), [true, false]);
+});

@@ -156,6 +156,7 @@
   const wsKey = () => 'dd-me-' + (S.wsId || 'local');
   const findUser = (email) => (S.users || []).find((u) => u.email === String(email || '').trim().toLowerCase());
   const byName = () => (me ? me.name : '');
+  const isAdmin = () => !!(me && (findUser(me.email) || {}).admin);
   const hex = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
   async function pinHash(pin, saltHex, iter) {
     const salt = new Uint8Array(saltHex.match(/../g).map((h) => parseInt(h, 16)));
@@ -302,6 +303,16 @@
   /* ---------- editable tables ---------- */
 
   const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
+  /** Status-like columns render as filled colour blocks. */
+  const ST_KEYS = new Set(['status', 'severity', 'urgency', 'prob', 'impact', 'health', 'side', 'kind', 'reason', 'area']);
+  const ST_COLORS = {
+    green: ['Done', 'Complete', 'Paid', 'Invoiced', 'Recognized', 'Closed', 'On track', 'Green', 'Internal'],
+    orange: ['In progress', 'Mitigating', 'Ready to bill', 'Amber', 'Medium'],
+    red: ['At risk', 'Delayed', 'Slipped', 'Red', 'Critical', 'High'],
+    blue: ['Open', 'Low', 'Milestone', 'Customer dependency'],
+    purple: ['Customer', 'Billing', 'Revenue', 'Scope change', 'Decision'],
+  };
+  const stColor = (v) => Object.keys(ST_COLORS).find((c) => ST_COLORS[c].includes(v)) || 'grey';
 
   const SCHEMA = {
     milestones: [
@@ -391,6 +402,7 @@
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
       const opts = c.o.includes(v) ? c.o : [v, ...c.o].filter((x) => x !== '');
+      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
       return `<select ${a}>${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     }
     const type = c.t === 'num' ? 'number' : c.t || 'text';
@@ -402,6 +414,7 @@
     if (v === '' || v == null) return '–';
     if (c.t === 'num') return esc(money(v));
     if (c.t === 'date') return esc(fmtDate(v));
+    if (c.o && ST_KEYS.has(c.k)) return pill('st-' + stColor(v), v);
     return esc(v);
   }
 
@@ -428,9 +441,9 @@
         ? `<tr class="hist"><td colspan="${span}"><ul class="hlist">${h.slice().reverse().map((x) => `<li><span class="sub">${esc(fmtAt(x.at))}</span> <b>${esc(x.what || '')}</b>`
           + `${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? ` <span class="sub">· ${esc(x.note)}</span>` : ''}${x.by ? ` <span class="sub">· by ${esc(x.by)}</span>` : ''}</li>`).join('') || '<li class="sub">No changes recorded.</li>'}</ul></td></tr>`
         : '';
-      return `<tr><td data-l="Area">${inputCell('delays', d, col('kind'))}</td><td data-l="What slipped">${inputCell('delays', d, col('item'))}</td>`
+      return `<tr><td data-l="Area" class="stc">${inputCell('delays', d, col('kind'))}</td><td data-l="What slipped">${inputCell('delays', d, col('item'))}</td>`
         + `<td data-l="Original forecast">${inputCell('delays', d, col('from'))}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}</td>`
-        + `<td data-l="Root cause">${inputCell('delays', d, col('reason'))}</td><td data-l="Detail">${inputCell('delays', d, col('detail'))}</td>`
+        + `<td data-l="Root cause" class="stc">${inputCell('delays', d, col('reason'))}</td><td data-l="Detail">${inputCell('delays', d, col('detail'))}</td>`
         + `<td data-l="Value at risk">${inputCell('delays', d, col('impact'))}</td><td data-l="Owner">${inputCell('delays', d, col('owner'))}</td>`
         + `<td data-l="Recovery action">${inputCell('delays', d, col('recovery'))}</td><td data-l="Logged">${esc(fmtDate(d.logged))}</td>`
         + `<td data-l=""><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide' : 'History'} (${h.length})</button> `
@@ -504,7 +517,7 @@
     const rows = S[e].filter((r) => r.pid === pid);
     const cols = SCHEMA[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
-    const num = (c) => (ro && c.t === 'num' ? ' class="n"' : '');
+    const num = (c) => (ro && c.t === 'num' ? ' class="n"' : !ro && c.o && ST_KEYS.has(c.k) ? ' class="stc"' : '');
     const head = cols.map((c) => `<th${num(c)}>${esc(c.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Actions</span></th>');
     const body = rows.map((r) => `<tr>${cols.map((c) => `<td data-l="${esc(c.l)}"${num(c)}>${c.c ? c.c(r) : ro ? readOnlyCell(r, c) : inputCell(e, r, c)}</td>`).join('')}`
       + (ro ? '' : `<td data-l=""><button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}" aria-label="Delete row">Delete</button></td>`) + '</tr>').join('')
@@ -581,14 +594,18 @@
       const n = k === 'All' ? S.projects.length : S.projects.filter((p) => p.ptype === k).length;
       return `<button role="tab" aria-selected="${k === ptype}" class="tab${k === ptype ? ' on' : ''}" data-pt="${esc(k)}">${esc(k)} <span>${n}</span></button>`;
     }).join('');
-    const rows = shown.map((p) => {
+    const slug = (t) => String(t || 'none').replace(/[^A-Za-z]/g, '') || 'none';
+    const rowFor = (p) => {
       const s = stats(p.id);
-      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
+      return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}"><b>${esc(p.name)}</b></a><br><span class="sub">${esc(p.customer)}${p.oracle ? ' · ' + esc(p.oracle) : ''}</span></td>`
         + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="Manager">${esc(p.dm)}</td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td>`
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td>`
         + `<td class="n" data-l="Billed vs revenue">${(() => { const v = bvrFor(p.id); return v.variance == null ? '–' : `${pct(v.billPct)} / ${pct(v.revPct)} ${bvrPill(v)}`; })()}</td></tr>`;
-    }).join('');
+    };
+    // Grouped by project type, each group with its own colour.
+    const groups = [...O.projectType, ''].map((t) => [t, shown.filter((p) => (O.projectType.includes(p.ptype) ? p.ptype : '') === t)]).filter(([, ps]) => ps.length);
+    const rows = groups.map(([t, ps]) => `<tr class="grp g-${slug(t)}"><td colspan="9">${esc(t || 'No type')}<span>${plural(ps.length, 'project')}</span></td></tr>` + ps.map(rowFor).join('')).join('');
     return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
       + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div>${figs(st)}`
       + bvrPanel(null)
@@ -970,16 +987,18 @@
       + `<td data-l="Action">${pill(/fail|removed|deleted/i.test(e.action) ? 'p-bad' : /sign/i.test(e.action) ? 'p-ok' : 'p-amb', e.action)}</td><td data-l="Project">${esc(e.project || '–')}</td><td data-l="Detail">${esc(e.detail)}</td></tr>`).join('')
       || `<tr><td class="empty" colspan="5">${auditCache ? 'No entries match.' : 'Loading…'}</td></tr>`;
     const lastIn = (email) => { const e = all.find((x) => x.user === email && x.action === 'Signed in'); return e ? when(e.at) : '–'; };
-    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
-      + `<td data-l="">${me && u.email === me.email ? '<span class="sub">You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</td></tr>`).join('');
+    const admins = (S.users || []).filter((u) => u.admin).length;
+    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
+      + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="sub">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
+      + `${me && u.email === me.email ? '<span class="sub">You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
     return `<div class="head"><div><h1>Audit log</h1><p class="sub">Every sign-in and change, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
       + `<section class="pnl"><div class="up auditf"><label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
       + `<label style="flex:1 1 16em">Search <input id="af-text" type="search" value="${esc(f.text)}" placeholder="Project, field, value…"></label></div>`
       + `<p class="sub">${rows.length > shown.length ? `Showing the newest 500 of ${rows.length} entries. Download CSV for all of them.` : plural(rows.length, 'entry', 'entries')}</p>`
       + `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Project</th><th>Detail</th></tr></thead><tbody>${table}</tbody></table></div></section>`
-      + `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Removing an account signs that person out. They can create a new one, for example to reset a forgotten PIN.</p>`
-      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
+      + `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Only admins see this page. Removing an account signs that person out; they can create a new one, for example to reset a forgotten PIN. There is always at least one admin.</p>`
+      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
   }
 
   function render() {
@@ -991,9 +1010,13 @@
       sumOpt.pid = Number(h.slice(8)) || 'all'; h = 'summary';
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
+    if (h === 'audit' && !isAdmin()) h = 'portfolio'; // the audit log is for admins only
     if (!p && !['reminders', 'delays', 'audit', 'summary', 'search'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''}>${l}</a>`;
-    nav.innerHTML = navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary') + navLink('audit', 'Audit log')
+    const health = { Green: 'var(--s-green)', Amber: 'var(--s-orange)', Red: 'var(--s-red)' };
+    nav.innerHTML = '<div class="navh">Views</div>' + navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary') + (isAdmin() ? navLink('audit', 'Audit log') : '')
+      + `<div class="navh">Projects</div>`
+      + S.projects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''}><i class="hd" style="background:${health[x.health] || health.Green}"></i>${esc(x.name)}</a>`).join('')
       + `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${S.projects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
     else if (h === 'summary') app.innerHTML = summaryView();
@@ -1460,7 +1483,7 @@
     const bar = document.getElementById('wsbar');
     if (!bar) return;
     hdrBar(bar);
-    if (me) bar.insertAdjacentHTML('beforeend', ` · Signed in as <b>${esc(me.name)}</b> <button class="hb" id="signout">Sign out</button>`);
+    if (me) bar.insertAdjacentHTML('beforeend', `<br>Signed in as <b>${esc(me.name)}</b>${isAdmin() ? ' (admin)' : ''} <button class="hb" id="signout">Sign out</button>`);
   }
   function hdrBar(bar) {
     if (WS) {
@@ -1555,12 +1578,12 @@
       if (pin !== v('au-pin2')) return fail('The two PINs don’t match.');
       if (findUser(email)) { authMode = 'signin'; return fail('There is already an account for that email. Sign in instead.'); }
       const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 150000;
-      const u = { email, name, salt, iter, hash: await pinHash(pin, salt, iter), created: new Date().toISOString() };
+      const u = { email, name, salt, iter, hash: await pinHash(pin, salt, iter), created: new Date().toISOString(), admin: !(S.users || []).length };
       if (findUser(email)) return fail('There is already an account for that email.');
       S.users = (S.users || []).concat(u);
       setMe(u); authMsg = ''; failCount = 0;
       save();
-      audit('Account created', name + ' <' + email + '>');
+      audit('Account created', name + ' <' + email + '>' + (u.admin ? ' as admin' : ''));
       audit('Signed in', '');
       rerender(); return;
     }
@@ -1614,11 +1637,18 @@
       });
       return;
     }
+    if (d.role) {
+      if (!isAdmin()) return;
+      const u = findUser(d.role);
+      if (!u || (u.admin && S.users.filter((x) => x.admin).length < 2)) return;
+      u.admin = !u.admin;
+      save(); audit(u.admin ? 'Admin granted' : 'Admin removed', u.name + ' <' + u.email + '>'); rerender(); return;
+    }
     if (d.rmuser) {
-      if (!confirmed(el, 'Click again to remove')) return;
+      if (!isAdmin() || !confirmed(el, 'Click again to remove')) return;
       const u = findUser(d.rmuser);
       if (!u || (me && u.email === me.email)) return;
-      S.users = S.users.filter((x) => x !== u);
+      S.users = C.normalizeUsers(S.users.filter((x) => x !== u));
       save(); audit('Account removed', u.name + ' <' + u.email + '>'); rerender(); return;
     }
     if (d.smode) { srch.mode = d.smode; rerender(); return; }

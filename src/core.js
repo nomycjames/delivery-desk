@@ -500,7 +500,11 @@
       if (!email || seen.has(email) || !/^[0-9a-f]{32,128}$/.test(String(u.hash)) || !/^[0-9a-f]{16,64}$/.test(String(u.salt))) continue;
       seen.add(email);
       out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
-        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || '') });
+        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
+    }
+    // There is always at least one admin: if none is marked, the earliest account is.
+    if (out.length && !out.some((u) => u.admin)) {
+      out.slice().sort((a, b) => (a.created || '~').localeCompare(b.created || '~'))[0].admin = true;
     }
     return out;
   }
