@@ -63,7 +63,8 @@
       [4, 'Lakeside Retail POS upgrade', 'Lakeside Retail', 'A. Patel', 'Green', 420000, 'CC/Manual', 'S. Kumar', 'T. Nakamura', ['Delivery', 'Logistics', 'Store operations']],
     ].map(([id, name, customer, dm, health, value, ptype, pm, rvp, groups]) => ({
       id, name, customer, dm, health, value, ptype, dmEmail: mail(dm), pm, pmEmail: mail(pm), rvp, rvpEmail: mail(rvp), groups,
-      systems: id === 3 ? ['Lab', 'Production'] : ['Lab', 'Staging', 'Production'], po: 'PO-' + (45000 + id * 113), invTo: 'billing@company.com', invCc: '',
+      systems: id === 1 ? [{ name: 'Lab 1', type: 'Lab' }, { name: 'Lab 2', type: 'Lab' }, { name: 'Staging', type: 'Staging' }, { name: 'Prod-East', type: 'Production' }, { name: 'Prod-West', type: 'Production' }]
+        : id === 3 ? [{ name: 'Lab', type: 'Lab' }, { name: 'Production', type: 'Production' }] : C.DEFAULT_SYSTEMS.map((x) => Object.assign({}, x)), po: 'PO-' + (45000 + id * 113), invTo: 'billing@company.com', invCc: '',
       healthLog: HL[id].map(([h, note, n], k, a) => ({ at: at(n, 9 + k), health: h, from: k ? a[k - 1][0] : '', note, by: dm })),
       start: t(-120), end: t(150), stake: 'finance@company.com; sponsor@company.com',
       oracle: 'PRJ-' + (24010 + id * 37), dyn: 'OPP-' + (88120 + id * 211), funding: Math.round(value * 0.92),
@@ -150,19 +151,21 @@
   /** Sample activities, upgrades and handover checklists, numbered from `i`. */
   function sampleOps(i, dm) {
     const AC = [
-      [1, 'Install ERP integration adapters', 'Lab', 'Installation', -14, -10, 'Done', 'Shared with customer'],
-      [1, 'Configure finance interfaces', 'Lab', 'Configuration', -8, 2, 'In progress', 'Shared with customer'],
-      [1, 'End-to-end UAT run 1', 'Staging', 'Testing', 3, 12, 'Planned', 'Shared with customer'],
-      [1, 'Production cutover rehearsal', 'Production', 'Migration', 40, 42, 'Planned', 'Internal only'],
-      [2, 'Load sample CRM data into lab', 'Lab', 'Migration', -20, -6, 'Done', 'Internal only'],
-      [2, 'Apply security patch to CRM core', 'Lab', 'Upgrade', -5, -2, 'In progress', 'Shared with customer'],
-      [2, 'Performance test with 3 extra sources', 'Staging', 'Testing', 6, 15, 'Planned', 'Internal only'],
-      [3, 'Provision data lake workspace', 'Production', 'Installation', -30, -25, 'Done', 'Shared with customer'],
-      [4, 'Pilot store POS image refresh', 'Lab', 'Upgrade', -3, 1, 'In progress', 'Shared with customer'],
-    ].map(([pid, title, system, type, a, b, status, share]) => ({ id: i++, pid, title, system, type, owner: dm(pid), start: t(a), end: t(b), status, notes: '', share }));
+      [1, 'Install ERP integration adapters', 'Lab 1', 'Integration adapter', 'Installation', -14, -10, 'Done', 'Shared with customer'],
+      [1, 'Configure finance interfaces', 'Lab 1', 'Finance connector', 'Configuration', -8, 2, 'In progress', 'Shared with customer'],
+      [1, 'Regression run on adapter 4.2.1', 'Lab 2', 'Integration adapter', 'Testing', -2, 4, 'In progress', 'Internal only'],
+      [1, 'End-to-end UAT run 1', 'Staging', '', 'Testing', 3, 12, 'Planned', 'Shared with customer'],
+      [1, 'Production cutover rehearsal', 'Prod-East', 'Integration adapter', 'Migration', 40, 42, 'Planned', 'Internal only'],
+      [1, 'Install adapters in the West region', 'Prod-West', 'Integration adapter', 'Installation', 45, 47, 'Planned', 'Internal only'],
+      [2, 'Load sample CRM data into lab', 'Lab', 'CRM core', 'Migration', -20, -6, 'Done', 'Internal only'],
+      [2, 'Apply security patch to CRM core', 'Lab', 'CRM core', 'Upgrade', -5, -2, 'In progress', 'Shared with customer'],
+      [2, 'Performance test with 3 extra sources', 'Staging', 'CRM core', 'Testing', 6, 15, 'Planned', 'Internal only'],
+      [3, 'Provision data lake workspace', 'Production', 'Data lake runtime', 'Installation', -30, -25, 'Done', 'Shared with customer'],
+      [4, 'Pilot store POS image refresh', 'Lab', 'POS image', 'Upgrade', -3, 1, 'In progress', 'Shared with customer'],
+    ].map(([pid, title, system, component, type, a, b, status, share]) => ({ id: i++, pid, title, system, component, type, owner: dm(pid), start: t(a), end: t(b), status, notes: '', share }));
     const UP = [
-      [1, 'Integration adapter', 'Lab', '', '4.1.0', -60], [1, 'Integration adapter', 'Lab', '4.1.0', '4.2.1', -12], [1, 'Integration adapter', 'Production', '', '4.1.0', -55],
-      [1, 'Finance connector', 'Lab', '', '2.0.3', -30], [1, 'Finance connector', 'Lab', '2.0.3', '2.1.0', -3],
+      [1, 'Integration adapter', 'Lab 1', '', '4.1.0', -60], [1, 'Integration adapter', 'Lab 1', '4.1.0', '4.2.1', -12], [1, 'Integration adapter', 'Lab 2', '', '4.2.1', -4],
+      [1, 'Integration adapter', 'Prod-East', '', '4.1.0', -55], [1, 'Finance connector', 'Lab 1', '', '2.0.3', -30], [1, 'Finance connector', 'Lab 1', '2.0.3', '2.1.0', -3],
       [2, 'CRM core', 'Lab', '', '11.4', -40], [2, 'CRM core', 'Lab', '11.4', '11.5 SP1', -2], [2, 'CRM core', 'Production', '', '11.4', -35],
       [3, 'Data lake runtime', 'Production', '', '3.3', -25], [4, 'POS image', 'Lab', '', '2026.09', -50], [4, 'POS image', 'Lab', '2026.09', '2026.11', -1],
     ].map(([pid, component, system, fromVer, version, d]) => ({ id: i++, pid, component, system, fromVer, version, date: t(d), by: dm(pid), notes: '' }));
@@ -472,7 +475,7 @@
     ],
   };
   SCHEMA.activities = [
-    { k: 'title', l: 'Activity' }, { k: 'system', l: 'System', o: (r) => systemOptions(r.pid, r.system) }, { k: 'type', l: 'Type', o: O.activityType },
+    { k: 'title', l: 'Activity' }, { k: 'system', l: 'System', o: (r) => systemOptions(r.pid, r.system) }, { k: 'component', l: 'Component', list: 'complist' }, { k: 'type', l: 'Type', o: O.activityType },
     { k: 'owner', l: 'Owner' }, { k: 'start', l: 'Start', t: 'date' }, { k: 'end', l: 'End', t: 'date' }, { k: 'status', l: 'Status', o: O.activityStatus },
     { k: 'notes', l: 'Notes' }, { k: 'share', l: 'Customer view', o: O.share },
   ];
@@ -484,7 +487,12 @@
     { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'notes', l: 'Notes' },
   ];
   /** Systems (Lab, Production…) are defined per project, under Details & setup. */
-  const systemOptions = (pid, cur) => { const l = ((proj(pid) || {}).systems || []).slice(); if (cur && !l.includes(cur)) l.unshift(cur); return l.length ? l : ['']; };
+  const sysNames = (pid) => ((proj(pid) || {}).systems || []).map((x) => x.name);
+  const sysType = (pid, name) => { const x = ((proj(pid) || {}).systems || []).find((s) => s.name === name); return x ? x.type : ''; };
+  const sysLabel = (pid, name) => { const ty = sysType(pid, name); return name ? name + (ty && ty !== name ? ` (${ty})` : '') : ''; };
+  const systemOptions = (pid, cur) => { const l = sysNames(pid); if (cur && !l.includes(cur)) l.unshift(cur); return l.length ? l : ['']; };
+  /** Components named in this project's upgrades and activities, offered while typing. */
+  const compList = (pid) => `<datalist id="complist">${[...new Set(S.upgrades.concat(S.activities).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
   const hoOpen = (h) => h.status !== 'Done' && h.status !== 'Not applicable';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
@@ -507,7 +515,7 @@
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
       history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
-  BLANK.activities = () => ({ title: 'New activity', system: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
+  BLANK.activities = () => ({ title: 'New activity', system: '', component: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
   BLANK.upgrades = () => ({ component: '', system: '', fromVer: '', version: '', date: today, by: byName(), notes: '' });
   BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), notes: '' });
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder',
@@ -607,7 +615,7 @@
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
     ],
     activities: [
-      { l: 'Activity', cls: 'wide', h: (r) => tt(r.title, r.notes) + shareTag(r) }, { l: 'Status', st: 1 }, { l: 'Type', h: (r) => tx(r.type) },
+      { l: 'Activity', cls: 'wide', h: (r) => tt(r.title, r.notes) + shareTag(r) }, { l: 'Status', st: 1 }, { l: 'Component', h: (r) => (r.component ? esc(r.component) : '<span class="cs-i">–</span>') }, { l: 'Type', h: (r) => tx(r.type) },
       { l: 'Owner', h: (r) => person(r.owner) }, { l: 'Start', cls: 'nw', h: (r) => fd(r.start) },
       { l: 'End', cls: 'nw', h: (r) => fd(r.end) + (actLateOps(r) ? ' ' + pill('p-bad', daysBetween(r.end, today) + 'd late') : '') },
     ],
@@ -634,7 +642,7 @@
     risks: { of: (r) => r.status || 'Open', order: () => O.riskStatus, late: (r) => r.status !== 'Closed' && r.impact === 'High', lateWord: 'high impact', unit: 'risk' },
     billing: { of: (r) => (C.isOpenBilling(r) ? 'To bill' : 'Invoiced and paid'), order: () => ['To bill', 'Invoiced and paid'], late: (r) => billSlip(r) > 0 || billLate(r), lateWord: 'slipped', unit: 'milestone' },
     delays: { of: (r) => r.kind || 'Other', order: () => O.delayArea, unit: 'delay' },
-    activities: { of: (r) => r.system || 'No system', order: (pid) => ((proj(pid) || {}).systems || []).concat('No system'), done: (r) => r.status === 'Done' || r.status === 'Cancelled', late: actLateOps, unit: 'activity' },
+    activities: { of: (r) => r.system || 'No system', label: (n, pid) => sysType(pid, n), order: (pid) => sysNames(pid).concat('No system'), done: (r) => r.status === 'Done' || r.status === 'Cancelled', late: actLateOps, unit: 'activity' },
   };
   /** Group rows and render them with header rows. rowHtml(r) returns one or more <tr>. */
   function grouped(coll, pid, rows, rowHtml, span) {
@@ -648,7 +656,7 @@
       const rs = rows.filter((r) => g.of(r) === n), key = `${coll}|${pid}|${n}`, open = !folded.has(key);
       const done = g.done ? rs.filter(g.done).length : null, late = g.late ? rs.filter(g.late).length : 0;
       const count = done == null ? plural(rs.length, g.unit) : `${done} of ${rs.length} done`;
-      return `<tr class="gh"><td colspan="${span}"><button class="ghb" data-fold="${esc(key)}" aria-expanded="${open}"><i class="chev" aria-hidden="true"></i>${esc(n)} <span class="ghn">${count}</span>${late ? pill('p-bad', late + ' ' + (g.lateWord || 'overdue')) : ''}</button></td></tr>`
+      return `<tr class="gh"><td colspan="${span}"><button class="ghb" data-fold="${esc(key)}" aria-expanded="${open}"><i class="chev" aria-hidden="true"></i>${esc(n)}${g.label && g.label(n, pid) && g.label(n, pid) !== n ? ` <span class="gtype">${esc(g.label(n, pid))}</span>` : ''} <span class="ghn">${count}</span>${late ? pill('p-bad', late + ' ' + (g.lateWord || 'overdue')) : ''}</button></td></tr>`
         + (open ? rs.map(rowHtml).join('') : '');
     }).join('');
   }
@@ -723,7 +731,8 @@
         + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
     }
     if (e === 'contacts') extra = `<div class="df full"><label>Local time now</label><div class="dval">${esc(localTime(r.tz))}</div></div>${tzList()}`;
-    if (e === 'upgrades') extra = `<datalist id="complist">${[...new Set(S.upgrades.filter((u) => u.pid === r.pid && u.component).map((u) => u.component))].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`
+    if (e === 'activities') extra = compList(r.pid) + (r.system ? `<div class="df full"><label>System type</label><div class="dval">${esc(sysType(r.pid, r.system) || 'Not in this project\u2019s systems list')}</div></div>` : '');
+    if (e === 'upgrades') extra = compList(r.pid)
       + `<div class="df full"><label>Upgrade history of this component</label>${upgradeHist(r.pid, r.component, r.system, r.id)}</div>`;
     return `<div class="scrim" data-drclose="1"></div><aside class="drawer" id="drawer" role="dialog" aria-labelledby="drh-title">`
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
@@ -763,6 +772,7 @@
       if (coll === 'delays') o['Delay (days)'] = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : '';
       if (coll === 'delays') o.Logged = exportVal({ t: 'date' }, r.logged);
       if (coll === 'contacts') o['Local time now'] = localTime(r.tz);
+      if (coll === 'activities' || coll === 'upgrades') o['Environment type'] = sysType(r.pid, r.system);
       if (coll === 'activities') o['Days late'] = actLateOps(r) ? daysBetween(r.end, today) : '';
       return o;
     });
@@ -1185,7 +1195,7 @@
         + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
     } else if (tab === 'ops') {
       body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${exportMenu('activities', p.id)}</div></div>`
-        + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each system, grouped by system. The systems for this project (${esc((p.systems || []).join(', ') || 'none yet')}) are set under Details &amp; setup.</p>`)
+        + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each environment, grouped by environment. This project's environments (${esc((p.systems || []).map((x) => sysLabel(p.id, x.name)).join(', ') || 'none yet')}) are set under Details &amp; setup.</p><p class="lowp" style="margin:-6px 0 10px"><button class="tl" data-ptab="people" data-pid="${esc(p.id)}" data-go-sys="1">Edit environments</button></p>`)
         + `${editTable('activities', p.id)}</section>`
         + (cust ? '' : upgradesPanel(p));
     } else if (tab === 'handover') {
@@ -1200,8 +1210,7 @@
         + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-health="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
         + `<section class="pnl" id="s-groups"><h2>Responsible groups</h2><p class="cs" style="margin:0 0 10px">The teams an action item can be assigned to on this project, one per line, for example RAN integration, Core, Customer IT. Action items pick from this list.</p>`
         + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
-        + `<section class="pnl" id="s-systems"><h2>Systems</h2><p class="cs" style="margin:0 0 10px">The environments this project works on, one per line, for example Lab, Staging, Production, DR. Activities and upgrades pick from this list.</p>`
-        + `<textarea id="pf-systems" data-e="projects" data-id="${esc(p.id)}" data-k="systems" rows="4" aria-label="Systems, one per line">${esc((p.systems || []).join('\n'))}</textarea></section>`
+        + sysEditor(p)
         + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
         + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div></section>`
         + contacts
@@ -1939,6 +1948,37 @@
       + (crit ? `<button id="hm-ok" data-pid="${esc(p.id)}">No change needed</button><button class="x" id="hm-later">Ask me later</button>` : '<button class="x" data-hmclose="1">Cancel</button>')
       + `</div></div>`;
   }
+  /* ---------- environments (systems) ---------- */
+  /** Named environments with a type, e.g. Lab 1 (Lab), Prod-East (Production). Activities and upgrades pick from them. */
+  function sysEditor(p) {
+    const used = (n) => S.activities.concat(S.upgrades).filter((r) => r.pid === p.id && r.system === n).length;
+    const rows = (p.systems || []).map((x, i) => `<tr><td data-l="Name"><input id="sys-name-${i}" data-sysname="${i}" data-pid="${esc(p.id)}" value="${esc(x.name)}" aria-label="Environment name"></td>`
+      + `<td data-l="Type"><select id="sys-type-${i}" data-systype="${i}" data-pid="${esc(p.id)}" aria-label="Environment type">${C.SYSTEM_TYPES.map((t) => `<option${t === x.type ? ' selected' : ''}>${t}</option>`).join('')}</select></td>`
+      + `<td data-l="Used by" class="n">${used(x.name) || '–'}</td><td data-l=""><button class="ic" data-sysdel="${i}" data-pid="${esc(p.id)}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`).join('')
+      || '<tr><td class="empty" colspan="4">No environments yet.</td></tr>';
+    return `<section class="pnl" id="s-systems"><h2>Environments</h2><p class="cs" style="margin:0 0 10px">Name each environment this project works on and give it a type, for example Lab 1 and Lab 2 (Lab), Pre-prod (Staging), Prod-East and Prod-West (Production). Activities and upgrades pick from this list; renaming one updates them too.</p>`
+      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Type</th><th class="n">Used by</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + `<p><button data-sysadd="${esc(p.id)}">+ Add environment</button></p></section>`;
+  }
+  function sysChange(el) {
+    const p = proj(el.dataset.pid), i = Number(el.dataset.sysname != null ? el.dataset.sysname : el.dataset.systype);
+    if (!p || !p.systems[i]) return;
+    const x = p.systems[i];
+    if (el.dataset.systype != null) {
+      if (x.type !== el.value) { audit('Changed', `Environment “${x.name}”: type ${x.type} → ${el.value}`, p.id); x.type = el.value; }
+    } else {
+      const name = el.value.trim();
+      if (!name || name === x.name) { el.value = x.name; return; }
+      if (p.systems.some((o, k) => k !== i && lc(o.name) === lc(name))) { say(`There is already an environment called ${name}.`); el.value = x.name; return; }
+      let n = 0;
+      for (const r of S.activities.concat(S.upgrades)) if (r.pid === p.id && r.system === x.name) { r.system = name; n++; }
+      audit('Changed', `Environment “${x.name}” renamed to “${name}”${n ? ` (${plural(n, 'row')} updated)` : ''}`, p.id);
+      for (const k of [...upgOpen]) if (k.startsWith(p.id + '|') && k.endsWith('|' + lc(x.name).trim())) upgOpen.delete(k);
+      x.name = name;
+    }
+    save(); queueRender();
+  }
+
   /* ---------- versions and upgrades ---------- */
   const upgOpen = new Set();   // "pid|component|system" whose history is expanded (this browser only)
   const upgKey = (pid, c, sys) => pid + '|' + lc(c).trim() + '|' + lc(sys).trim();
@@ -2459,6 +2499,7 @@
     if (el.id === 'ai-org' || el.id === 'ai-group') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-q' || el.id === 'hl-note' || el.id === 'hm-note' || /^inv-/.test(el.id)) return;
+    if (el.dataset.sysname != null || el.dataset.systype != null) { sysChange(el); return; }
     if (el.id === 'hl-val' || el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
@@ -2566,7 +2607,12 @@
     if (d.fold) { if (folded.has(d.fold)) folded.delete(d.fold); else folded.add(d.fold); saveFolded(); rerender(); return; }
     if (d.look) { setLook(d.look); rerender(); return; }
     if (d.edit) { openDrawer(d.edit, Number(d.id)); return; }
-    if (d.ptab) { projTab[d.pid] = d.ptab; drawer = null; rerender(); const t = document.querySelector(`[data-ptab="${d.ptab}"]`); if (t) t.focus(); return; }
+    if (d.ptab) {
+      projTab[d.pid] = d.ptab; drawer = null; rerender();
+      const sec = d.goSys && document.getElementById('s-systems');
+      if (sec) { sec.scrollIntoView({ block: 'start' }); const f = sec.querySelector('input'); if (f) f.focus({ preventScroll: true }); return; }
+      const t = document.querySelector(`[data-ptab="${d.ptab}"]`); if (t) t.focus(); return;
+    }
     if (el.id === 'wspick2') { window.showDirectoryPicker({ id: 'delivery-desk', mode: 'readwrite' }).then(openWS).catch((err) => { if (err.name !== 'AbortError') say('Could not open the folder: ' + err.message); }); return; }
     if (d.sc) { const s = document.getElementById(d.sc); if (s) { s.scrollIntoView({ behavior: 'smooth' }); s.setAttribute('tabindex', '-1'); s.focus({ preventScroll: true }); } return; }
     if (d.pt) { ptype = d.pt; rerender(); return; }
@@ -2638,6 +2684,21 @@
     if (el.id === 'inv-later') { invPostpone(d.pid); return; }
     if (el.id === 'inv-copy') { const m = invoiceEmail(S.billing.find((x) => x.id === Number(d.bid)) || {}); copyText(`To: ${m.to}${m.cc ? '\nCC: ' + m.cc : ''}\nSubject: ${m.subject}\n\n${m.body}`, 'Invoice email copied. Paste it into a new email.'); return; }
     if (el.id === 'ho-std') { addStdHandover(Number(d.pid)); return; }
+    if (d.sysadd) {
+      const p = proj(d.sysadd); if (!p) return;
+      let k = p.systems.length + 1, name = 'Environment ' + k;
+      while (p.systems.some((o) => lc(o.name) === lc(name))) name = 'Environment ' + ++k;
+      p.systems.push({ name, type: 'Lab' }); save(); audit('Added', `environment “${name}”`, p.id); rerender();
+      const f = document.getElementById('sys-name-' + (p.systems.length - 1)); if (f) { f.focus(); f.select(); }
+      return;
+    }
+    if (d.sysdel != null && d.sysdel !== '') {
+      const p = proj(d.pid), i = Number(d.sysdel), x = p && p.systems[i];
+      if (!x) return;
+      const n = S.activities.concat(S.upgrades).filter((r) => r.pid === p.id && r.system === x.name).length;
+      if (n && !confirmed(el, `Click again: ${plural(n, 'activity or upgrade', 'activities and upgrades')} still use ${x.name} and will keep the name`)) return;
+      p.systems.splice(i, 1); save(); audit('Deleted', `environment “${x.name}”`, p.id); rerender(); return;
+    }
     if (d.uph) { if (upgOpen.has(d.uph)) upgOpen.delete(d.uph); else upgOpen.add(d.uph); rerender(); return; }
     if (el.id === 'set-invreset') { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { invoiceSubject: C.DEFAULT_INVOICE_SUBJECT, invoiceBody: C.DEFAULT_INVOICE_BODY })); save(); audit('Changed', 'Settings: invoice template reset'); rerender(); return; }
     if (d.gohealth) {
@@ -2672,7 +2733,7 @@
       if (cust && 'share' in r) r.share = SHARED; // anything added in customer view is shared with that customer
       if ('owner' in r && !r.owner && d.add !== 'risks') r.owner = (proj(pid) || {}).dm || '';
       if ('ownerEmail' in r && !r.ownerEmail && d.add !== 'actions') r.ownerEmail = (proj(pid) || {}).dmEmail || '';
-      if ('system' in r && !r.system) r.system = d.sys || ((proj(pid) || {}).systems || [])[0] || '';
+      if ('system' in r && !r.system) r.system = d.sys || sysNames(pid)[0] || '';
       if (d.add === 'upgrades' && d.comp) { const cur = C.upgradeHistory(S.upgrades.filter((u) => u.pid === pid), d.comp, r.system)[0]; r.component = d.comp; r.fromVer = cur ? cur.version : ''; }
       if (d.add === 'handover' && 'owner' in r) r.owner = (proj(pid) || {}).dm || '';
       if (d.add === 'upgrades' && !r.by) r.by = (proj(pid) || {}).dm || '';

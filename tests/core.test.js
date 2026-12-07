@@ -318,7 +318,9 @@ test('settings and projects get invoicing, handover and systems defaults', () =>
   const s = C.normalizeState({ projects: [{ id: 1, name: 'P' }, { id: 2, name: 'Q', systems: 'Lab; DR' }],
     activities: [{ id: 3, pid: 1, status: 'in progress' }, { id: 4, pid: 9 }], handover: [{ id: 5, pid: 1, status: 'done' }] });
   assert.deepEqual(s.projects[0].systems, C.DEFAULT_SYSTEMS);
-  assert.deepEqual(s.projects[1].systems, ['Lab', 'DR']);
+  assert.deepEqual(s.projects[1].systems, [{ name: 'Lab', type: 'Lab' }, { name: 'DR', type: 'DR' }]);
+  assert.deepEqual(C.normalizeSystems(['Lab 2', 'Prod-East', { name: 'Customer UAT', type: 'Staging' }, 'lab 2', { name: 'X', type: 'Bogus' }]),
+    [{ name: 'Lab 2', type: 'Lab' }, { name: 'Prod-East', type: 'Production' }, { name: 'Customer UAT', type: 'Staging' }, { name: 'X', type: 'Other' }]);
   assert.equal(s.activities.length, 1);
   assert.equal(s.activities[0].status, 'In progress');
   assert.equal(s.handover[0].status, 'Done');
