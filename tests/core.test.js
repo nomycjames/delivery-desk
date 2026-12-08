@@ -325,3 +325,53 @@ test('settings and projects get invoicing, handover and systems defaults', () =>
   assert.equal(s.activities[0].status, 'In progress');
   assert.equal(s.handover[0].status, 'Done');
 });
+
+test('emailList and ownerList split several people', () => {
+  assert.equal(C.emailList('a@x.com; b@y.com, bad  a@x.com c@z.org'), 'a@x.com; b@y.com; c@z.org');
+  assert.deepEqual(C.ownerList('A. Patel; L. Grant, ,R. Chen'), ['A. Patel', 'L. Grant', 'R. Chen']);
+});
+
+test('older delay root causes move to the new list', () => {
+  const s = C.normalizeState({ projects: [{ id: 1, name: 'P' }], delays: [
+    { id: 2, pid: 1, reason: 'Customer dependency' }, { id: 3, pid: 1, reason: 'Internal resourcing' },
+    { id: 4, pid: 1, reason: 'Technical' }, { id: 5, pid: 1, reason: 'Requirement gap' }] });
+  assert.deepEqual(s.delays.map((d) => d.reason), ['Customer', 'Resourcing', 'Delayed delivery by R&D', 'Requirement gap']);
+});
+
+test('parsePlan reads milestones and phases from a Microsoft Project export', () => {
+  const row = (o) => Object.assign({ Name: '', Duration: '', Start: '', Finish: '', 'Baseline Finish': '', 'Actual Finish': '', '% Complete': '', Milestone: '', Summary: '', 'Outline Level': '' }, o);
+  const rows = [
+    row({ Name: 'Design', Summary: 'Yes', 'Outline Level': 1, Finish: '2027-01-31' }),
+    row({ Name: 'Write design', Duration: '10 days', Finish: '2027-01-20', Milestone: 'No', 'Outline Level': 2 }),
+    row({ Name: 'Design approved', Duration: '0 days', Finish: '2027-01-31', 'Baseline Finish': '2027-01-25', Milestone: 'Yes', 'Outline Level': 2, '% Complete': '0%' }),
+    row({ Name: 'Build', Summary: 'Yes', 'Outline Level': 1 }),
+    row({ Name: 'UAT done', Duration: '0 days', Finish: '2027-03-01', 'Actual Finish': '2027-03-02', Milestone: 'Yes', 'Outline Level': 2, '% Complete': '100%' }),
+  ];
+  const { milestones } = C.parsePlan(rows);
+  assert.deepEqual(milestones, [
+    { phase: 'Design', name: 'Design approved', planned: '2027-01-25', forecast: '2027-01-31', actual: '', status: 'Not started' },
+    { phase: 'Build', name: 'UAT done', planned: '2027-03-01', forecast: '2027-03-01', actual: '2027-03-02', status: 'Complete' },
+  ]);
+  assert.throws(() => C.parsePlan([{ Task: 'x' }]), /Name and Finish/);
+  const { updates, adds } = C.mergePlan([{ id: 1, name: 'design APPROVED', planned: '2027-01-25', forecast: '2027-01-28', actual: '', status: 'Not started', phase: 'Design' }], milestones);
+  assert.equal(adds.length, 1);
+  assert.deepEqual(updates[0].changes, { forecast: '2027-01-31' });
+});
+
+test('readMapped reads one project from a sheet in either layout', () => {
+  assert.deepEqual(['Jan-27', "Feb '27", 'March 2027', '2027-04', '05/2027', 'Total', 'Q1 FY27'].map((v) => C.monthOf(v)),
+    ['2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '', '']);
+  const wide = [['Finance forecast'], [], ['Project', 'Line', 'Jan-27', 'Feb-27', 'Total'], ['P-100', 'Billing', 100, '', 100], ['P-100', 'Revenue', '30', '40', 70], ['P-200', 'Revenue', 1, 2, 3]];
+  assert.equal(C.guessHeaderRow(wide), 2);
+  const w = C.readMapped(wide, { headerRow: 2, projCol: 'Project', projVal: 'p-100', layout: 'columns', labelCol: 'Line', billLabel: 'Billing', revLabel: 'Revenue' });
+  assert.equal(w.matched, 2);
+  assert.deepEqual(w.billing.map((b) => [b.name, b.amount, b.forecast]), [['Billing Jan 2027', 100, '2027-01-31']]);
+  assert.deepEqual(w.revenue, [{ period: '2027-01', forecast: 30, actual: '' }, { period: '2027-02', forecast: 40, actual: '' }]);
+  const long = [['Proj', 'Month', 'Bill fc', 'Billed', 'Rev fc', 'Rev act'], ['X', 'Jan-27', 10, 10, 5, 5], ['X', 'Feb-27', 20, '', 6, ''], ['X', 'Feb-27', 5, '', 1, ''], ['Y', 'Jan-27', 1, 1, 1, 1]];
+  const l = C.readMapped(long, { headerRow: 0, projCol: 'Proj', projVal: 'X', layout: 'rows', monthCol: 'Month', billF: 'Bill fc', billA: 'Billed', revF: 'Rev fc', revA: 'Rev act' });
+  assert.deepEqual(l.billing.map((b) => [b.amount, b.status]), [[10, 'Invoiced'], [25, 'Not started']]);
+  assert.deepEqual(l.revenue, [{ period: '2027-01', forecast: 5, actual: 5 }, { period: '2027-02', forecast: 7, actual: '' }]);
+  assert.throws(() => C.readMapped(long, { headerRow: 0, projCol: 'Proj', projVal: 'Z', layout: 'rows', monthCol: 'Month' }), /No rows/);
+  assert.equal(C.normalizeFinMap({ layout: 'x', headerRow: '3', sheet: 'S' }).layout, 'rows');
+  assert.equal(C.normalizeState({ projects: [{ id: 1, finMap: { sheet: 'S', headerRow: 2 } }] }).projects[0].finMap.headerRow, 2);
+});

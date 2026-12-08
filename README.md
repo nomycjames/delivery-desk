@@ -30,9 +30,19 @@ The workbook needs two sheets (see `samples/sample-project-financials.xlsx`):
 
 Dates can be real Excel dates, `YYYY-MM-DD` or `YYYY-MM` text. Amounts can use formats such as `$1,200`, `(5,000)` or `1.234,56`.
 
+### Any other layout: pick the columns
+
+A workbook without Billing and Revenue sheets, such as a finance team's forecast that covers many projects, is read through a **column mapping**. When such a file is linked, or with **Map columns**, a window lists the sheet's columns and you choose:
+
+- the sheet and its header row (title rows above the headers are fine),
+- the project column and this project's value in it (Oracle number, project name and so on, suggested from the project's details), or the whole sheet,
+- the layout: **one row per month** (a month column plus billing forecast, billing actual, revenue forecast and revenue actual columns, any of which can be left out), or **months across the columns** (month headers such as `Jan-27` or real dates, with an optional label column that says which rows are billing and which are revenue).
+
+A preview shows how many billing and revenue months will be read before anything changes. The mapping is saved on the project and reused every time the file is re-read; the next project's mapping starts from the last one, so only the project value changes. Billing becomes one billing line per month, due on the month's last day, and a month with an actual amount counts as invoiced. Revenue keeps the planned figures already in the tool and takes the forecast and actuals from the sheet. The file is read in the browser on the PC: its contents are never sent anywhere, and nobody has to share its headers.
+
 Billing milestones can also be uploaded once from Excel, for projects that have no linked workbook. The upload uses the sheet named Billing, or else the first sheet, with the same columns as above. A row whose milestone name matches an existing one updates only the columns the sheet has, and a later forecast date is logged in the delay tracker. New names are added, and rows not in the sheet are kept. Projects with a linked workbook take billing from that file instead.
 
-Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Urgency, Owner organization, Responsible group, Responsible resource, Resource email, Created, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes.
+Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes.
 
 ## Projects, people and health
 
@@ -44,7 +54,9 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 ## Action items
 
-Columns: action, type, severity, urgency, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **responsible resource** and email, created, due date, status, and **customer view** (Internal only, or Shared with customer).
+Columns: action, type, severity, priority, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **owner(s)** and their emails (several separated by `;`), **opened** date, due date, status, and **customer view** (Internal only, or Shared with customer).
+
+**Open items** above the register counts the open items by priority, by severity and by owner (an item with two owners counts for both). Select a count to list just those open items; select it again, or **Clear filters**, to show everything. The Owner filter and the Search page's Owner filter match any one of an item's owners.
 
 Owner organization and responsible group are separate columns. Above each project's register, filter by owner organization and by responsible group (or groups not set); the Search page filters every project's actions by both too. Exports follow the filters.
 
@@ -56,7 +68,7 @@ The **Activities & versions** tab of each project has two parts.
 
 - **Activity tracker:** the work on each environment (installation, configuration, testing, upgrades and so on), with the component it touches, type, owner, start, end and status. Rows are grouped by environment; each group header shows the environment type and how many are done and late. The Component field suggests components already used in the project's activities and upgrades. Activities can be marked **Shared with customer** and then show in customer view.
 - **Environments** are set per project under **Details & setup → Environments** (or **Edit environments** on this tab): each has a name and a type (Lab, Staging, Production, DR or Other), so a project can have several of a kind, for example Lab 1, Lab 2, Prod-East and Prod-West. Renaming an environment updates the activities and upgrades that use it. New projects start with Lab, Staging and Production. Excel exports of activities and upgrades include the environment type.
-- **Versions and upgrades:** the current version of each component on each environment, taken from its latest upgrade. **History** opens every upgrade of that component in place. **Log upgrade** records the next one, with the from-version filled in. **Full upgrade history** lists every upgrade, newest first. **Export** writes an Excel file with two sheets: Current versions and Upgrade history. Versions never show in customer view.
+- **Versions and upgrades:** the current version of each component on each environment, taken from its latest upgrade. **History** opens every upgrade of that component in place. **Log upgrade** records the next one. The from-version is always the version of the previous upgrade of the same component on the same environment, and it updates by itself when upgrades are added, re-dated or deleted. **Full upgrade history** lists every upgrade, newest first. **Export** writes an Excel file with two sheets: Current versions and Upgrade history. Versions never show in customer view.
 
 ## Invoicing
 
@@ -71,7 +83,7 @@ When an open billing milestone is due within the reminder window (7 days by defa
 
 ## Sales to operations handover
 
-The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. The checklist can be exported to Excel.
+The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. Each item has a **Completed** date, filled in with today when its status is set to Done (and editable). The checklist can be exported to Excel.
 
 ## Customer view
 
@@ -121,15 +133,25 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 ## Sign-in and audit log
 
-In a shared workspace everyone signs in with their work email and a PIN or password. The first person in a workspace creates the first account; others choose **Create your account**. Sample mode opens straight onto the example projects as a guest; **Sign in** at the bottom of the sidebar creates or uses an account there. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
+Everyone signs in with their work email and a PIN or password before any project detail is shown, in a shared workspace and in sample mode. The first person creates the first account; others choose **Create your account**. In sample mode the accounts are kept in the browser. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
 
 The first account in a workspace is an **admin**; admins can make others admin. Only admins see the Audit log. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
+
+**Deleting projects:** the person who created a project can delete it, and an admin can delete any project. Others see who can.
+
+**RVP list:** admins keep the list of RVP names and emails under **Settings → RVPs** (**Add the RVPs already on projects** fills it from existing projects). On a project, picking an RVP from the drop-down fills in the email. Renaming an RVP in the list updates every project that uses it.
 
 This identifies who did what. It is not access control: anyone who can edit the SharePoint folder can edit the files. SharePoint folder permissions decide who gets in, and SharePoint's version history and Microsoft Purview audit are the tamper-proof records.
 
 ## Delay tracker
 
 Moving an open milestone or billing forecast later logs a delay automatically. **+ Add delay** logs one by hand: the Logged date is today, you enter the original forecast, and the delay is calculated against the current forecast (today until you reset it). **Reset forecast** records a new date, or goes back to the original, and also moves the milestone or billing row the delay came from. Every change to an entry is kept in its history, shown with **History**.
+
+Root causes: Customer, Delayed delivery by R&D, Scope change, Third party, Resourcing, Requirement gap, Commercials / approvals (older entries are converted on load). **Reset original** changes the original forecast itself, for example after a re-baseline, with an optional reason that goes into the history. Above the tracker, filter by **Visible to the customer** and by root cause. The export menu has **Change history only**, an Excel file of every change to every delay shown.
+
+## Milestones from the project plan
+
+**Update from project plan** on the Delivery tab reads a Microsoft Project plan saved as Excel (File → Save As → Excel Workbook, keeping the default task fields; add the Milestone and Baseline Finish columns if your map leaves them out). Rows marked Milestone (or zero-duration tasks) become milestones, under the summary task above them as the phase. Planned is the baseline finish, forecast the finish, and actual the actual finish. Milestones match by name: changed dates and status are updated, a later forecast is logged in the delay tracker, new milestones are added, and milestones that are not in the plan are kept.
 
 ## Project layout
 
@@ -158,5 +180,6 @@ The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`
 - Reminder emails are previewed in the app but sent by a Power Automate flow that reads `delivery-desk-data.json`. Its action filter must use the statuses New and Work in progress.
 - Exports reach SharePoint through OneDrive sync, not a direct upload.
 - Edits are not merged: when two people save at the same moment, the second person redoes their edit.
+- Copilot is not used. Copilot in Excel can help tidy a sheet, but it cannot be called from this page, and the column mapping and plan import already read the files locally without sending them anywhere.
 
 SheetJS Community Edition is used under the Apache 2.0 licence.
