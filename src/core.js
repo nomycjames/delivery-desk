@@ -189,6 +189,7 @@
     activityType: ['Installation', 'Configuration', 'Integration', 'Testing', 'Upgrade', 'Migration', 'Maintenance', 'Support', 'Other'],
     activityStatus: ['Planned', 'In progress', 'Done', 'On hold', 'Cancelled'],
     handoverStatus: ['Not started', 'In progress', 'Done', 'Not applicable'],
+    subStatus: ['Open', 'In progress', 'Done', 'Cancelled'],
   };
   const SYSTEM_TYPES = ['Lab', 'Staging', 'Production', 'DR', 'Other'];
   const DEFAULT_SYSTEMS = [{ name: 'Lab', type: 'Lab' }, { name: 'Staging', type: 'Staging' }, { name: 'Production', type: 'Production' }];
@@ -305,6 +306,16 @@
     impact: ['impact', 'severity'],
     mitigation: ['mitigation', 'mitigationplan', 'response', 'plan'],
     owner: ['owner', 'riskowner', 'responsible'],
+    status: ['status', 'state'],
+    share: ['customerview', 'visibility', 'shared', 'sharewithcustomer', 'customervisible', 'customerfacing', 'share'],
+  };
+
+  /** Subtasks sheet: one row per subtask, naming its parent action item or risk by title. */
+  const SUB_HEADERS = {
+    parent: ['parent', 'parentaction', 'parentrisk', 'parentitem', 'subtaskof', 'action', 'actionitem', 'risk'],
+    title: ['subtask', 'subtasks', 'subtaskname', 'subtasktitle', 'task'],
+    owner: ['owner', 'owners', 'assignedto', 'assignee', 'responsible'],
+    due: ['due', 'duedate', 'targetdate', 'deadline'],
     status: ['status', 'state'],
     share: ['customerview', 'visibility', 'shared', 'sharewithcustomer', 'customervisible', 'customerfacing', 'share'],
   };
@@ -626,6 +637,67 @@
     return { items, map: m.map, unused: m.unused };
   }
 
+  /** Parse a Subtasks sheet. Returns {items: [{parent, title, owner, due, status, share}], map, unused}. */
+  function parseSubtasks(rows, opts) {
+    opts = opts || {};
+    const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
+    const m = mapRows(rows, SUB_HEADERS);
+    if (!m.fields.has('title')) throw new Error('The Subtasks sheet has no Subtask column');
+    if (!m.fields.has('parent')) throw new Error('The Subtasks sheet has no Parent column naming the action item or risk');
+    const str = (v) => String(v == null ? '' : v).trim();
+    const items = m.rows.filter((o) => str(o.title) && str(o.parent)).map((o) => ({
+      parent: str(o.parent),
+      title: str(o.title),
+      owner: str(o.owner),
+      due: toISODate(o.due, dateOpts),
+      status: pick(o.status, OPTIONS.subStatus, 'Open'),
+      share: pick(o.share, OPTIONS.share, opts.defaultShare || 'Internal only'),
+    }));
+    return { items, map: m.map, unused: m.unused };
+  }
+
+  /**
+   * Attach parsed subtasks to their parents, matched by title (case and spacing ignored). Parents are searched in
+   * order, so pass the rows just imported before the project's existing rows. Returns the subtasks with no parent.
+   */
+  function attachSubtasks(subs, parents) {
+    const by = new Map();
+    for (const p of parents) if (!by.has(norm(p.title))) by.set(norm(p.title), p);
+    const missed = [];
+    for (const s of subs) {
+      const p = by.get(norm(s.parent));
+      if (!p) { missed.push(s); continue; }
+      p.subs = normalizeSubs(p.subs);
+      p.subs.push(Object.assign({ id: nextSubId(p.subs) }, { title: s.title, owner: s.owner, due: s.due, status: s.status, share: s.share }));
+    }
+    return missed;
+  }
+
+  /* ---------- subtasks ----------
+   * Action items and risks can hold subtasks: r.subs = [{ id, title, owner, due, status, share }]. Ids are unique
+   * within their parent. Each subtask has its own customer view flag; in customer view a subtask shows only when it
+   * and its parent are both shared. */
+  const nextSubId = (subs) => (subs || []).reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
+  function normalizeSubs(list) {
+    const out = [], seen = new Set();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (!x || typeof x !== 'object') continue;
+      let id = Number(x.id);
+      if (!Number.isInteger(id) || id <= 0 || seen.has(id)) id = 0;
+      out.push({ id, title: String(x.title == null ? '' : x.title), owner: String(x.owner == null ? '' : x.owner),
+        due: isDate(x.due) ? x.due : '', status: OPTIONS.subStatus.includes(x.status) ? x.status : pick(x.status, OPTIONS.subStatus, 'Open'),
+        share: OPTIONS.share.includes(x.share) ? x.share : 'Internal only' });
+      if (id) seen.add(id);
+    }
+    for (const x of out) if (!x.id) { x.id = nextSubId(out); seen.add(x.id); }
+    return out;
+  }
+  const isOpenSub = (x) => x.status === 'Open' || x.status === 'In progress';
+  /** Subtasks that may be shown: all of them normally; in customer view only shared ones under a shared parent. */
+  const visibleSubs = (r, customerView) => (!r || !Array.isArray(r.subs) ? [] : !customerView ? r.subs : isShared(r) ? r.subs.filter(isShared) : []);
+  /** "2 of 3 done" counts; cancelled subtasks count as done. */
+  const subProgress = (subs) => ({ total: (subs || []).length, done: (subs || []).filter((x) => !isOpenSub(x)).length });
+
   /**
    * Compare old and new billing rows and return delay entries for forecasts that moved later.
    * Rows are matched by name and by occurrence, so two rows with the same name are compared in order.
@@ -870,6 +942,7 @@
       if (!OPTIONS.share.includes(a.share)) a.share = 'Internal only';
     }
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
+    for (const k of ['actions', 'risks']) for (const r of s[k]) r.subs = normalizeSubs(r.subs);
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (h.completed == null) h.completed = '';
@@ -966,6 +1039,7 @@
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,

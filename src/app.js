@@ -513,8 +513,8 @@
   const BLANK = {
     billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
-    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only' }),
-    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only' }),
+    actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
+    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only', subs: [] }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '' }),
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
@@ -605,7 +605,7 @@
       { l: 'Actual', n: 1, h: (r) => fm(r.actual) }, { l: 'Status', st: 1 }, { l: 'Gap', h: (r) => calcCol('revenue', 'Gap')(r) },
     ],
     actions: [
-      { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) },
+      { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) + subBadge(r) },
       { l: 'Status', st: 1 },
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
       { l: 'Owner organization', h: (r) => orgChip(r.org) },
@@ -615,7 +615,7 @@
       { l: 'Severity / priority', cls: 'nw', h: prio },
     ],
     risks: [
-      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) },
+      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) + subBadge(r) },
       { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => tx(r.owner) },
       { l: 'Prob. / impact', h: (r) => `<span class="pi">${lvl(r.prob)}<span class="cs-i">/</span>${lvl(r.impact)}</span>` },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
@@ -754,6 +754,7 @@
         + (resetOpen.has(r.id) ? resetForm(r) : `<button class="tl" data-rsopen="${esc(r.id)}">Reset forecast</button>`) + '</div>'
         + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
     }
+    if (SUB_COLLS.has(e)) extra = subEditor(e, r);
     if (e === 'contacts') extra = `<div class="df full"><label>Local time now</label><div class="dval">${esc(localTime(r.tz))}</div></div>${tzList()}`;
     if (e === 'activities') extra = compList(r.pid) + (r.system ? `<div class="df full"><label>System type</label><div class="dval">${esc(sysType(r.pid, r.system) || 'Not in this project\u2019s systems list')}</div></div>` : '');
     if (e === 'upgrades') extra = compList(r.pid)
@@ -793,6 +794,7 @@
       const o = { Project: (proj(r.pid) || {}).name || '' };
       for (const c of cols) o[c.l] = exportVal(c, r[c.k]);
       if (coll === 'actions') o['Days late'] = actLate(r) ? daysBetween(r.due, today) : '';
+      if (SUB_COLLS.has(coll)) { const pr = C.subProgress(subsOf(r)); o.Subtasks = pr.total ? `${pr.done} of ${pr.total} done` : ''; }
       if (coll === 'delays') o['Delay (days)'] = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : '';
       if (coll === 'delays') o.Logged = exportVal({ t: 'date' }, r.logged);
       if (coll === 'contacts') o['Local time now'] = localTime(r.tz);
@@ -834,6 +836,16 @@
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(cur, { cellDates: true }), 'Current versions');
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)))), { cellDates: true }), 'Upgrade history');
       } else XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
+      if (SUB_COLLS.has(coll) && !histOnly) {
+        // One row per subtask, naming its parent by title so the file can be imported again. Customer view: shared only.
+        const parentCol = coll === 'actions' ? 'Action' : 'Risk', subs = [];
+        for (const r of list) for (const x of subsOf(r)) {
+          const o = { Project: (proj(r.pid) || {}).name || '', [parentCol]: r.title || '', Subtask: x.title, Owner: x.owner, 'Due date': exportVal({ t: 'date' }, x.due), Status: x.status };
+          if (!cust) o['Customer view'] = x.share;
+          subs.push(o);
+        }
+        if (subs.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(subs, { cellDates: true }), 'Subtasks');
+      }
       if (coll === 'delays') {
         const hist = [];
         // Newest change first within each delay, with the delay's current dates alongside.
@@ -904,6 +916,69 @@
     return 'Forecast reset.';
   }
 
+  /* ---------- subtasks ----------
+   * Action items and risks hold subtasks (r.subs), each with its own customer view flag. Tables list them under
+   * their parent with an inline status; everything else is edited in the parent's drawer. In customer view only
+   * shared subtasks of shared parents show, and anything added there is shared. */
+  const SUB_COLLS = new Set(['actions', 'risks']);
+  const subsOf = (r) => C.visibleSubs(r, !!cust);
+  const subLate = (x) => C.isOpenSub(x) && C.isDate(x.due) && x.due < today;
+  /** Small "1 of 3 subtasks done" note for the parent row. */
+  function subBadge(r) {
+    const list = subsOf(r);
+    if (!list.length) return '';
+    const pr = C.subProgress(list);
+    return ` <span class="subn" title="Subtasks done">${pr.done}/${pr.total} subtask${pr.total === 1 ? '' : 's'}</span>`;
+  }
+  const subStatusSel = (e, r, x, attrs) => `<select class="st st-${stColor(x.status)}" data-sube="${esc(e)}" data-subp="${esc(r.id)}" data-subid="${esc(x.id)}" data-subk="status" aria-label="Status of subtask ${esc(x.title || 'untitled')}"${attrs || ''}>${O.subStatus.map((o) => `<option${o === x.status ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+  /** Rows under a parent in the register table. */
+  function subRows(e, r, span, pick) {
+    return subsOf(r).map((x) => `<tr class="subr click" data-edit="${esc(e)}" data-id="${esc(r.id)}">${pick ? '<td class="selc"></td>' : ''}<td colspan="${span - (pick ? 1 : 0)}" data-l="Subtask"><div class="subl">`
+      + `<span class="subi" aria-hidden="true">↳</span>${subStatusSel(e, r, x)}<span class="subt">${tx(x.title)}${shareTag(x)}</span>`
+      + `<span class="cs-i">${x.owner ? esc(x.owner) : 'Unassigned'}</span><span class="cs-i nw">${x.due ? 'Due ' + fd(x.due) : 'No due date'}${subLate(x) ? ' ' + pill('p-bad', daysBetween(x.due, today) + 'd late') : ''}</span>`
+      + '</div></td></tr>').join('');
+  }
+  /** The Subtasks block in an action item's or risk's drawer. */
+  function subEditor(e, r) {
+    const list = subsOf(r);
+    const a = (x, k) => `data-sube="${esc(e)}" data-subp="${esc(r.id)}" data-subid="${esc(x.id)}" data-subk="${k}"`;
+    const rows = list.map((x) => `<li class="sube"><input ${a(x, 'title')} value="${esc(x.title)}" aria-label="Subtask" placeholder="Subtask">`
+      + `<input ${a(x, 'owner')} value="${esc(x.owner)}" aria-label="Owner" placeholder="Owner"><input type="date" ${a(x, 'due')} value="${esc(x.due)}" aria-label="Due date">`
+      + subStatusSel(e, r, x)
+      + (cust ? '' : `<select ${a(x, 'share')} aria-label="Customer view">${O.share.map((o) => `<option value="${esc(o)}"${o === x.share ? ' selected' : ''}>${o === SHARED ? 'Shared' : 'Internal'}</option>`).join('')}</select>`)
+      + `<button class="x" data-subdel="${esc(e)}|${esc(r.id)}|${esc(x.id)}" aria-label="Delete subtask ${esc(x.title || 'untitled')}" title="Delete subtask">×</button></li>`).join('');
+    const pr = C.subProgress(list);
+    const note = cust ? '' : `<span class="cs">Each subtask has its own customer view. Internal subtasks never show in customer view${C.isShared(r) ? '' : ', and while this ' + ADD_LABEL[e] + ' is internal none of its subtasks do'}.</span>`;
+    return `<div class="df full"><label>Subtasks${list.length ? ` <span class="cs-i">· ${pr.done} of ${pr.total} done</span>` : ''}</label>`
+      + (rows ? `<ul class="subs">${rows}</ul>` : '<p class="cs-i" style="margin:2px 0">No subtasks yet.</p>')
+      + `<p style="margin:4px 0"><button data-subadd="${esc(e)}|${esc(r.id)}">+ Add ${cust ? 'shared ' : ''}subtask</button></p>${note}</div>`;
+  }
+  /** Find a parent row and one of its subtasks from data attributes. Hidden subtasks are out of reach in customer view. */
+  function subRef(e, pid, sid) {
+    if (!SUB_COLLS.has(e)) return {};
+    const r = S[e].find((x) => x.id === Number(pid));
+    if (!r || !visible(e, r)) return {};
+    const x = sid == null ? null : subsOf(r).find((y) => y.id === Number(sid));
+    return { r, x };
+  }
+  function onSubChange(el) {
+    const { r, x } = subRef(el.dataset.sube, el.dataset.subp, el.dataset.subid);
+    const k = el.dataset.subk;
+    if (!r || !x || !['title', 'owner', 'due', 'status', 'share'].includes(k)) return;
+    const old = x[k];
+    let v = el.value;
+    if (k === 'title' || k === 'owner') v = v.trim();
+    if (k === 'due' && v && !C.isDate(v)) return;
+    if (k === 'status' && !O.subStatus.includes(v)) return;
+    if (k === 'share' && !O.share.includes(v)) return;
+    if (String(old) === String(v)) return;
+    x[k] = v;
+    const label = { title: 'Subtask', owner: 'Owner', due: 'Due', status: 'Status', share: 'Customer view' }[k];
+    audit('Changed', `${ADD_LABEL[el.dataset.sube]} “${rowLabel(el.dataset.sube, r)}”, subtask “${x.title || 'untitled'}”: ${label} ${auditVal(old)} → ${auditVal(v)}`, r.pid);
+    save();
+    queueRender();
+  }
+
   function editTable(e, pid) {
     const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
@@ -916,7 +991,8 @@
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
     const body = grouped(e, pid, rows, (r) => `<tr class="${ro ? '' : 'click'}${progRow(r) ? ' rp' : ''}"${ro ? '' : ` data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
-      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${editBtn(e, r)}</div></td>`) + '</tr>', span)
+      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${editBtn(e, r)}</div></td>`) + '</tr>'
+      + (SUB_COLLS.has(e) ? subRows(e, r, span, pick) : ''), span)
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
@@ -1414,6 +1490,8 @@
       : '<p style="margin:2px 0 12px;font-size:13px;color:#555">None.</p>';
     const h3 = (t) => `<h3 style="margin:12px 0 4px;font-size:15px">${esc(t)}</h3>`;
     const d = (x) => esc(C.isDate(x) ? fmtDate(x) : x || '–');
+    // Subtasks as a short list under the item's title, with owner, due date and status.
+    const sumSubs = (r) => { const l = subsOf(r); return l.length ? `<ul style="margin:2px 0 0;padding-left:18px;font-size:12px;color:#333">${l.map((x) => `<li>${esc(x.title || 'Untitled')} · ${esc(x.owner || 'Unassigned')}${x.due ? ' · due ' + d(x.due) : ''} · ${subLate(x) ? red(esc(x.status) + ', late') : esc(x.status)}</li>`).join('')}</ul>` : ''; };
     let out = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">Delivery summary${ps.length === 1 ? ': ' + esc(ps[0].name) : ''}</h2>`
       + `<p style="margin:0 0 10px;font-size:13px;color:#555">As of ${esc(fmtDate(today))}${me ? ' · prepared by ' + esc(me.name) : ''}</p>`;
     for (const p of ps) {
@@ -1441,13 +1519,13 @@
         const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
         out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
-          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title), esc(a.org || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
+          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(a.org || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
             actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
       }
       if (sumOpt.risks) {
         const K = S.risks.filter((k) => k.pid === pid && sumPass('risks', k));
         out += h3(`Risks${sumFilterText('risks') ? ' (' + sumFilterText('risks') + ')' : ''}: ${K.length}`)
-          + table(['Risk', 'Impact area', 'Probability', 'Impact', 'Mitigation', 'Owner', 'Status'], K.map((k) => [esc(k.title), esc(k.area || '–'), esc(k.prob || ''),
+          + table(['Risk', 'Impact area', 'Probability', 'Impact', 'Mitigation', 'Owner', 'Status'], K.map((k) => [esc(k.title) + sumSubs(k), esc(k.area || '–'), esc(k.prob || ''),
             k.impact === 'High' ? red(esc(k.impact)) : esc(k.impact || ''), esc(k.mitigation || '–'), esc(k.owner || '–'), esc(k.status || '')]));
       }
       if (sumOpt.delays) {
@@ -2111,6 +2189,22 @@
     }
   }
 
+  /**
+   * Read the workbook's Subtasks sheet, if it has one, and attach each row to the imported item (or else the
+   * project's existing item) with the same title. Returns text for the message and the audit log.
+   */
+  function importSubs(wb, rows, opts, coll, pid, added) {
+    const name = wb.SheetNames.find((n) => /sub.?task/i.test(n));
+    if (!name) return { text: '', audit: '' };
+    const data = rows(name);
+    if (!data.length) return { text: '', audit: '' };
+    const res = C.parseSubtasks(data, opts);
+    const missed = C.attachSubtasks(res.items, added.concat(S[coll].filter((r) => r.pid === pid)));
+    const n = res.items.length - missed.length;
+    const miss = missed.length ? `; ${plural(missed.length, 'subtask')} skipped because no ${ADD_LABEL[coll]} is called ${[...new Set(missed.map((x) => '“' + x.parent + '”'))].slice(0, 3).join(', ')}` : '';
+    return { text: ` and ${plural(n, 'subtask')}${miss}`, audit: `, ${plural(n, 'subtask')}${missed.length ? `, ${missed.length} skipped` : ''}` };
+  }
+
   async function importActions(file, pid) {
     const msg = document.getElementById('xlmsg');
     if (msg) msg.textContent = 'Reading ' + file.name + '…';
@@ -2121,10 +2215,12 @@
       const p = proj(pid);
       if (!p) throw new Error('That project no longer exists');
       const res = C.parseActions(data, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, opts));
-      for (const it of res.items) S.actions.push(Object.assign({ id: nextId(), pid }, it));
+      const added = res.items.map((it) => Object.assign({ id: nextId(), pid, subs: [] }, it));
+      const subNote = importSubs(wb, rows, opts, 'actions', pid, added);
+      for (const it of added) S.actions.push(it);
       save();
-      audit('Uploaded actions', `${res.items.length} action items from ${file.name}`, pid);
-      pendingToast = `Imported ${res.items.length} action items from ${file.name}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
+      audit('Uploaded actions', `${res.items.length} action items from ${file.name}${subNote.audit}`, pid);
+      pendingToast = `Imported ${res.items.length} action items from ${file.name}${subNote.text}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
       queueRender();
     } catch (err) {
       if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
@@ -2141,10 +2237,12 @@
       const data = rows(sheet);
       if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
       const res = C.parseRisks(data, opts);
-      for (const it of res.items) S.risks.push(Object.assign({ id: nextId(), pid }, it));
+      const added = res.items.map((it) => Object.assign({ id: nextId(), pid, subs: [] }, it));
+      const subNote = importSubs(wb, rows, opts, 'risks', pid, added);
+      for (const it of added) S.risks.push(it);
       save();
-      audit('Uploaded risks', `${res.items.length} risks from ${file.name}`, pid);
-      pendingToast = `Imported ${res.items.length} risks from ${file.name}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
+      audit('Uploaded risks', `${res.items.length} risks from ${file.name}${subNote.audit}`, pid);
+      pendingToast = `Imported ${res.items.length} risks from ${file.name}${subNote.text}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
       queueRender();
     } catch (err) {
       if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
@@ -2860,6 +2958,7 @@
     if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
     if (el.dataset.sumf) { const [sec, k] = el.dataset.sumf.split('.'); if (el.checked) sumF[sec][k].add(el.value); else sumF[sec][k].delete(el.value); rerender(); return; }
+    if (el.dataset.subk) { onSubChange(el); return; }
     if (el.dataset.k) onFieldChange(el);
   });
 
@@ -3109,6 +3208,25 @@
       if (msg) { pendingToast = msg; save(); audit('Forecast reset', `Delay “${r.item || 'untitled'}”: ${auditVal(r.history[r.history.length - 1].from)} → ${auditVal(to)}${note ? ' (' + note + ')' : ''}`, r.pid); }
       rerender(); return;
     }
+    if (d.subadd) {
+      const [e, id] = d.subadd.split('|'), { r } = subRef(e, id);
+      if (!r) return;
+      r.subs = C.normalizeSubs(r.subs);
+      const x = { id: C.nextSubId(r.subs), title: '', owner: '', due: '', status: 'Open', share: cust ? SHARED : 'Internal only' };
+      r.subs.push(x); save();
+      audit('Added', `subtask to ${ADD_LABEL[e]} “${rowLabel(e, r)}”${x.share === SHARED ? ' (shared with customer)' : ''}`, r.pid);
+      rerender();
+      const f = document.querySelector(`#drawer [data-subid="${x.id}"][data-subk="title"]`); if (f) f.focus();
+      return;
+    }
+    if (d.subdel) {
+      const [e, id, sid] = d.subdel.split('|'), { r, x } = subRef(e, id, sid);
+      if (!r || !x) return;
+      if (!confirmed(el, 'Confirm')) return;
+      r.subs = r.subs.filter((y) => y !== x); save();
+      audit('Deleted', `subtask “${x.title || 'untitled'}” of ${ADD_LABEL[e]} “${rowLabel(e, r)}”`, r.pid);
+      rerender(); return;
+    }
     if (d.add) {
       const pid = Number(d.pid), r = Object.assign({ id: nextId(), pid }, BLANK[d.add]());
       if (cust && 'share' in r) r.share = SHARED; // anything added in customer view is shared with that customer
@@ -3167,11 +3285,11 @@
     }
     if (el.id === 'tpl') {
       const h = 'Action\tType\tSeverity\tPriority\tOwner organization\tResponsible group\tOwner(s)\tOwner email(s)\tOpened\tDue date\tStatus\tCustomer view';
-      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
+      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet. For subtasks, add a second sheet named Subtasks with: Action, Subtask, Owner, Due date, Status, Customer view.'); return;
     }
     if (el.id === 'tplr') {
       const h = 'Risk\tImpact area\tProbability\tImpact\tMitigation\tOwner\tStatus\tCustomer view';
-      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
+      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet. For subtasks, add a second sheet named Subtasks with: Risk, Subtask, Owner, Due date, Status, Customer view.'); return;
     }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
