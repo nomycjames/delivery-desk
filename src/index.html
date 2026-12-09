@@ -186,6 +186,16 @@ td select.st{width:auto}
 .cs{color:var(--mut);font-size:12.5px;margin-top:2px;line-height:1.35}.cs-i{color:var(--mut);font-size:12.5px}
 td .cs{overflow-wrap:break-word}
 .shtag{display:inline-block;font-size:11px;padding:0 7px;border-radius:999px;background:var(--t-blue);color:var(--f-blue);vertical-align:1px;white-space:nowrap;margin-left:4px}
+/* subtasks: indented rows under their action item or risk, and an editable list in the drawer */
+.subn{display:inline-block;font-size:11px;padding:0 7px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line);color:var(--mut);vertical-align:1px;white-space:nowrap;margin-left:4px}
+tr.subr td{border-top:0;padding-top:2px;padding-bottom:4px;height:auto}
+.subl{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-left:22px;font-size:13px}
+.subi{color:var(--mut);margin-right:-4px}.subt{min-width:12em;flex:1 1 16em}
+ul.subs{list-style:none;margin:2px 0;padding:0;display:grid;gap:8px}
+li.sube{display:grid;grid-template-columns:minmax(6em,1fr) 9.6em auto auto auto;gap:6px;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--line)}
+li.sube>[data-subk=title]{grid-column:1/-1}
+body.custmode li.sube{grid-template-columns:minmax(6em,1fr) 9.6em auto auto}
+@media(max-width:600px){li.sube,body.custmode li.sube{grid-template-columns:1fr 1fr}.stack tr.subr td{display:block}.stack tr.subr td::before{content:none}.subl{padding-left:8px}}
 
 /* collapsible group headers: label, muted count, then a hairline running to the right */
 tr.gh td{background:transparent!important;padding:14px 2px 4px;border-bottom:0;position:static!important;height:auto;box-shadow:none!important}

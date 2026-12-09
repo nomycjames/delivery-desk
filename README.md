@@ -42,7 +42,7 @@ A preview shows how many billing and revenue months will be read before anything
 
 Billing milestones can also be uploaded once from Excel, for projects that have no linked workbook. The upload uses the sheet named Billing, or else the first sheet, with the same columns as above. A row whose milestone name matches an existing one updates only the columns the sheet has, and a later forecast date is logged in the delay tracker. New names are added, and rows not in the sheet are kept. Projects with a linked workbook take billing from that file instead.
 
-Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes.
+Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes. To import subtasks too, add a second sheet named **Subtasks** with the columns Action (or Risk), Subtask, Owner, Due date, Status and Customer view: each row is added under the item with that title, from the same file or already on the project. Rows naming an item that doesn't exist are skipped and counted in the message.
 
 ## Projects, people and health
 
@@ -59,6 +59,12 @@ Columns: action, type, severity, priority, **owner organization** (the internal 
 **Open items** above the register counts the open items by priority, by severity and by owner (an item with two owners counts for both). Select a count to list just those open items; select it again, or **Clear filters**, to show everything. The Owner filter and the Search page's Owner filter match any one of an item's owners.
 
 Owner organization and responsible group are separate columns. Above each project's register, filter by owner organization and by responsible group (or groups not set); the Search page filters every project's actions by both too. Exports follow the filters.
+
+## Subtasks
+
+Action items and risks can hold subtasks. Open the item (click its row or ✎) and use **+ Add subtask** in the drawer; each subtask has a title, owner, due date, status (Open, In progress, Done, Cancelled) and its own **customer view** (Internal or Shared). In the register, subtasks show indented under their item with an inline status, and the item shows how many are done (for example `1/3 subtasks`). Adding, changing and deleting subtasks is recorded in the audit log.
+
+In customer view a subtask shows only when it is shared **and** its item is shared: internal subtasks never appear, and an internal item hides all of its subtasks. Subtasks added in customer view are shared. Exports of action items and risks add a **Subtasks** sheet (customer view: shared subtasks only, without the Customer view column) and a Subtasks column such as `1 of 3 done`; the Summary lists subtasks under each item.
 
 Statuses: New, Work in progress, Cancelled, Duplicate, Closed, Invalid, On hold. New, Work in progress and On hold count as open. Only New and Work in progress go late and get reminders. Older data is converted on load (Open → New, In progress → Work in progress, Done → Closed).
 
@@ -87,7 +93,7 @@ The **Handover** tab holds each project's handover checklist, with a progress ba
 
 ## Customer view
 
-For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
+For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**, with only their shared subtasks. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
 
 ## Exports
 

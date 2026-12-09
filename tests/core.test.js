@@ -375,3 +375,38 @@ test('readMapped reads one project from a sheet in either layout', () => {
   assert.equal(C.normalizeFinMap({ layout: 'x', headerRow: '3', sheet: 'S' }).layout, 'rows');
   assert.equal(C.normalizeState({ projects: [{ id: 1, finMap: { sheet: 'S', headerRow: 2 } }] }).projects[0].finMap.headerRow, 2);
 });
+
+test('subtasks: normalized on load, hidden in customer view unless both they and the parent are shared', () => {
+  const s = C.normalizeState({ projects: [{ id: 1 }], actions: [{ id: 2, pid: 1, title: 'A', share: 'Shared with customer',
+    subs: [{ id: 1, title: 'x', status: 'done', share: 'Shared with customer' }, { id: 1, title: 'y' }, null, { title: 'z', due: 'bad', share: 'nope' }] }],
+  risks: [{ id: 3, pid: 1, title: 'R' }] });
+  const a = s.actions[0];
+  assert.deepEqual(a.subs.map((x) => [x.id, x.title, x.status, x.share, x.due]),
+    [[1, 'x', 'Done', 'Shared with customer', ''], [2, 'y', 'Open', 'Internal only', ''], [3, 'z', 'Open', 'Internal only', '']]);
+  assert.deepEqual(s.risks[0].subs, []);
+  assert.equal(C.visibleSubs(a, false).length, 3);
+  assert.deepEqual(C.visibleSubs(a, true).map((x) => x.title), ['x']);
+  a.share = 'Internal only';
+  assert.deepEqual(C.visibleSubs(a, true), [], 'an internal parent hides every subtask');
+  assert.deepEqual(C.subProgress(a.subs), { total: 3, done: 1 });
+  assert.equal(C.nextSubId(a.subs), 4);
+});
+
+test('parseSubtasks and attachSubtasks read a Subtasks sheet by parent title', () => {
+  const rows = [
+    { Action: 'Send SOW', Subtask: 'Legal review', Owner: 'Ana', 'Due date': '2027-01-05', Status: 'in progress', 'Customer view': 'Yes' },
+    { Action: ' send  sow', Subtask: 'Sign', Owner: '', 'Due date': '', Status: '', 'Customer view': '' },
+    { Action: 'Missing parent', Subtask: 'Lost', Owner: '', 'Due date': '', Status: '', 'Customer view': '' },
+    { Action: 'Send SOW', Subtask: '', Owner: '', 'Due date': '', Status: '', 'Customer view': '' },
+  ];
+  const res = C.parseSubtasks(rows);
+  assert.equal(res.items.length, 3);
+  assert.deepEqual(res.items[0], { parent: 'Send SOW', title: 'Legal review', owner: 'Ana', due: '2027-01-05', status: 'In progress', share: 'Shared with customer' });
+  assert.equal(res.items[1].share, 'Internal only');
+  const parents = [{ title: 'Send SOW', subs: [{ id: 5, title: 'old' }] }];
+  const missed = C.attachSubtasks(res.items, parents);
+  assert.deepEqual(missed.map((x) => x.title), ['Lost']);
+  assert.deepEqual(parents[0].subs.map((x) => [x.id, x.title]), [[5, 'old'], [6, 'Legal review'], [7, 'Sign']]);
+  assert.throws(() => C.parseSubtasks([{ Subtask: 'x' }]), /Parent/);
+  assert.equal(C.parseSubtasks([{ Risk: 'R1', Subtask: 's' }]).items[0].parent, 'R1');
+});
