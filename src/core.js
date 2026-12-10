@@ -656,6 +656,129 @@
     return { items, map: m.map, unused: m.unused };
   }
 
+  /* ---------- your own sheet layout: column picking, templates and exports in the same headers ----------
+   * A one-time import (action items, risks, billing) can come from a sheet with any headers. The user picks which
+   * column holds each field; the choice, and optionally the sheet's whole layout (title rows, header names and order,
+   * column widths, number formats, columns the tool doesn't use), is kept on the project so the next import, the
+   * template and exports use the same format. All of it is read in the browser; nothing about the sheet is sent anywhere. */
+
+  /** Fields a sheet can fill, with the standard header used in the template and in standard exports. */
+  const IMPORT_FIELDS = {
+    actions: [
+      { k: 'title', l: 'Action', req: true }, { k: 'type', l: 'Type', o: 'actionType' }, { k: 'severity', l: 'Severity', o: 'severity' },
+      { k: 'urgency', l: 'Priority', o: 'urgency' }, { k: 'org', l: 'Owner organization' }, { k: 'group', l: 'Responsible group' },
+      { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' }, { k: 'created', l: 'Opened', t: 'date' },
+      { k: 'due', l: 'Due date', t: 'date' }, { k: 'status', l: 'Status', o: 'actionStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
+    ],
+    risks: [
+      { k: 'title', l: 'Risk', req: true }, { k: 'area', l: 'Impact area', o: 'riskArea' }, { k: 'prob', l: 'Probability', o: 'level' },
+      { k: 'impact', l: 'Impact', o: 'level' }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
+      { k: 'status', l: 'Status', o: 'riskStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
+    ],
+    billing: [
+      { k: 'name', l: 'Milestone', req: true }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned date', t: 'date' },
+      { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
+      { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
+    ],
+  };
+  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS };
+
+  /**
+   * Guess which header holds each field: the saved choice first (when that header is still there), then the
+   * known header names, then a header that starts with or contains the field's standard name. Returns {field: header}.
+   */
+  function guessColumns(coll, headers, saved) {
+    const out = {}, used = new Set(), hs = headers || [];
+    const take = (k, h) => { if (h && !used.has(h) && hs.includes(h)) { out[k] = h; used.add(h); return true; } return false; };
+    if (saved) for (const f of IMPORT_FIELDS[coll]) take(f.k, saved[f.k]);
+    const aliases = FIELD_ALIASES[coll];
+    for (const f of IMPORT_FIELDS[coll]) {
+      if (out[f.k]) continue;
+      const names = [norm(f.l)].concat(aliases[f.k] || []);
+      // Earlier names in the alias list win, the same as a plain import.
+      for (const n of names) if (take(f.k, hs.find((h) => !used.has(h) && norm(h) === n))) break;
+    }
+    // Then a header that contains a known name, such as "Issue Description" or "Current Status".
+    for (const f of IMPORT_FIELDS[coll]) {
+      if (out[f.k]) continue;
+      const names = [norm(f.l)].concat(aliases[f.k] || []).filter((n) => n.length >= 5);
+      for (const n of names) if (take(f.k, hs.find((h) => !used.has(h) && norm(h).includes(n)))) break;
+    }
+    return out;
+  }
+
+  /**
+   * Turn sheet rows into rows keyed by the standard headers (so parseActions, parseRisks and parseFinancials read
+   * them), keeping only rows whose required field is filled. extras holds, per kept row, the columns that no field
+   * uses, keyed by their header, so they can be written back in the same layout.
+   */
+  function applyColumns(coll, table, cols) {
+    const req = IMPORT_FIELDS[coll].find((f) => f.req);
+    const used = new Set(Object.values(cols || {}).filter(Boolean));
+    const other = table.headers.filter((h) => !used.has(h));
+    const rows = [], extras = [];
+    if (!cols || !cols[req.k]) return { rows, extras, other };
+    for (const r of table.rows) {
+      if (!cellText(r[cols[req.k]])) continue;
+      const o = {};
+      for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) o[f.l] = r[cols[f.k]];
+      const x = {};
+      for (const h of other) if (cellText(r[h])) x[h] = r[h] instanceof Date ? iso(r[h]) : r[h];
+      rows.push(o); extras.push(x);
+    }
+    return { rows, extras, other };
+  }
+
+  /**
+   * The saved layout of a user's sheet. cols: {field: header}; headers: every header in sheet order;
+   * keep: true to write templates and exports in this layout (false: only the column choices are remembered).
+   */
+  function normalizeLayout(raw, coll) {
+    if (!raw || typeof raw !== 'object' || !IMPORT_FIELDS[coll || 'actions']) return null;
+    const t = (v, max) => String(v == null ? '' : v).slice(0, max);
+    const headers = (Array.isArray(raw.headers) ? raw.headers : []).map((h) => t(h, 120).trim()).filter(Boolean).slice(0, 200);
+    if (!headers.length) return null;
+    const cols = {};
+    for (const f of IMPORT_FIELDS[coll || 'actions']) {
+      const h = raw.cols && t(raw.cols[f.k], 120).trim();
+      if (h && headers.includes(h) && !Object.values(cols).includes(h)) cols[f.k] = h;
+    }
+    const widths = (Array.isArray(raw.widths) ? raw.widths : []).slice(0, headers.length).map((w) => { const n = Number(w); return n > 0 && n < 256 ? Math.round(n * 10) / 10 : 0; });
+    const fmts = {};
+    for (const h of headers) if (raw.fmts && typeof raw.fmts[h] === 'string' && raw.fmts[h] !== 'General') fmts[h] = t(raw.fmts[h], 60);
+    const title = (Array.isArray(raw.title) ? raw.title : []).slice(0, 10).map((r) => (Array.isArray(r) ? r : []).slice(0, headers.length).map((v) => t(v, 300)));
+    const sheetName = t(raw.sheetName, 31).replace(/[\\/?*[\]:]/g, ' ').trim();
+    // Merged cells in the title rows, such as a banner across the sheet.
+    const n = (v) => (Number.isInteger(v) && v >= 0 ? v : -1);
+    const merges = (Array.isArray(raw.merges) ? raw.merges : []).slice(0, 40)
+      .map((m) => m && m.s && m.e && { s: { r: n(m.s.r), c: n(m.s.c) }, e: { r: n(m.e.r), c: n(m.e.c) } })
+      .filter((m) => m && m.s.r >= 0 && m.s.c >= 0 && m.e.r >= m.s.r && m.e.c >= m.s.c && m.e.r < title.length && m.e.c < headers.length);
+    return { keep: !!raw.keep, sheetName, headers, cols, widths, fmts, title, merges, filter: !!raw.filter };
+  }
+
+  /**
+   * Rows of a sheet in a saved layout, as an array of arrays: title rows, the header row, then one row per item.
+   * valueOf(item, field) gives a field's value and extraOf(item, header) a value from a column the tool doesn't use.
+   * hide: fields to leave out (customer view). omitExtras: leave out the columns the tool doesn't use and the title
+   * rows, whose contents aren't known (customer view). Returns {aoa, headers, headerRow, widths, fmts}.
+   */
+  function layoutAoa(layout, items, valueOf, extraOf, opts) {
+    opts = opts || {};
+    const fieldOf = {};
+    for (const [k, h] of Object.entries(layout.cols)) fieldOf[h] = k;
+    const hide = new Set(opts.hide || []);
+    const keepCol = (h) => (fieldOf[h] ? !hide.has(fieldOf[h]) : !opts.omitExtras);
+    const idx = layout.headers.map((h, i) => i).filter((i) => keepCol(layout.headers[i]));
+    const headers = idx.map((i) => layout.headers[i]);
+    const title = opts.omitExtras ? [] : layout.title.map((r) => idx.map((i) => (r[i] == null ? '' : r[i])));
+    const body = items.map((it) => headers.map((h) => {
+      const v = fieldOf[h] ? valueOf(it, fieldOf[h]) : extraOf(it, h);
+      return v == null ? '' : v;
+    }));
+    return { aoa: title.concat([headers], body), headers, headerRow: title.length, widths: idx.map((i) => layout.widths[i] || 0), fmts: layout.fmts,
+      merges: title.length && idx.length === layout.headers.length ? layout.merges : [] };
+  }
+
   /**
    * Attach parsed subtasks to their parents, matched by title (case and spacing ignored). Parents are searched in
    * order, so pass the rows just imported before the project's existing rows. Returns the subtasks with no parent.
@@ -862,12 +985,19 @@
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
-  const blankSettings = () => ({ rvps: [], lastFinMap: null, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
+  const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), next: 1, rev: 0 });
 
   /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
+  /** Saved sheet layouts by collection (actions, risks, billing). */
+  function normalizeLayouts(raw) {
+    const out = {};
+    if (raw && typeof raw === 'object') for (const c of Object.keys(IMPORT_FIELDS)) { const l = normalizeLayout(raw[c], c); if (l) out[c] = l; }
+    return out;
+  }
+
   function normalizeSettings(raw) {
     const s = blankSettings();
     if (raw && typeof raw === 'object') {
@@ -888,6 +1018,7 @@
       s.rvps = (Array.isArray(raw.rvps) ? raw.rvps : []).map((x) => ({ name: t(x && x.name, 80), email: emailOrBlank(x && x.email) }))
         .filter((x, i, a) => x.name && a.findIndex((y) => norm(y.name) === norm(x.name)) === i).slice(0, 200);
       s.lastFinMap = normalizeFinMap(raw.lastFinMap);
+      s.lastLayouts = normalizeLayouts(raw.lastLayouts);
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -940,6 +1071,7 @@
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
       for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
       p.finMap = normalizeFinMap(p.finMap);
+      p.layouts = normalizeLayouts(p.layouts);
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -1052,6 +1184,7 @@
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,

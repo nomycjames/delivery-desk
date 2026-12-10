@@ -308,6 +308,8 @@ main:focus{outline:none}
 .mpl legend{font-size:12px;color:var(--mut);padding:0;margin-bottom:4px}
 .mpl label{display:inline-flex;gap:6px;align-items:center;margin:0;font-size:13px;color:var(--ink)}
 .mpl input{width:auto;min-height:0;margin:0;flex:none}
+.xcl{display:grid;grid-template-columns:minmax(8em,max-content) 1fr;gap:4px 12px;margin:2px 0 4px;font-size:13px}.xcl dt{color:var(--mut)}.xcl dd{margin:0;overflow-wrap:anywhere}
+.xm .cs{display:block;padding:4px 10px 2px}
 .mpprev{margin:12px 0 0;padding:8px 10px;border-radius:6px;font-size:13px;background:var(--row)}
 .mpprev.ok{border-left:3px solid var(--f-green)}.mpprev.err{border-left:3px solid var(--f-red)}
 .hmodal .ph{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -1103,6 +1105,129 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return { items, map: m.map, unused: m.unused };
   }
 
+  /* ---------- your own sheet layout: column picking, templates and exports in the same headers ----------
+   * A one-time import (action items, risks, billing) can come from a sheet with any headers. The user picks which
+   * column holds each field; the choice, and optionally the sheet's whole layout (title rows, header names and order,
+   * column widths, number formats, columns the tool doesn't use), is kept on the project so the next import, the
+   * template and exports use the same format. All of it is read in the browser; nothing about the sheet is sent anywhere. */
+
+  /** Fields a sheet can fill, with the standard header used in the template and in standard exports. */
+  const IMPORT_FIELDS = {
+    actions: [
+      { k: 'title', l: 'Action', req: true }, { k: 'type', l: 'Type', o: 'actionType' }, { k: 'severity', l: 'Severity', o: 'severity' },
+      { k: 'urgency', l: 'Priority', o: 'urgency' }, { k: 'org', l: 'Owner organization' }, { k: 'group', l: 'Responsible group' },
+      { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' }, { k: 'created', l: 'Opened', t: 'date' },
+      { k: 'due', l: 'Due date', t: 'date' }, { k: 'status', l: 'Status', o: 'actionStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
+    ],
+    risks: [
+      { k: 'title', l: 'Risk', req: true }, { k: 'area', l: 'Impact area', o: 'riskArea' }, { k: 'prob', l: 'Probability', o: 'level' },
+      { k: 'impact', l: 'Impact', o: 'level' }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
+      { k: 'status', l: 'Status', o: 'riskStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
+    ],
+    billing: [
+      { k: 'name', l: 'Milestone', req: true }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned date', t: 'date' },
+      { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
+      { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
+    ],
+  };
+  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS };
+
+  /**
+   * Guess which header holds each field: the saved choice first (when that header is still there), then the
+   * known header names, then a header that starts with or contains the field's standard name. Returns {field: header}.
+   */
+  function guessColumns(coll, headers, saved) {
+    const out = {}, used = new Set(), hs = headers || [];
+    const take = (k, h) => { if (h && !used.has(h) && hs.includes(h)) { out[k] = h; used.add(h); return true; } return false; };
+    if (saved) for (const f of IMPORT_FIELDS[coll]) take(f.k, saved[f.k]);
+    const aliases = FIELD_ALIASES[coll];
+    for (const f of IMPORT_FIELDS[coll]) {
+      if (out[f.k]) continue;
+      const names = [norm(f.l)].concat(aliases[f.k] || []);
+      // Earlier names in the alias list win, the same as a plain import.
+      for (const n of names) if (take(f.k, hs.find((h) => !used.has(h) && norm(h) === n))) break;
+    }
+    // Then a header that contains a known name, such as "Issue Description" or "Current Status".
+    for (const f of IMPORT_FIELDS[coll]) {
+      if (out[f.k]) continue;
+      const names = [norm(f.l)].concat(aliases[f.k] || []).filter((n) => n.length >= 5);
+      for (const n of names) if (take(f.k, hs.find((h) => !used.has(h) && norm(h).includes(n)))) break;
+    }
+    return out;
+  }
+
+  /**
+   * Turn sheet rows into rows keyed by the standard headers (so parseActions, parseRisks and parseFinancials read
+   * them), keeping only rows whose required field is filled. extras holds, per kept row, the columns that no field
+   * uses, keyed by their header, so they can be written back in the same layout.
+   */
+  function applyColumns(coll, table, cols) {
+    const req = IMPORT_FIELDS[coll].find((f) => f.req);
+    const used = new Set(Object.values(cols || {}).filter(Boolean));
+    const other = table.headers.filter((h) => !used.has(h));
+    const rows = [], extras = [];
+    if (!cols || !cols[req.k]) return { rows, extras, other };
+    for (const r of table.rows) {
+      if (!cellText(r[cols[req.k]])) continue;
+      const o = {};
+      for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) o[f.l] = r[cols[f.k]];
+      const x = {};
+      for (const h of other) if (cellText(r[h])) x[h] = r[h] instanceof Date ? iso(r[h]) : r[h];
+      rows.push(o); extras.push(x);
+    }
+    return { rows, extras, other };
+  }
+
+  /**
+   * The saved layout of a user's sheet. cols: {field: header}; headers: every header in sheet order;
+   * keep: true to write templates and exports in this layout (false: only the column choices are remembered).
+   */
+  function normalizeLayout(raw, coll) {
+    if (!raw || typeof raw !== 'object' || !IMPORT_FIELDS[coll || 'actions']) return null;
+    const t = (v, max) => String(v == null ? '' : v).slice(0, max);
+    const headers = (Array.isArray(raw.headers) ? raw.headers : []).map((h) => t(h, 120).trim()).filter(Boolean).slice(0, 200);
+    if (!headers.length) return null;
+    const cols = {};
+    for (const f of IMPORT_FIELDS[coll || 'actions']) {
+      const h = raw.cols && t(raw.cols[f.k], 120).trim();
+      if (h && headers.includes(h) && !Object.values(cols).includes(h)) cols[f.k] = h;
+    }
+    const widths = (Array.isArray(raw.widths) ? raw.widths : []).slice(0, headers.length).map((w) => { const n = Number(w); return n > 0 && n < 256 ? Math.round(n * 10) / 10 : 0; });
+    const fmts = {};
+    for (const h of headers) if (raw.fmts && typeof raw.fmts[h] === 'string' && raw.fmts[h] !== 'General') fmts[h] = t(raw.fmts[h], 60);
+    const title = (Array.isArray(raw.title) ? raw.title : []).slice(0, 10).map((r) => (Array.isArray(r) ? r : []).slice(0, headers.length).map((v) => t(v, 300)));
+    const sheetName = t(raw.sheetName, 31).replace(/[\\/?*[\]:]/g, ' ').trim();
+    // Merged cells in the title rows, such as a banner across the sheet.
+    const n = (v) => (Number.isInteger(v) && v >= 0 ? v : -1);
+    const merges = (Array.isArray(raw.merges) ? raw.merges : []).slice(0, 40)
+      .map((m) => m && m.s && m.e && { s: { r: n(m.s.r), c: n(m.s.c) }, e: { r: n(m.e.r), c: n(m.e.c) } })
+      .filter((m) => m && m.s.r >= 0 && m.s.c >= 0 && m.e.r >= m.s.r && m.e.c >= m.s.c && m.e.r < title.length && m.e.c < headers.length);
+    return { keep: !!raw.keep, sheetName, headers, cols, widths, fmts, title, merges, filter: !!raw.filter };
+  }
+
+  /**
+   * Rows of a sheet in a saved layout, as an array of arrays: title rows, the header row, then one row per item.
+   * valueOf(item, field) gives a field's value and extraOf(item, header) a value from a column the tool doesn't use.
+   * hide: fields to leave out (customer view). omitExtras: leave out the columns the tool doesn't use and the title
+   * rows, whose contents aren't known (customer view). Returns {aoa, headers, headerRow, widths, fmts}.
+   */
+  function layoutAoa(layout, items, valueOf, extraOf, opts) {
+    opts = opts || {};
+    const fieldOf = {};
+    for (const [k, h] of Object.entries(layout.cols)) fieldOf[h] = k;
+    const hide = new Set(opts.hide || []);
+    const keepCol = (h) => (fieldOf[h] ? !hide.has(fieldOf[h]) : !opts.omitExtras);
+    const idx = layout.headers.map((h, i) => i).filter((i) => keepCol(layout.headers[i]));
+    const headers = idx.map((i) => layout.headers[i]);
+    const title = opts.omitExtras ? [] : layout.title.map((r) => idx.map((i) => (r[i] == null ? '' : r[i])));
+    const body = items.map((it) => headers.map((h) => {
+      const v = fieldOf[h] ? valueOf(it, fieldOf[h]) : extraOf(it, h);
+      return v == null ? '' : v;
+    }));
+    return { aoa: title.concat([headers], body), headers, headerRow: title.length, widths: idx.map((i) => layout.widths[i] || 0), fmts: layout.fmts,
+      merges: title.length && idx.length === layout.headers.length ? layout.merges : [] };
+  }
+
   /**
    * Attach parsed subtasks to their parents, matched by title (case and spacing ignored). Parents are searched in
    * order, so pass the rows just imported before the project's existing rows. Returns the subtasks with no parent.
@@ -1309,12 +1434,19 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
-  const blankSettings = () => ({ rvps: [], lastFinMap: null, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
+  const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), next: 1, rev: 0 });
 
   /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
+  /** Saved sheet layouts by collection (actions, risks, billing). */
+  function normalizeLayouts(raw) {
+    const out = {};
+    if (raw && typeof raw === 'object') for (const c of Object.keys(IMPORT_FIELDS)) { const l = normalizeLayout(raw[c], c); if (l) out[c] = l; }
+    return out;
+  }
+
   function normalizeSettings(raw) {
     const s = blankSettings();
     if (raw && typeof raw === 'object') {
@@ -1335,6 +1467,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       s.rvps = (Array.isArray(raw.rvps) ? raw.rvps : []).map((x) => ({ name: t(x && x.name, 80), email: emailOrBlank(x && x.email) }))
         .filter((x, i, a) => x.name && a.findIndex((y) => norm(y.name) === norm(x.name)) === i).slice(0, 200);
       s.lastFinMap = normalizeFinMap(raw.lastFinMap);
+      s.lastLayouts = normalizeLayouts(raw.lastLayouts);
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1387,6 +1520,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
       for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
       p.finMap = normalizeFinMap(p.finMap);
+      p.layouts = normalizeLayouts(p.layouts);
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -1499,6 +1633,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
@@ -2267,6 +2402,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
     }
     if (SUB_COLLS.has(e)) extra = subEditor(e, r);
+    if (!cust && r.xc && Object.keys(r.xc).length) extra = xcList(p, e, r) + extra;
     if (e === 'contacts') extra = `<div class="df full"><label>Local time now</label><div class="dval">${esc(localTime(r.tz))}</div></div>${tzList()}`;
     if (e === 'activities') extra = compList(r.pid) + (r.system ? `<div class="df full"><label>System type</label><div class="dval">${esc(sysType(r.pid, r.system) || 'Not in this project\u2019s systems list')}</div></div>` : '');
     if (e === 'upgrades') extra = compList(r.pid)
@@ -2275,6 +2411,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
       + `<div class="drb">${fields}${extra}</div>`
       + `<div class="drf"><span class="saved cs-i" aria-live="polite">${WS ? (dirty ? 'Saving…' : 'Saved') : 'Changes save automatically'}</span><button class="pri" data-drclose="1">Done</button><button class="x" data-del="${esc(e)}" data-id="${esc(r.id)}">Delete ${esc(ADD_LABEL[e])}</button></div></aside>`;
+  }
+  /** Columns from the user's own sheet that the tool doesn't use, shown read-only and written back in exports. */
+  function xcList(p, e, r) {
+    const l = layoutOf(p, e), fm = (l && l.fmts) || {};
+    const show = (h, v) => (typeof v === 'number' && /[dy]/i.test(fm[h] || '') && !/[#0]/.test(fm[h] || '') ? fd(C.excelSerialToISO(v)) : esc(String(v)));
+    return `<div class="df full"><label>Other columns from your sheet</label><dl class="xcl">${Object.entries(r.xc).map(([h, v]) => `<dt>${esc(h)}</dt><dd>${show(h, v)}</dd>`).join('')}</dl>`
+      + '<span class="cs">Kept as imported and written back when you export in your sheet’s format. Never shown in customer view.</span></div>';
   }
   function openDrawer(e, id, select) {
     drawer = { e, id };
@@ -2315,7 +2458,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       return o;
     });
   }
-  const EXPORT_NAMES = { actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
+  const EXPORT_NAMES = { billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
   /* Row selection for export: ticked rows of each table, this browser only. */
   const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set(), activities: new Set() };
   const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
@@ -2331,17 +2474,22 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   function exportMenu(coll, pid) {
     const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && (pid === 'all' ? visible(coll, r) : shownRow(coll, r))).length;
     const n = exportList(coll, pid).length, picked = coll !== 'search' && sel[coll] && n < shown;
-    const b = (dest, l) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}">${l}</button>`;
+    const b = (dest, l, std) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}"${std ? ' data-std="1"' : ''}>${l}</button>`;
     const hist = coll === 'delays' ? `<button data-export="delays" data-pid="${esc(pid)}" data-dest="pc" data-histonly="1">Change history only (to this PC)</button>` : '';
-    return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}${hist}</div></details>`;
+    // A project whose sheet layout was kept at import exports in that layout, with the standard one a click away.
+    const mine = pid !== 'all' && coll !== 'search' && keptLayout(proj(pid), coll);
+    const std = mine ? b('pc', 'Download in standard format', true) + (cust ? '' : `<button data-layoutstd="${coll}" data-pid="${esc(pid)}">Always use the standard format</button>`) : '';
+    return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${mine ? '<span class="cs">In your sheet’s format</span>' : ''}${b('pc', 'Download to this PC')}${b('sp', 'Save to SharePoint folder')}${hist}${std}</div></details>`;
   }
-  async function exportExcel(coll, pid, given, label, dest, histOnly) {
+  async function exportExcel(coll, pid, given, label, dest, histOnly, std) {
     try {
       await loadSheetJS();
       const list = given || exportList(coll, pid);
       const p = pid === 'all' ? null : proj(pid);
       const wb = XLSX.utils.book_new();
-      if (histOnly) { /* delays: only the change history sheet */ } else if (coll === 'upgrades') {
+      const lay = !std && !histOnly && p ? keptLayout(p, coll) : null;
+      if (lay) XLSX.utils.book_append_sheet(wb, layoutSheet(lay, coll, list), (lay.sheetName || EXPORT_NAMES[coll]).slice(0, 31));
+      else if (histOnly) { /* delays: only the change history sheet */ } else if (coll === 'upgrades') {
         // First sheet: the latest version of each component on each system. Second: every upgrade, newest first.
         const cur = C.latestVersions(list).map((v) => ({ Project: (proj(v.row.pid) || {}).name || '', Component: v.component, System: v.system, 'Current version': v.version,
           'Upgraded on': exportVal({ t: 'date' }, v.date), By: v.row.by || '', Upgrades: v.count }));
@@ -2776,7 +2924,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
 
   /** One-time Excel import, kept small and out of the way. */
-  const lowImport = (id, pid, tplId) => cust ? '' : `<p class="lowp"><label class="tl">One-time import from Excel<input type="file" class="vh" id="${id}" data-pid="${esc(pid)}" accept=".xlsx,.xlsm,.xls,.csv"></label><span aria-hidden="true">·</span><button class="tl" id="${tplId}">Copy column headers</button><span id="${id}msg" role="status"></span></p>`;
+  /** Template links: the standard one, and the project's own sheet format when it was kept at import. */
+  const tplLinks = (coll, pid, cls) => {
+    const b = (mine, l) => `<button class="${cls}" data-tpl="${coll}" data-pid="${esc(pid)}"${mine ? ' data-mine="1"' : ''}>${l}</button>`;
+    return keptLayout(proj(pid), coll) ? b(true, 'Template in my format') + (cls === 'tl' ? '<span aria-hidden="true">·</span>' : '') + b(false, 'Standard template') : b(false, 'Download template');
+  };
+  const lowImport = (id, pid, coll) => cust ? '' : `<p class="lowp"><label class="tl">One-time import from Excel<input type="file" class="vh" id="${id}" data-pid="${esc(pid)}" accept=".xlsx,.xlsm,.xls,.csv"></label><span aria-hidden="true">·</span>${tplLinks(coll, pid, 'tl')}<span id="${id}msg" role="status"></span></p>`;
 
   /** Filters above a project's action register: owner organization and responsible group. */
   function actionFilters(p) {
@@ -2843,7 +2996,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + (cust ? '' : `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`);
     } else if (tab === 'financials') {
       body = (WS ? srcPanelWS(p) : srcPanelDemo(p))
-        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label><button class="x" id="tplb">Copy column headers</button></div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
+        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
       body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
@@ -2852,8 +3005,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
         + `${delayFilters(p.id)}${delayTable(p.id)}</section>`;
     } else if (tab === 'actions') {
-      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'tpl')}</section>`
-        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'tplr')}</section>`;
+      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
+        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`;
     } else if (tab === 'ops') {
       body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${exportMenu('activities', p.id)}</div></div>`
         + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each environment, grouped by environment. This project's environments (${esc((p.systems || []).map((x) => sysLabel(p.id, x.name)).join(', ') || 'none yet')}) are set under Details &amp; setup.</p><p class="lowp" style="margin:-6px 0 10px"><button class="tl" data-ptab="people" data-pid="${esc(p.id)}" data-go-sys="1">Edit environments</button></p>`)
@@ -3298,6 +3451,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     app.insertAdjacentHTML('beforeend', invoiceModalHtml());
     app.insertAdjacentHTML('beforeend', mapperHtml());
+    app.insertAdjacentHTML('beforeend', importerHtml());
     if (hmFocus && hmodal) { hmFocus = false; const f = document.getElementById(hmodal.critical ? 'hm-save' : 'hm-val'); if (f) setTimeout(() => f.focus(), 0); }
   }
 
@@ -3653,45 +3807,6 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
 
   /**
-   * One-off upload of billing milestones into a project that has no linked workbook. Uses the sheet named
-   * Billing if there is one, else the first sheet. Matching names are updated and forecast moves are logged
-   * as delays; new names are added; rows not in the sheet are kept.
-   */
-  async function importBilling(file, pid) {
-    const msg = document.getElementById('xlbmsg');
-    if (msg) msg.textContent = 'Reading ' + file.name + '…';
-    try {
-      const p = proj(pid);
-      if (!p) throw new Error('That project no longer exists');
-      if (linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
-      const { wb, opts, rows } = await readWorkbook(file);
-      const sheet = wb.SheetNames.find((n) => /bill/i.test(n)) || wb.SheetNames[0];
-      const data = rows(sheet);
-      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
-      const parsed = C.parseFinancials({ billing: data, revenue: null },
-        Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, opts));
-      const cols = parsed.billingColumns;
-      if (!parsed.billing.length) throw new Error('No rows with a milestone name were found');
-      const old = S.billing.filter((b) => b.pid === pid);
-      const delays = C.billingDelays(old, parsed.billing, { file: file.name });
-      let added = 0, updated = 0;
-      for (const { prev, row } of C.mergeBilling(old, parsed.billing, cols.fields)) {
-        if (prev) { Object.assign(prev, row); updated++; }
-        else { S.billing.push(Object.assign({ id: nextId(), pid }, row)); added++; }
-      }
-      for (const d of delays) addDelay(pid, d, 'Logged automatically', 'Forecast moved in ' + file.name);
-      save();
-      audit('Uploaded billing', `${file.name}: ${added} added, ${updated} updated`, pid);
-      pendingToast = `Billing from ${file.name}: ${added} added, ${updated} updated`
-        + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '')
-        + `. Matched columns: ${Object.entries(cols.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${cols.unused.join(', ') || 'none'}.`;
-      queueRender();
-    } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
-    }
-  }
-
-  /**
    * Update milestones from a Microsoft Project plan saved as Excel (File > Save As > Excel workbook, or Export).
    * Milestones match by name: dates and status are updated, forecast moves are logged in the delay tracker, and new
    * milestones are added. Milestones that are not in the plan are kept.
@@ -3742,47 +3857,241 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return { text: ` and ${plural(n, 'subtask')}${miss}`, audit: `, ${plural(n, 'subtask')}${missed.length ? `, ${missed.length} skipped` : ''}` };
   }
 
-  async function importActions(file, pid) {
-    const msg = document.getElementById('xlmsg');
+  /* ---------- one-time import from a sheet with any headers ----------
+   * Choosing a file opens a window that matches the sheet's columns to the tool's fields (guessed from the headers,
+   * then from the choice saved last time). The user can keep the sheet's own layout: its header names and order, title
+   * rows, column widths, number formats and the columns the tool doesn't use are saved on the project, and the
+   * template and exports are written in that layout. The file is read in this browser only. */
+  let importer = null; // { coll, pid, file, wb, opts, sheet, headerRow, cols, keep }
+  const IMPORT_NAME = { actions: 'action items', risks: 'risks', billing: 'billing milestones' };
+  const IMPORT_MSG = { actions: 'xlmsg', risks: 'xlrmsg', billing: 'xlbmsg' };
+  const IMPORT_SHEET = { actions: /action/i, risks: /risk/i, billing: /bill/i };
+  const TEMPLATE_SHEET = { actions: 'Action items', risks: 'Risks', billing: 'Billing' };
+  /** The saved layout of this project's sheet for a collection, or null. */
+  const layoutOf = (p, coll) => (p && p.layouts && p.layouts[coll]) || null;
+  const keptLayout = (p, coll) => { const l = layoutOf(p, coll); return l && l.keep ? l : null; };
+
+  async function startImport(coll, file, pid) {
+    const msg = document.getElementById(IMPORT_MSG[coll]);
     if (msg) msg.textContent = 'Reading ' + file.name + '…';
     try {
-      const { wb, opts, rows } = await readWorkbook(file);
-      const data = rows(wb.SheetNames[0]);
-      if (!data.length) throw new Error('The first sheet has no rows under a header row');
       const p = proj(pid);
       if (!p) throw new Error('That project no longer exists');
-      const res = C.parseActions(data, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, opts));
-      const added = res.items.map((it) => Object.assign({ id: nextId(), pid, subs: [] }, it));
-      const subNote = importSubs(wb, rows, opts, 'actions', pid, added);
-      for (const it of added) S.actions.push(it);
-      save();
-      audit('Uploaded actions', `${res.items.length} action items from ${file.name}${subNote.audit}`, pid);
-      pendingToast = `Imported ${res.items.length} action items from ${file.name}${subNote.text}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
-      queueRender();
+      if (coll === 'billing' && linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
+      const { wb, opts, rows } = await readWorkbook(file);
+      const saved = layoutOf(p, coll) || (S.settings.lastLayouts || {})[coll] || null;
+      const sheet = (saved && wb.SheetNames.includes(saved.sheetName) && saved.sheetName)
+        || wb.SheetNames.find((n) => IMPORT_SHEET[coll].test(n) && !/sub.?task|comment/i.test(n)) || wb.SheetNames[0];
+      importer = { coll, pid, file, wb, opts, rows, sheet, keep: saved ? !!saved.keep : false, saved };
+      importerSheet();
+      if (msg) msg.textContent = '';
+      drawer = null; hmodal = null; invm = null; mapper = null;
+      rerender();
+      const f = document.getElementById('im-save') || document.getElementById('im-sheet'); if (f) f.focus();
     } catch (err) {
       if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
     }
   }
-
-  async function importRisks(file, pid) {
-    const msg = document.getElementById('xlrmsg');
-    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+  /** Pick the header row (the saved one when its headers still match) and guess the columns for the chosen sheet. */
+  function importerSheet(keepRow) {
+    const im = importer, saved = im.saved;
+    const aoa = sheetArrays(im.wb, im.sheet);
+    if (!keepRow) {
+      const row = saved ? saved.title.length : -1;
+      const same = row >= 0 && saved.headers.every((h) => C.sheetTable(aoa, row).headers.includes(h));
+      im.headerRow = same ? row : C.guessHeaderRow(aoa);
+    }
+    const t = C.sheetTable(aoa, im.headerRow);
+    im.cols = C.guessColumns(im.coll, t.headers, saved && saved.cols);
+    return t;
+  }
+  /** Parse the mapped rows with the collection's own rules. Returns {items, extras}. Throws a readable error. */
+  function importerParse() {
+    const im = importer, p = proj(im.pid);
+    const t = C.sheetTable(sheetArrays(im.wb, im.sheet), im.headerRow);
+    const req = C.IMPORT_FIELDS[im.coll].find((f) => f.req);
+    if (!im.cols[req.k]) throw new Error(`Choose the column that holds the ${req.l.toLowerCase()}`);
+    const a = C.applyColumns(im.coll, t, im.cols);
+    if (!a.rows.length) throw new Error(`No rows have a value in “${im.cols[req.k]}”`);
+    let items;
+    if (im.coll === 'actions') items = C.parseActions(a.rows, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, im.opts)).items;
+    else if (im.coll === 'risks') items = C.parseRisks(a.rows, im.opts).items;
+    else {
+      const parsed = C.parseFinancials({ billing: a.rows, revenue: null }, Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, im.opts));
+      items = parsed.billing; items.fields = parsed.billingColumns.fields;
+    }
+    return { items, extras: a.extras, other: a.other, table: t };
+  }
+  function importerHtml() {
+    if (!importer) return '';
+    const im = importer, p = proj(im.pid);
+    if (!p || cust) { importer = null; return ''; }
+    const aoa = sheetArrays(im.wb, im.sheet), t = C.sheetTable(aoa, im.headerRow);
+    const ex = (h) => { const r = t.rows.find((x) => String(x[h]).trim() !== ''); const v = r ? String(r[h]).trim() : ''; return v ? ` (e.g. ${v.length > 24 ? v.slice(0, 24) + '…' : v})` : ''; };
+    const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label == null ? v : label)}</option>`;
+    const taken = new Set(Object.values(im.cols));
+    const fields = C.IMPORT_FIELDS[im.coll].map((f) => `<div><label for="im-c-${f.k}">${esc(f.l)}${f.req ? ' (required)' : ''}</label><select id="im-c-${f.k}" data-imcol="${f.k}">`
+      + opt('', im.cols[f.k] || '', 'Not in this sheet')
+      + t.headers.map((h) => opt(h, im.cols[f.k] || '', h + (taken.has(h) && im.cols[f.k] !== h ? ' (used)' : '') + ex(h))).join('') + '</select></div>').join('');
+    let preview = '', ok = false, other = [];
     try {
-      if (!proj(pid)) throw new Error('That project no longer exists');
-      const { wb, opts, rows } = await readWorkbook(file);
-      const sheet = wb.SheetNames.find((n) => /risk/i.test(n)) || wb.SheetNames[0];
-      const data = rows(sheet);
-      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
-      const res = C.parseRisks(data, opts);
-      const added = res.items.map((it) => Object.assign({ id: nextId(), pid, subs: [] }, it));
-      const subNote = importSubs(wb, rows, opts, 'risks', pid, added);
-      for (const it of added) S.risks.push(it);
-      save();
-      audit('Uploaded risks', `${res.items.length} risks from ${file.name}${subNote.audit}`, pid);
-      pendingToast = `Imported ${res.items.length} risks from ${file.name}${subNote.text}. Matched columns: ${Object.entries(res.map).map(([h, k]) => h + ' → ' + k).join(', ')}. Not used: ${res.unused.join(', ') || 'none'}.`;
-      queueRender();
-    } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+      const r = importerParse();
+      other = r.other;
+      ok = true;
+      preview = `Will import ${plural(r.items.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`
+        + (im.coll === 'billing' ? ' (matching milestone names are updated, new ones added)' : '') + '.';
+    } catch (e) { preview = e.message + '.'; other = t.headers.filter((h) => !taken.has(h)); }
+    const otherNote = !other.length ? '' : im.keep
+      ? `<p class="cs">Columns the tool doesn’t use are kept with each row and written back in exports: ${esc(other.join(', '))}. They never show in customer view.</p>`
+      : `<p class="cs">Not imported: ${esc(other.join(', '))}.</p>`;
+    return `<div class="scrim" data-imclose="1"></div><div class="hmodal mapm" id="imm" role="dialog" aria-modal="true" aria-labelledby="im-title">`
+      + `<div class="ph"><h2 id="im-title">Import ${esc(IMPORT_NAME[im.coll])}</h2><button class="ic" data-imclose="1" aria-label="Close">×</button></div>`
+      + `<p class="cs-i" style="margin:2px 0 10px">${esc(im.file.name)} for ${esc(p.name)}. The file is read in this browser only and never leaves your PC. Pick the column that holds each field; your choices are remembered for the next import.</p>`
+      + `<div class="grid2"><div><label for="im-sheet">Sheet</label><select id="im-sheet" data-im="sheet">${im.wb.SheetNames.map((n) => opt(n, im.sheet)).join('')}</select></div>`
+      + `<div><label for="im-headerRow">Header row</label><select id="im-headerRow" data-im="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(im.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div></div>`
+      + `<div class="grid2">${fields}</div>`
+      + `<fieldset class="mpl"><legend>Header format</legend>`
+      + `<label><input type="radio" name="im-keep" data-im="keep" value="1"${im.keep ? ' checked' : ''}> Keep my sheet’s headers and layout</label>`
+      + `<label><input type="radio" name="im-keep" data-im="keep" value=""${im.keep ? '' : ' checked'}> Use the standard Delivery Desk headers</label></fieldset>`
+      + `<p class="cs">${im.keep ? 'Exports and the template for this project use your header names, column order, title rows, column widths and number formats. Colours and fonts aren’t kept.' : 'Exports and the template use the standard headers. You can switch to your format at any later import.'}</p>`
+      + otherNote
+      + `<p class="mpprev ${ok ? 'ok' : 'err'}" role="status">${esc(preview)}</p>`
+      + `<div class="hmf"><button class="pri" id="im-save"${ok ? '' : ' disabled'}>Import</button><button class="x" data-imclose="1">Cancel</button></div></div>`;
+  }
+  function importerChange(el) {
+    const im = importer;
+    if (el.dataset.im === 'sheet') { im.sheet = el.value; importerSheet(); }
+    else if (el.dataset.im === 'headerRow') { im.headerRow = Number(el.value); importerSheet(true); }
+    else if (el.dataset.im === 'keep') im.keep = !!el.value;
+    else if (el.dataset.imcol) {
+      const k = el.dataset.imcol;
+      // A column holds one field: picking it here clears it from the other field.
+      for (const [f, h] of Object.entries(im.cols)) if (h === el.value && f !== k) delete im.cols[f];
+      if (el.value) im.cols[k] = el.value; else delete im.cols[k];
+    }
+    rerender();
+    const f = document.getElementById(el.type === 'radio' ? 'im-save' : el.id); if (f) f.focus();
+  }
+  /** What to save about the sheet: header names and order, title rows, widths, number formats, merged title cells. */
+  async function captureLayout(im, t) {
+    const XL = window.XLSX;
+    // Read once more for number formats and column widths: those options also turn dates into Date objects, which
+    // the import itself doesn't expect.
+    let ws = im.wb.Sheets[im.sheet];
+    try { ws = XL.read(await im.file.arrayBuffer(), { type: 'array', cellNF: true, cellStyles: true }).Sheets[im.sheet] || ws; } catch (e) { /* keep the plain read */ }
+    const range = XL.utils.decode_range(ws['!ref'] || 'A1');
+    const aoa = sheetArrays(im.wb, im.sheet);
+    const colInfo = ws['!cols'] || [];
+    const widths = t.headers.map((h, i) => { const c = colInfo[range.s.c + i]; return c ? (c.wch || (c.wpx ? c.wpx / 7 : 0) || c.width || 0) : 0; });
+    const fmts = {};
+    t.headers.forEach((h, i) => {
+      for (let r = im.headerRow + 1; r < Math.min(aoa.length, im.headerRow + 60); r++) {
+        const cell = ws[XL.utils.encode_cell({ r: range.s.r + r, c: range.s.c + i })];
+        if (cell && cell.t === 'n' && cell.z && cell.z !== 'General') { fmts[h] = String(cell.z); break; }
+      }
+    });
+    const txt = (v) => (v instanceof Date ? C.iso(v) : String(v == null ? '' : v));
+    const title = aoa.slice(0, im.headerRow).map((r) => t.headers.map((h, i) => txt((r || [])[i])));
+    const merges = (ws['!merges'] || []).map((m) => ({ s: { r: m.s.r - range.s.r, c: m.s.c - range.s.c }, e: { r: m.e.r - range.s.r, c: m.e.c - range.s.c } }));
+    return C.normalizeLayout({ keep: im.keep, sheetName: im.sheet, headers: t.headers, cols: im.cols, widths, fmts, title, merges, filter: !!ws['!autofilter'] }, im.coll);
+  }
+  async function importerSave() {
+    const im = importer, p = proj(im.pid);
+    if (!p) { importer = null; rerender(); return; }
+    let r;
+    try { r = importerParse(); } catch (e) {
+      const pr = document.querySelector('#imm .mpprev'); if (pr) { pr.textContent = e.message + '.'; pr.className = 'mpprev err'; }
+      return;
+    }
+    const layout = await captureLayout(im, r.table);
+    const xc = (i) => (im.keep && Object.keys(r.extras[i] || {}).length ? r.extras[i] : null);
+    const cols = Object.entries(im.cols).map(([k, h]) => h + ' → ' + (C.IMPORT_FIELDS[im.coll].find((f) => f.k === k) || {}).l).join(', ');
+    let note;
+    if (im.coll === 'billing') {
+      if (linked(p)) { importer = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
+      const old = S.billing.filter((b) => b.pid === p.id);
+      r.items.forEach((b, i) => { const x = xc(i); if (x) b.xc = x; });
+      const delays = C.billingDelays(old, r.items, { file: im.file.name });
+      let added = 0, updated = 0;
+      for (const { prev, row } of C.mergeBilling(old, r.items, r.items.fields.concat(im.keep ? ['xc'] : []))) {
+        if (prev) { Object.assign(prev, row); updated++; } else { S.billing.push(Object.assign({ id: nextId(), pid: p.id }, row)); added++; }
+      }
+      for (const d of delays) addDelay(p.id, d, 'Logged automatically', 'Forecast moved in ' + im.file.name);
+      audit('Uploaded billing', `${im.file.name}: ${added} added, ${updated} updated`, p.id);
+      note = `Billing from ${im.file.name}: ${added} added, ${updated} updated`
+        + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '') + '.';
+    } else {
+      const added = r.items.map((it, i) => { const o = Object.assign({ id: nextId(), pid: p.id, subs: [] }, it); const x = xc(i); if (x) o.xc = x; return o; });
+      const subNote = importSubs(im.wb, im.rows, im.opts, im.coll, p.id, added);
+      for (const it of added) S[im.coll].push(it);
+      audit(im.coll === 'actions' ? 'Uploaded actions' : 'Uploaded risks', `${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.audit}`, p.id);
+      note = `Imported ${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.text}.`;
+    }
+    p.layouts = Object.assign({}, p.layouts, { [im.coll]: layout });
+    S.settings.lastLayouts = Object.assign({}, S.settings.lastLayouts, { [im.coll]: layout });
+    pendingToast = `${note} Columns: ${cols}.${im.keep ? ' Exports and the template now use your sheet’s format.' : ''}`;
+    importer = null;
+    save();
+    queueRender();
+  }
+
+  /** Write items into a sheet in the saved layout of the user's own file. */
+  function layoutSheet(layout, coll, items) {
+    const XL = window.XLSX;
+    const sch = {};
+    for (const c of SCHEMA[coll]) if (c.k) sch[c.k] = c;
+    const valueOf = (r, k) => (k === 'due' || k === 'created' || k === 'planned' || k === 'forecast' || k === 'actual'
+      ? exportVal({ t: 'date' }, r[k]) : exportVal(sch[k] || {}, r[k]));
+    const extraOf = (r, h) => (r.xc && r.xc[h] != null ? r.xc[h] : '');
+    const L = C.layoutAoa(layout, items, valueOf, extraOf, { hide: cust ? [...CUST_HIDDEN] : [], omitExtras: cust });
+    const ws = XL.utils.aoa_to_sheet(L.aoa, { dateNF: 'yyyy-mm-dd' });
+    L.headers.forEach((h, c) => {
+      const z = L.fmts[h];
+      if (!z) return;
+      for (let r = L.headerRow + 1; r < L.aoa.length; r++) { const cell = ws[XL.utils.encode_cell({ r, c })]; if (cell && cell.t === 'n') cell.z = z; }
+    });
+    if (L.widths.some(Boolean)) ws['!cols'] = L.widths.map((w) => ({ wch: w || 12 }));
+    if (L.merges.length) ws['!merges'] = L.merges;
+    if (layout.filter) ws['!autofilter'] = { ref: XL.utils.encode_range({ s: { r: L.headerRow, c: 0 }, e: { r: Math.max(L.headerRow, L.aoa.length - 1), c: Math.max(0, L.headers.length - 1) } }) };
+    return ws;
+  }
+
+  /**
+   * A ready-to-fill workbook: the standard headers (with a sheet of allowed values and, for action items and risks,
+   * a Subtasks sheet), or the project's own saved layout with no rows.
+   */
+  async function downloadTemplate(coll, pid, mine) {
+    try {
+      await loadSheetJS();
+      const XL = window.XLSX, p = proj(pid), wb = XL.utils.book_new();
+      const lay = mine ? keptLayout(p, coll) : null;
+      if (lay) XL.utils.book_append_sheet(wb, layoutSheet(lay, coll, []), lay.sheetName || TEMPLATE_SHEET[coll]);
+      else {
+        const F = C.IMPORT_FIELDS[coll];
+        const ws = XL.utils.aoa_to_sheet([F.map((f) => f.l)]);
+        ws['!cols'] = F.map((f) => ({ wch: f.req ? 40 : f.t ? 14 : 20 }));
+        XL.utils.book_append_sheet(wb, ws, TEMPLATE_SHEET[coll]);
+      }
+      if (SUB_COLLS.has(coll)) {
+        const ws = XL.utils.aoa_to_sheet([[coll === 'actions' ? 'Action' : 'Risk', 'Subtask', 'Owner', 'Due date', 'Status', 'Customer view']]);
+        ws['!cols'] = [{ wch: 40 }, { wch: 36 }, { wch: 20 }, { wch: 14 }, { wch: 14 }, { wch: 22 }];
+        XL.utils.book_append_sheet(wb, ws, 'Subtasks');
+      }
+      // Allowed values for each list column, with this project's organizations and groups.
+      const lists = C.IMPORT_FIELDS[coll].filter((f) => f.o).map((f) => [f.l, C.OPTIONS[f.o]]);
+      if (coll === 'actions') lists.splice(4, 0, ['Owner organization', orgOptions(pid)], ['Responsible group', (p && p.groups) || []]);
+      if (SUB_COLLS.has(coll)) lists.push(['Subtask status', C.OPTIONS.subStatus]);
+      const rows = Math.max(...lists.map((l) => l[1].length), 0);
+      const aoa = [lists.map((l) => l[0])];
+      for (let i = 0; i < rows; i++) aoa.push(lists.map((l) => l[1][i] || ''));
+      aoa.push([], ['Dates: a real Excel date or YYYY-MM-DD. Values outside these lists are read as the closest match or the default. Rows are internal unless Customer view says Shared with customer.']);
+      const ref = XL.utils.aoa_to_sheet(aoa);
+      ref['!cols'] = lists.map(() => ({ wch: 24 }));
+      XL.utils.book_append_sheet(wb, ref, 'Allowed values');
+      const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
+      XL.writeFile(wb, safe(`${TEMPLATE_SHEET[coll]} template${lay && p ? ' - ' + p.name : ''}.xlsx`));
+    } catch (e) {
+      say('Could not make the template: ' + e.message);
     }
   }
 
@@ -4438,15 +4747,16 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && hmodal) { e.preventDefault(); closeHealth(hmodal.critical); return; }
     if (e.key === 'Escape' && mapper) { e.preventDefault(); mapper = null; rerender(); return; }
+    if (e.key === 'Escape' && importer) { e.preventDefault(); importer = null; rerender(); return; }
     if (e.key === 'Escape' && invm) { e.preventDefault(); invm = null; rerender(); return; }
     if (e.key === 'Escape' && drawer) { e.preventDefault(); closeDrawer(); }
   });
 
   app.addEventListener('change', (e) => {
     const el = e.target;
-    if (el.id === 'xlb' && el.files[0]) { const f = el.files[0]; el.value = ''; importBilling(f, Number(el.dataset.pid)); return; }
-    if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; importActions(f, Number(el.dataset.pid)); return; }
-    if (el.id === 'xlr' && el.files[0]) { const f = el.files[0]; el.value = ''; importRisks(f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xlb' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('billing', f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('actions', f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xlr' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('risks', f, Number(el.dataset.pid)); return; }
     if (el.dataset.sel) { const set = sel[el.dataset.sel], id = Number(el.dataset.id); if (el.checked) set.add(id); else set.delete(id); queueRender(); return; }
     if (el.dataset.selall) {
       const coll = el.dataset.selall, pid = Number((location.hash.match(/^#p-(\d+)/) || [])[1]);
@@ -4477,6 +4787,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       queueRender(); return;
     }
     if (el.dataset.mp && mapper) { mapperChange(el); return; }
+    if ((el.dataset.im || el.dataset.imcol) && importer) { importerChange(el); return; }
     if (el.id === 'finmapf' && el.files[0]) { const f = el.files[0]; el.value = ''; remapFin(Number(el.dataset.pid), f); return; }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
@@ -4639,7 +4950,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (d.export) {
       const m = el.closest('details'); if (m) m.open = false;
       if (d.export === 'search') exportExcel('actions', 'all', actionResults(), 'Search results', d.dest);
-      else exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid), null, '', d.dest, !!d.histonly);
+      else exportExcel(d.export, d.pid === 'all' ? 'all' : Number(d.pid), null, '', d.dest, !!d.histonly, d.std === '1');
       return;
     }
     if (d.cust) { setCust(d.cust); drawer = null; audit('Started customer view', d.cust); hdr(); location.hash = 'portfolio'; rerender(); return; }
@@ -4655,6 +4966,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
     if (d.invclose) { invm = null; rerender(); return; }
     if (d.mpclose) { mapper = null; rerender(); return; }
+    if (d.imclose) { importer = null; rerender(); return; }
+    if (el.id === 'im-save') { importerSave(); return; }
+    if (d.tpl) { downloadTemplate(d.tpl, Number(d.pid), d.mine === '1'); return; }
+    if (d.layoutstd) { const p = proj(d.pid), l = layoutOf(p, d.layoutstd); if (l) { l.keep = false; save(); audit('Changed', `${EXPORT_NAMES[d.layoutstd]}: back to the standard headers for exports`, p.id); rerender(); } return; }
     if (el.id === 'mp-save') { mapperSave(); return; }
     if (d.finmap) { remapFin(Number(d.finmap)); return; }
     if (d.finunmap) { const p = proj(d.finunmap); if (p) { p.finMap = null; save(); audit('Changed', 'Billing and revenue column mapping removed', p.id); rerender(); } return; }
@@ -4831,18 +5146,6 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
       copyText(h, 'Sheet headers copied.'); return;
     }
-    if (el.id === 'tplb') {
-      const h = 'Milestone\tAmount\tPlanned date\tForecast date\tInvoiced on\tStatus\tOwner\tOwner email';
-      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet.'); return;
-    }
-    if (el.id === 'tpl') {
-      const h = 'Action\tType\tSeverity\tPriority\tOwner organization\tResponsible group\tOwner(s)\tOwner email(s)\tOpened\tDue date\tStatus\tCustomer view';
-      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet. For subtasks, add a second sheet named Subtasks with: Action, Subtask, Owner, Due date, Status, Customer view.'); return;
-    }
-    if (el.id === 'tplr') {
-      const h = 'Risk\tImpact area\tProbability\tImpact\tMitigation\tOwner\tStatus\tCustomer view';
-      copyText(h, 'Headers copied. Paste them into row 1 of a new Excel sheet. For subtasks, add a second sheet named Subtasks with: Risk, Subtask, Owner, Due date, Status, Customer view.'); return;
-    }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
@@ -4866,7 +5169,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; hmodal = null; invm = null; mapper = null; topbar.classList.remove('open');
+    drawer = null; hmodal = null; invm = null; mapper = null; importer = null; topbar.classList.remove('open');
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });
 
