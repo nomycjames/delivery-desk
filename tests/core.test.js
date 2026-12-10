@@ -420,3 +420,66 @@ test('subtask comments are stamped when added and kept oldest first', () => {
   assert.deepEqual(subs[0].comments.map((x) => x.text), ['Waiting on legal', 'second']);
   assert.deepEqual(subs[1].comments, []);
 });
+
+test('guessColumns matches custom headers, prefers the saved choice, and never uses a column twice', () => {
+  const hs = ['Sr No', 'Issue Description', 'Raised On', 'Target Date', 'Assigned To', 'Current Status', 'Remarks'];
+  const g = C.guessColumns('actions', hs);
+  assert.equal(g.title, 'Issue Description');
+  assert.equal(g.created, 'Raised On');
+  assert.equal(g.due, 'Target Date');
+  assert.equal(g.owner, 'Assigned To');
+  assert.equal(g.status, 'Current Status');
+  assert.equal(g.type, undefined);
+  const saved = C.guessColumns('actions', hs, { status: 'Current Status', title: 'Remarks' });
+  assert.equal(saved.status, 'Current Status');
+  assert.equal(saved.title, 'Remarks');
+  assert.equal(Object.values(saved).length, new Set(Object.values(saved)).size);
+  assert.equal(C.guessColumns('actions', ['Action', 'Owner(s)', 'Owner email(s)', 'Due date']).ownerEmail, 'Owner email(s)');
+  assert.equal(C.guessColumns('billing', ['Milestone', 'Invoiced on']).actual, 'Invoiced on');
+});
+
+test('applyColumns feeds the standard parsers and keeps the other columns per row', () => {
+  const aoa = [['Tracker for ACME'], [], ['Sr No', 'Issue Description', 'Target Date', 'Current Status', 'Remarks'],
+    [1, 'Fix VPN', 46343, 'WIP', 'Waiting on IT'], [2, '', 46344, 'New', 'blank title is skipped'], [3, 'Ship build', '', 'done', '']];
+  const hr = C.guessHeaderRow(aoa);
+  assert.equal(hr, 2);
+  const t = C.sheetTable(aoa, hr);
+  const cols = { title: 'Issue Description', due: 'Target Date', status: 'Current Status' };
+  const a = C.applyColumns('actions', t, cols);
+  assert.deepEqual(a.other, ['Sr No', 'Remarks']);
+  assert.equal(a.rows.length, 2);
+  const res = C.parseActions(a.rows, { today: '2026-12-10' });
+  assert.equal(res.items.length, 2);
+  assert.equal(res.items[0].title, 'Fix VPN');
+  assert.equal(res.items[0].due, '2026-11-17');
+  assert.equal(res.items[0].status, 'Work in progress');
+  assert.equal(res.items[1].status, 'Closed');
+  assert.deepEqual(a.extras[0], { 'Sr No': 1, Remarks: 'Waiting on IT' });
+  assert.deepEqual(a.extras[1], { 'Sr No': 3 });
+  const b = C.applyColumns('billing', C.sheetTable([['Payment', 'Value'], ['M1', '$1,200']], 0), { name: 'Payment', amount: 'Value' });
+  assert.equal(C.parseFinancials({ billing: b.rows, revenue: null }).billing[0].amount, 1200);
+});
+
+test('a saved layout is cleaned and written back in the same order, without hidden or unknown columns in customer view', () => {
+  const l = C.normalizeLayout({ keep: true, sheetName: 'Issues/Log', headers: ['Sr No', 'Issue', 'Visibility', 'Due'], cols: { title: 'Issue', share: 'Visibility', due: 'Due', owner: 'Gone' },
+    widths: [6, 50, 'x', 12], fmts: { Due: 'dd-mmm-yy', 'Sr No': 'General' }, title: [['ACME issues', '', '', '']], merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 1 } }] }, 'actions');
+  assert.equal(l.sheetName, 'Issues Log');
+  assert.deepEqual(l.cols, { title: 'Issue', share: 'Visibility', due: 'Due' });
+  assert.deepEqual(l.widths, [6, 50, 0, 12]);
+  assert.deepEqual(l.fmts, { Due: 'dd-mmm-yy' });
+  assert.equal(l.merges.length, 1);
+  assert.equal(C.normalizeLayout({ headers: [] }, 'actions'), null);
+  const items = [{ title: 'A', share: 'Internal only', due: '2026-12-01', xc: { 'Sr No': 7 } }];
+  const val = (r, k) => r[k], ext = (r, h) => (r.xc || {})[h];
+  const full = C.layoutAoa(l, items, val, ext);
+  assert.deepEqual(full.aoa, [['ACME issues', '', '', ''], ['Sr No', 'Issue', 'Visibility', 'Due'], [7, 'A', 'Internal only', '2026-12-01']]);
+  assert.equal(full.headerRow, 1);
+  assert.equal(full.merges.length, 1);
+  const custView = C.layoutAoa(l, items, val, ext, { hide: ['share'], omitExtras: true });
+  assert.deepEqual(custView.aoa, [['Issue', 'Due'], ['A', '2026-12-01']]);
+  assert.deepEqual(custView.widths, [50, 12]);
+  assert.equal(custView.merges.length, 0);
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'P', layouts: { actions: l, bogus: l } }], settings: { lastLayouts: { risks: Object.assign({}, l, { cols: { title: 'Issue' } }) } } });
+  assert.deepEqual(Object.keys(st.projects[0].layouts), ['actions']);
+  assert.equal(st.settings.lastLayouts.risks.cols.title, 'Issue');
+});
