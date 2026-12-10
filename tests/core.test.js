@@ -410,3 +410,13 @@ test('parseSubtasks and attachSubtasks read a Subtasks sheet by parent title', (
   assert.throws(() => C.parseSubtasks([{ Subtask: 'x' }]), /Parent/);
   assert.equal(C.parseSubtasks([{ Risk: 'R1', Subtask: 's' }]).items[0].parent, 'R1');
 });
+
+test('subtask comments are stamped when added and kept oldest first', () => {
+  assert.equal(C.newComment('   ', 'Ana'), null);
+  const c = C.newComment('  Waiting on legal  ', 'Ana', new Date('2026-12-10T15:04:00Z'));
+  assert.deepEqual(c, { at: '2026-12-10T15:04:00.000Z', text: 'Waiting on legal', by: 'Ana' });
+  const subs = C.normalizeSubs([{ id: 1, title: 's', comments: [
+    { at: '2026-12-11T09:00:00Z', text: 'second', by: 'B' }, c, { at: 'not a date', text: 'x' }, { at: '2026-12-09T09:00:00Z', text: '  ' }, null] }, { id: 2, title: 't' }]);
+  assert.deepEqual(subs[0].comments.map((x) => x.text), ['Waiting on legal', 'second']);
+  assert.deepEqual(subs[1].comments, []);
+});

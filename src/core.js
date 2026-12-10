@@ -668,14 +668,14 @@
       const p = by.get(norm(s.parent));
       if (!p) { missed.push(s); continue; }
       p.subs = normalizeSubs(p.subs);
-      p.subs.push(Object.assign({ id: nextSubId(p.subs) }, { title: s.title, owner: s.owner, due: s.due, status: s.status, share: s.share }));
+      p.subs.push(Object.assign({ id: nextSubId(p.subs) }, { title: s.title, owner: s.owner, due: s.due, status: s.status, share: s.share, comments: [] }));
     }
     return missed;
   }
 
   /* ---------- subtasks ----------
-   * Action items and risks can hold subtasks: r.subs = [{ id, title, owner, due, status, share }]. Ids are unique
-   * within their parent. Each subtask has its own customer view flag; in customer view a subtask shows only when it
+   * Action items and risks can hold subtasks: r.subs = [{ id, title, owner, due, status, share, comments }]. Ids are
+   * unique within their parent. comments = [{ at (ISO date and time, stamped when submitted), text, by }], oldest first. Each subtask has its own customer view flag; in customer view a subtask shows only when it
    * and its parent are both shared. */
   const nextSubId = (subs) => (subs || []).reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
   function normalizeSubs(list) {
@@ -686,11 +686,24 @@
       if (!Number.isInteger(id) || id <= 0 || seen.has(id)) id = 0;
       out.push({ id, title: String(x.title == null ? '' : x.title), owner: String(x.owner == null ? '' : x.owner),
         due: isDate(x.due) ? x.due : '', status: OPTIONS.subStatus.includes(x.status) ? x.status : pick(x.status, OPTIONS.subStatus, 'Open'),
-        share: OPTIONS.share.includes(x.share) ? x.share : 'Internal only' });
+        share: OPTIONS.share.includes(x.share) ? x.share : 'Internal only', comments: normalizeComments(x.comments) });
       if (id) seen.add(id);
     }
     for (const x of out) if (!x.id) { x.id = nextSubId(out); seen.add(x.id); }
     return out;
+  }
+  /** Keep comments with text and a real timestamp, oldest first. */
+  function normalizeComments(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter((c) => c && typeof c === 'object' && String(c.text == null ? '' : c.text).trim() && !isNaN(Date.parse(c.at)))
+      .map((c) => ({ at: String(c.at), text: String(c.text).trim(), by: String(c.by == null ? '' : c.by) }))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  }
+  /** A new comment stamped with the time it is submitted. Returns null for blank text. */
+  function newComment(text, by, now) {
+    const t = String(text == null ? '' : text).trim();
+    if (!t) return null;
+    return { at: (now || new Date()).toISOString(), text: t.slice(0, 4000), by: String(by || '') };
   }
   const isOpenSub = (x) => x.status === 'Open' || x.status === 'In progress';
   /** Subtasks that may be shown: all of them normally; in customer view only shared ones under a shared parent. */
@@ -1039,7 +1052,7 @@
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
-    SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, nextSubId, isOpenSub, visibleSubs, subProgress,
+    SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,

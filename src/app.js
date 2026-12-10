@@ -838,13 +838,22 @@
       } else XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows(coll, list), { cellDates: true }), EXPORT_NAMES[coll].slice(0, 31));
       if (SUB_COLLS.has(coll) && !histOnly) {
         // One row per subtask, naming its parent by title so the file can be imported again. Customer view: shared only.
-        const parentCol = coll === 'actions' ? 'Action' : 'Risk', subs = [];
+        const parentCol = coll === 'actions' ? 'Action' : 'Risk', subs = [], cms = [];
         for (const r of list) for (const x of subsOf(r)) {
           const o = { Project: (proj(r.pid) || {}).name || '', [parentCol]: r.title || '', Subtask: x.title, Owner: x.owner, 'Due date': exportVal({ t: 'date' }, x.due), Status: x.status };
           if (!cust) o['Customer view'] = x.share;
+          o.Comments = (x.comments || []).length;
           subs.push(o);
+          // Every comment on its own row, with the date and time it was added.
+          for (const c of x.comments || []) cms.push({ Project: o.Project, [parentCol]: r.title || '', Subtask: x.title, 'Date and time': new Date(c.at), 'Added by': c.by, Comment: c.text });
         }
         if (subs.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(subs, { cellDates: true }), 'Subtasks');
+        if (cms.length) {
+          const ws = XLSX.utils.json_to_sheet(cms, { cellDates: true, dateNF: 'yyyy-mm-dd hh:mm' });
+          ws['!cols'] = [{ wch: 24 }, { wch: 36 }, { wch: 28 }, { wch: 17 }, { wch: 18 }, { wch: 70 }];
+          ws['!autofilter'] = { ref: ws['!ref'] };
+          XLSX.utils.book_append_sheet(wb, ws, 'Subtask comments');
+        }
       }
       if (coll === 'delays') {
         const hist = [];
@@ -936,7 +945,22 @@
     return subsOf(r).map((x) => `<tr class="subr click" data-edit="${esc(e)}" data-id="${esc(r.id)}">${pick ? '<td class="selc"></td>' : ''}<td colspan="${span - (pick ? 1 : 0)}" data-l="Subtask"><div class="subl">`
       + `<span class="subi" aria-hidden="true">↳</span>${subStatusSel(e, r, x)}<span class="subt">${tx(x.title)}${shareTag(x)}</span>`
       + `<span class="cs-i">${x.owner ? esc(x.owner) : 'Unassigned'}</span><span class="cs-i nw">${x.due ? 'Due ' + fd(x.due) : 'No due date'}${subLate(x) ? ' ' + pill('p-bad', daysBetween(x.due, today) + 'd late') : ''}</span>`
+      + (x.comments && x.comments.length ? `<span class="cs-i nw" title="${esc(lastComment(x))}">${plural(x.comments.length, 'comment')}</span>` : '')
       + '</div></td></tr>').join('');
+  }
+  const lastComment = (x) => { const c = x.comments[x.comments.length - 1]; return c ? `${when(c.at)}${c.by ? ' · ' + c.by : ''}: ${c.text}` : ''; };
+  /* Subtask comments: open in the drawer per subtask; typed text is kept while the page re-renders. */
+  const subCmOpen = new Set(), subCmDraft = {};
+  const subKey = (e, r, x) => `${e}|${r.id}|${x.id}`;
+  function subComments(e, r, x) {
+    const key = subKey(e, r, x), list = x.comments || [], open = subCmOpen.has(key);
+    const btn = `<button class="tl" data-subcm="${esc(key)}" aria-expanded="${open}">${open ? 'Hide comments' : list.length ? `Comments (${list.length})` : 'Add a comment'}</button>`;
+    if (!open) return `<div class="subcm">${btn}</div>`;
+    const items = list.map((c) => `<li><span class="cs-i nw">${esc(when(c.at))}${c.by ? ' · ' + esc(c.by) : ''}</span><div class="cmt">${esc(c.text)}</div></li>`).join('');
+    return `<div class="subcm">${btn}${items ? `<ul class="cmts">${items}</ul>` : ''}`
+      + `<div class="cmadd"><textarea rows="2" data-subc="${esc(key)}" aria-label="New comment on ${esc(x.title || 'subtask')}" placeholder="Write a comment">${esc(subCmDraft[key] || '')}</textarea>`
+      + `<button data-subcadd="${esc(key)}">Add comment</button></div>`
+      + (!cust && x.share === SHARED && C.isShared(r) ? '<span class="cs">This subtask is shared, so its comments show in customer view.</span>' : '') + '</div>';
   }
   /** The Subtasks block in an action item's or risk's drawer. */
   function subEditor(e, r) {
@@ -946,7 +970,8 @@
       + `<input ${a(x, 'owner')} value="${esc(x.owner)}" aria-label="Owner" placeholder="Owner"><input type="date" ${a(x, 'due')} value="${esc(x.due)}" aria-label="Due date">`
       + subStatusSel(e, r, x)
       + (cust ? '' : `<select ${a(x, 'share')} aria-label="Customer view">${O.share.map((o) => `<option value="${esc(o)}"${o === x.share ? ' selected' : ''}>${o === SHARED ? 'Shared' : 'Internal'}</option>`).join('')}</select>`)
-      + `<button class="x" data-subdel="${esc(e)}|${esc(r.id)}|${esc(x.id)}" aria-label="Delete subtask ${esc(x.title || 'untitled')}" title="Delete subtask">×</button></li>`).join('');
+      + `<button class="x" data-subdel="${esc(e)}|${esc(r.id)}|${esc(x.id)}" aria-label="Delete subtask ${esc(x.title || 'untitled')}" title="Delete subtask">×</button>`
+      + subComments(e, r, x) + '</li>').join('');
     const pr = C.subProgress(list);
     const note = cust ? '' : `<span class="cs">Each subtask has its own customer view. Internal subtasks never show in customer view${C.isShared(r) ? '' : ', and while this ' + ADD_LABEL[e] + ' is internal none of its subtasks do'}.</span>`;
     return `<div class="df full"><label>Subtasks${list.length ? ` <span class="cs-i">· ${pr.done} of ${pr.total} done</span>` : ''}</label>`
@@ -3009,6 +3034,7 @@
 
   app.addEventListener('input', (e) => {
     const id = e.target.id;
+    if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hl-note' || id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
     if (/^inv-(to|cc|subject|body)$/.test(id)) {
@@ -3212,11 +3238,25 @@
       const [e, id] = d.subadd.split('|'), { r } = subRef(e, id);
       if (!r) return;
       r.subs = C.normalizeSubs(r.subs);
-      const x = { id: C.nextSubId(r.subs), title: '', owner: '', due: '', status: 'Open', share: cust ? SHARED : 'Internal only' };
+      const x = { id: C.nextSubId(r.subs), title: '', owner: '', due: '', status: 'Open', share: cust ? SHARED : 'Internal only', comments: [] };
       r.subs.push(x); save();
       audit('Added', `subtask to ${ADD_LABEL[e]} “${rowLabel(e, r)}”${x.share === SHARED ? ' (shared with customer)' : ''}`, r.pid);
       rerender();
       const f = document.querySelector(`#drawer [data-subid="${x.id}"][data-subk="title"]`); if (f) f.focus();
+      return;
+    }
+    if (d.subcm) { if (subCmOpen.has(d.subcm)) subCmOpen.delete(d.subcm); else subCmOpen.add(d.subcm); rerender(); const t = document.querySelector(`#drawer [data-subc="${d.subcm}"]`); if (t) t.focus(); return; }
+    if (d.subcadd) {
+      const [e, id, sid] = d.subcadd.split('|'), { r, x } = subRef(e, id, sid);
+      const t = document.querySelector(`#drawer [data-subc="${d.subcadd}"]`);
+      if (!r || !x) return;
+      const c = C.newComment(t ? t.value : subCmDraft[d.subcadd], byName());
+      if (!c) { if (t) t.focus(); return; }
+      x.comments = (x.comments || []).concat(c);
+      delete subCmDraft[d.subcadd]; save();
+      audit('Comment added', `subtask “${x.title || 'untitled'}” of ${ADD_LABEL[e]} “${rowLabel(e, r)}”: ${c.text.length > 200 ? c.text.slice(0, 200) + '…' : c.text}`, r.pid);
+      rerender();
+      const t2 = document.querySelector(`#drawer [data-subc="${d.subcadd}"]`); if (t2) t2.focus();
       return;
     }
     if (d.subdel) {
