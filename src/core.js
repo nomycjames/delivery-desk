@@ -29,6 +29,7 @@
   /** Add n days to a local date (or today) and return "YYYY-MM-DD". */
   function addDays(n, from) {
     const d = from ? parseDate(from) : todayDate();
+    if (!d) return '';
     d.setDate(d.getDate() + n);
     return iso(d);
   }
@@ -93,9 +94,12 @@
     if (v instanceof Date) return isNaN(v) ? '' : iso(v);
     const s = String(v).trim();
     let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-    if (m) return m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+    if (m) {
+      const cand = m[1] + '-' + pad(m[2]) + '-' + pad(m[3]);
+      return parseDate(cand) ? cand : '';
+    }
     m = /^(\d{4})-(\d{1,2})$/.exec(s);
-    if (m) return m[1] + '-' + pad(m[2]) + '-01';
+    if (m) return +m[2] >= 1 && +m[2] <= 12 ? m[1] + '-' + pad(m[2]) + '-01' : '';
     // Other text such as "11/17/2026" or "Nov 17 2026": Date() parses these as local time.
     const d = new Date(s);
     return isNaN(d) ? '' : iso(d);
@@ -109,13 +113,41 @@
 
   /* ---------- text and numbers ---------- */
 
+  const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+  const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  function setProp(o, k, v) {
+    if (k === '__proto__') Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+    else o[k] = v;
+  }
+
   const esc = (s) =>
     String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const norm = (x) => String(x == null ? '' : x).toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  /** Only http(s) links are ever rendered as hrefs. */
-  const safeUrl = (u) => (/^https:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '');
+  /** Only clean https:// links (no embedded credentials) are ever rendered as hrefs. */
+  function safeUrl(u) {
+    const s = String(u || '').trim();
+    if (!/^https:\/\//i.test(s)) return '';
+    try {
+      const parsed = new URL(s);
+      return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? s : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** Only genuine https://*.sharepoint.com/ links without embedded credentials. */
+  function safeSharePointUrl(u) {
+    const s = safeUrl(u);
+    if (!s) return '';
+    try {
+      const parsed = new URL(s);
+      return /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.sharepoint\.com$/i.test(parsed.hostname) ? s : '';
+    } catch (e) {
+      return '';
+    }
+  }
 
   /**
    * Parse a number typed by people or exported from finance systems.
@@ -328,15 +360,15 @@
     for (const h of hs) {
       const n = norm(h);
       for (const [field, aliases] of Object.entries(headers)) {
-        if (!used.has(field) && aliases.includes(n)) { map[h] = field; used.add(field); break; }
+        if (!used.has(field) && aliases.includes(n)) { setProp(map, h, field); used.add(field); break; }
       }
     }
     const out = (rows || []).map((r) => {
       const o = {};
-      for (const [h, field] of Object.entries(map)) o[field] = r[h];
+      for (const [h, field] of Object.entries(map)) o[field] = hasOwn(r, h) ? r[h] : '';
       return o;
     });
-    return { map, rows: out, fields: used, unused: hs.filter((h) => !map[h]) };
+    return { map, rows: out, fields: used, unused: hs.filter((h) => !hasOwn(map, h)) };
   }
 
   const isBlank = (v) => v === '' || v == null;
@@ -422,8 +454,12 @@
     if (m && +m[2] >= 1 && +m[2] <= 12) return m[1] + '-' + pad(m[2]);
     m = /^(\d{1,2})[-\/.](\d{4})$/.exec(s);
     if (m && +m[1] >= 1 && +m[1] <= 12) return m[2] + '-' + pad(m[1]);
-    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); // US dates such as 1/31/2027
-    if (m) return m[3] + '-' + pad(m[1]);
+    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); // US (MM/DD/YYYY) or international (DD/MM/YYYY)
+    if (m) {
+      const a = +m[1], b = +m[2];
+      if (a >= 1 && a <= 12 && b >= 1 && b <= 31) return m[3] + '-' + pad(a);
+      if (b >= 1 && b <= 12 && a >= 1 && a <= 31) return m[3] + '-' + pad(b);
+    }
     return '';
   }
   const cellText = (v) => String(v == null ? '' : v).trim();
@@ -440,17 +476,18 @@
   function sheetTable(aoa, headerRow) {
     const hr = (aoa && aoa[headerRow]) || [];
     const width = Math.max(hr.length, ...((aoa || []).slice(headerRow + 1, headerRow + 200).map((r) => (r || []).length)), 0);
-    const seen = {}, headers = [], raw = [];
+    const seen = new Map(), headers = [], raw = [];
     for (let i = 0; i < width; i++) {
       const v = hr[i];
       let h = cellText(v instanceof Date ? iso(v) : v);
       if (!h) { let n = i, c = ''; do { c = String.fromCharCode(65 + (n % 26)) + c; n = Math.floor(n / 26) - 1; } while (n >= 0); h = 'Column ' + c; }
-      if (seen[h]) h += ' (' + (++seen[h]) + ')'; else seen[h] = 1;
+      const count = seen.get(h) || 0;
+      if (count) { seen.set(h, count + 1); h += ' (' + (count + 1) + ')'; } else seen.set(h, 1);
       headers.push(h); raw.push(v);
     }
     const rows = (aoa || []).slice(headerRow + 1).filter((r) => r && r.some((v) => cellText(v))).map((r) => {
       const o = {};
-      headers.forEach((h, i) => { o[h] = r[i] == null ? '' : r[i]; });
+      headers.forEach((h, i) => { setProp(o, h, r[i] == null ? '' : r[i]); });
       return o;
     });
     return { headers, raw, rows };
@@ -459,7 +496,7 @@
   function distinctValues(rows, col, max) {
     const out = [], seen = new Set();
     for (const r of rows || []) {
-      const v = cellText(r[col]);
+      const v = cellText(hasOwn(r, col) ? r[col] : '');
       if (v && !seen.has(v)) { seen.add(v); out.push(v); if (out.length >= (max || 500)) break; }
     }
     return out;
@@ -468,8 +505,8 @@
   function monthColumns(table, opts) {
     return table.headers.map((h, i) => ({ h, period: monthOf(table.raw[i], opts) || monthOf(h, opts) })).filter((x) => x.period);
   }
-  const lastDay = (period) => { const [y, m] = period.split('-').map(Number); return iso(new Date(y, m, 0)); };
-  const monthName = (period) => { const [y, m] = period.split('-').map(Number); return MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1) + ' ' + y; };
+  const lastDay = (period) => { const [y, m] = String(period || '').split('-').map(Number); return y && m >= 1 && m <= 12 ? iso(new Date(y, m, 0)) : ''; };
+  const monthName = (period) => { const [y, m] = String(period || '').split('-').map(Number); return y && m >= 1 && m <= 12 ? MONTHS[m - 1][0].toUpperCase() + MONTHS[m - 1].slice(1) + ' ' + y : String(period || ''); };
   const FINMAP_KEYS = ['sheet', 'projCol', 'projVal', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol', 'billLabel', 'revLabel'];
   /** A saved column mapping, kept to plain short strings; null when there is none. */
   function normalizeFinMap(raw) {
@@ -719,11 +756,15 @@
     const rows = [], extras = [];
     if (!cols || !cols[req.k]) return { rows, extras, other };
     for (const r of table.rows) {
-      if (!cellText(r[cols[req.k]])) continue;
+      const reqVal = hasOwn(r, cols[req.k]) ? r[cols[req.k]] : '';
+      if (!cellText(reqVal)) continue;
       const o = {};
-      for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) o[f.l] = r[cols[f.k]];
+      for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) setProp(o, f.l, hasOwn(r, cols[f.k]) ? r[cols[f.k]] : '');
       const x = {};
-      for (const h of other) if (cellText(r[h])) x[h] = r[h] instanceof Date ? iso(r[h]) : r[h];
+      for (const h of other) {
+        if (UNSAFE_KEYS.has(h) || !hasOwn(r, h)) continue;
+        if (cellText(r[h])) setProp(x, h, r[h] instanceof Date ? iso(r[h]) : r[h]);
+      }
       rows.push(o); extras.push(x);
     }
     return { rows, extras, other };
@@ -740,12 +781,12 @@
     if (!headers.length) return null;
     const cols = {};
     for (const f of IMPORT_FIELDS[coll || 'actions']) {
-      const h = raw.cols && t(raw.cols[f.k], 120).trim();
+      const h = raw.cols && hasOwn(raw.cols, f.k) && t(raw.cols[f.k], 120).trim();
       if (h && headers.includes(h) && !Object.values(cols).includes(h)) cols[f.k] = h;
     }
     const widths = (Array.isArray(raw.widths) ? raw.widths : []).slice(0, headers.length).map((w) => { const n = Number(w); return n > 0 && n < 256 ? Math.round(n * 10) / 10 : 0; });
     const fmts = {};
-    for (const h of headers) if (raw.fmts && typeof raw.fmts[h] === 'string' && raw.fmts[h] !== 'General') fmts[h] = t(raw.fmts[h], 60);
+    for (const h of headers) if (!UNSAFE_KEYS.has(h) && hasOwn(raw.fmts, h) && typeof raw.fmts[h] === 'string' && raw.fmts[h] !== 'General') setProp(fmts, h, t(raw.fmts[h], 60));
     const title = (Array.isArray(raw.title) ? raw.title : []).slice(0, 10).map((r) => (Array.isArray(r) ? r : []).slice(0, headers.length).map((v) => t(v, 300)));
     const sheetName = t(raw.sheetName, 31).replace(/[\\/?*[\]:]/g, ' ').trim();
     // Merged cells in the title rows, such as a banner across the sheet.
@@ -764,15 +805,15 @@
    */
   function layoutAoa(layout, items, valueOf, extraOf, opts) {
     opts = opts || {};
-    const fieldOf = {};
-    for (const [k, h] of Object.entries(layout.cols)) fieldOf[h] = k;
+    const fieldOf = new Map();
+    for (const [k, h] of Object.entries(layout.cols)) fieldOf.set(h, k);
     const hide = new Set(opts.hide || []);
-    const keepCol = (h) => (fieldOf[h] ? !hide.has(fieldOf[h]) : !opts.omitExtras);
+    const keepCol = (h) => (fieldOf.has(h) ? !hide.has(fieldOf.get(h)) : !opts.omitExtras);
     const idx = layout.headers.map((h, i) => i).filter((i) => keepCol(layout.headers[i]));
     const headers = idx.map((i) => layout.headers[i]);
     const title = opts.omitExtras ? [] : layout.title.map((r) => idx.map((i) => (r[i] == null ? '' : r[i])));
     const body = items.map((it) => headers.map((h) => {
-      const v = fieldOf[h] ? valueOf(it, fieldOf[h]) : extraOf(it, h);
+      const v = fieldOf.has(h) ? valueOf(it, fieldOf.get(h)) : extraOf(it, h);
       return v == null ? '' : v;
     }));
     return { aoa: title.concat([headers], body), headers, headerRow: title.length, widths: idx.map((i) => layout.widths[i] || 0), fmts: layout.fmts,
@@ -1062,6 +1103,20 @@
   const mailtoLink = (to, cc, subject, body) => 'mailto:' + encodeURIComponent(String(to || '').replace(/\s+/g, '')).replace(/%40/g, '@').replace(/%3B/gi, ';').replace(/%2C/gi, ',')
     + '?' + [cc ? 'cc=' + encodeURIComponent(String(cc).replace(/\s+/g, '')) : '', 'subject=' + encodeURIComponent(subject || ''), 'body=' + encodeURIComponent(String(body || '').replace(/\r?\n/g, '\r\n'))].filter(Boolean).join('&');
 
+  /** Keep only plain extra-column values (no prototype keys or corrupted non-objects). */
+  function normalizeExtras(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const out = {};
+    let n = 0;
+    for (const [k, v] of Object.entries(raw)) {
+      if (UNSAFE_KEYS.has(k) || !k.trim() || n >= 100) continue;
+      const key = k.slice(0, 120);
+      if (typeof v === 'number' && isFinite(v)) { setProp(out, key, v); n++; }
+      else if ((typeof v === 'string' || typeof v === 'boolean') && String(v).trim()) { setProp(out, key, String(v).slice(0, 2000)); n++; }
+    }
+    return n ? out : undefined;
+  }
+
   /** Bring rows saved by earlier versions up to date. Mutates and returns s. */
   function migrate(s) {
     const org = s.settings.orgName;
@@ -1088,6 +1143,7 @@
     }
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
     for (const k of ['actions', 'risks']) for (const r of s[k]) r.subs = normalizeSubs(r.subs);
+    for (const k of ['actions', 'risks', 'billing']) for (const r of s[k]) if ('xc' in r) { const x = normalizeExtras(r.xc); if (x) r.xc = x; else delete r.xc; }
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (h.completed == null) h.completed = '';
@@ -1108,7 +1164,7 @@
       if (!email || seen.has(email) || !/^[0-9a-f]{32,128}$/.test(String(u.hash)) || !/^[0-9a-f]{16,64}$/.test(String(u.salt))) continue;
       seen.add(email);
       out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
-        iter: Number.isInteger(u.iter) && u.iter >= 10000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
+        iter: Number.isInteger(u.iter) && u.iter >= 10000 && u.iter <= 1000000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
     }
     // There is always at least one admin: if none is marked, the earliest account is.
     if (out.length && !out.some((u) => u.admin)) {
@@ -1118,7 +1174,8 @@
   }
 
   /** Each person appends to their own audit file, so two laptops never write the same file at once. */
-  const auditFile = (email) => String(email || 'unknown').toLowerCase().replace('@', '_at_').replace(/[^a-z0-9._-]/g, '_') + '.jsonl';
+  const auditFile = (email) => String(email || 'unknown').toLowerCase().replace('@', '_at_')
+    .replace(/[^a-z0-9._-]/g, (c) => '_x' + c.charCodeAt(0).toString(16) + '_') + '.jsonl';
 
   /** Parse one audit file (one JSON object per line). Broken lines, e.g. from a half-synced file, are skipped. */
   function parseAudit(text) {
@@ -1139,8 +1196,8 @@
   function auditCsv(entries) {
     const cell = (v) => {
       let s = String(v == null ? '' : v);
-      if (/^[=+\-@]/.test(s)) s = "'" + s;
-      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      if (/^[\t\r\n ]*[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const rows = [['When (UTC)', 'User', 'Email', 'Action', 'Project', 'Detail']]
       .concat(entries.map((e) => [e.at, e.name, e.user, e.action, e.project, e.detail]));
@@ -1182,7 +1239,7 @@
 
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
-    excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, emailOrBlank, parseNumber, money, moneyShort,
+    excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,

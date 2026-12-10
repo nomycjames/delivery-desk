@@ -131,7 +131,7 @@ The default look is calm and compact: muted steel-blue accents on soft stone sur
 
 Folded groups are remembered in the browser. The tab or sidebar item under the pointer is highlighted.
 
-**Settings → Look** switches, per browser, to the Liquid Glass style: translucent, blurred panels over a soft colour background, with a segmented tab bar. Surfaces turn solid when the system asks for reduced transparency.
+**Settings → Look** switches, per browser, between the Clean and Liquid Glass styles (translucent, blurred panels over a soft colour background, with a segmented tab bar; surfaces turn solid when the system asks for reduced transparency) and between **System**, **Light**, and **Dark** themes.
 
 ## Reporting and search
 
@@ -143,12 +143,12 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 ## Screens and editing
 
-- **Top bar:** Delivery Desk on the left; on the right the attention pill, Search, who is signed in (or Guest with Sign in), and **Open shared folder** in sample mode.
-- **Sidebar:** views with icons (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to icons only. On a phone the top bar has a project picker; ☰ opens the menu.
+- **Top bar:** Delivery Desk on the left; once signed in, the attention and invoice pills, Search, who is signed in with Sign out, and **Open shared folder** in sample mode.
+- **Sidebar:** views with icons (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to icons and project monograms. On a phone the top bar has a project picker; ☰ opens the menu.
 - **Action rows** stay on one line: the responsible group is the group header (the column is hidden when grouped), the resource's email shows on hover and in the drawer, the late pill sits next to the due date, and **Priority** shows one badge only for Critical/High severity or High/Critical urgency.
 - **Portfolio:** the Projects table comes right after the four cards, then billing vs revenue and the billing runway.
 - **Search:** select any action row to edit it in the drawer. **Summary:** the per-section filters sit under **Filter items**, with a one-line summary when folded.
-- **Project page:** four headline cards (billing at risk, revenue vs billing, delivery and delays, actions and risks), then five tabs: Overview (health, billing vs revenue, overdue actions, high risks, runways), Financials, Delivery, Actions & risks, and Details & setup. A red badge on a tab counts what needs attention there.
+- **Project page:** four headline cards (billing at risk, revenue & billing, delivery and delays, actions and risks), then seven tabs: Overview (health, billing vs revenue, overdue actions, high risks, runways), Financials, Delivery, Actions & risks, Activities & versions, Handover, and Details & setup. A red badge on a tab counts what needs attention there.
 - **Tables** show formatted values (currency, dates) that wrap rather than scroll. Status stays editable in the row, and delays keep **Reset forecast** and **History** in the row. To edit anything else, click the row or **Edit**: a side drawer opens with every field. **+ Add** opens the drawer for the new row. Delete is at the bottom of the drawer. Esc or **Done** closes it.
 - **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes). The drawer footer shows **Changes save automatically** (or **Saved** in a shared workspace).
 
