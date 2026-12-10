@@ -10,6 +10,7 @@ Only SheetJS 0.20.3 is used: 0.18.5, the last version on npm, has known security
 Every vendor file is checked against src/vendor/SHA256SUMS before it is inlined.
 """
 import argparse
+import base64
 import hashlib
 import pathlib
 import re
@@ -96,8 +97,11 @@ def load_vendor(version):
 
 def script_tag(js, label):
     # Escape "</script" so inlined code can never close its own tag.
+    js = js.replace('\r\n', '\n').replace('\r', '\n')
     safe = re.sub(r'</(script)', r'<\\/\1', js, flags=re.I)
-    return f'<script>/* {label} */\n{safe}\n</script>'
+    body = f'/* {label} */\n{safe}\n'
+    digest = base64.b64encode(hashlib.sha256(body.encode('utf-8')).digest()).decode('ascii')
+    return f'<script>{body}</script>', f"'sha256-{digest}'"
 
 
 def build():
@@ -110,19 +114,37 @@ def build():
         fail(f'src/vendor/{vendor_file(CURRENT).name} is missing. Run: python3 build.py --fetch')
     sheetjs = load_vendor(version)
 
-    html = (SRC / 'index.html').read_text(encoding='utf-8')
+    html = (SRC / 'index.html').read_text(encoding='utf-8').replace('\r\n', '\n')
     html = re.sub(r'<!-- build:remove-start.*?<!-- build:remove-end -->\n?', '', html, flags=re.S)
+    hashes = []
     for i, name in enumerate(('core.js', 'app.js')):
         marker = f'<!-- build:inline {name} -->\n<script src="{name}"></script>'
         if marker not in html:
             fail(f'src/index.html has no build:inline marker for {name}')
-        code = script_tag((SRC / name).read_text(encoding='utf-8'), f'Delivery Desk {name}')
+        code, code_hash = script_tag((SRC / name).read_text(encoding='utf-8'), f'Delivery Desk {name}')
         if i == 0:
-            code = script_tag(sheetjs, f'SheetJS Community Edition {version}, Apache-2.0') + '\n' + code
+            vcode, vhash = script_tag(sheetjs, f'SheetJS Community Edition {version}, Apache-2.0')
+            hashes.append(vhash)
+            code = vcode + '\n' + code
+        hashes.append(code_hash)
         html = html.replace(marker, code)
+    csp_marker = '<!-- build:csp -->'
+    if csp_marker not in html:
+        fail('src/index.html has no build:csp marker')
+    csp = (
+        "default-src 'none'; "
+        f"script-src {' '.join(hashes)}; "
+        "style-src 'unsafe-inline'; "
+        "img-src data:; "
+        "connect-src 'none'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "form-action 'none'"
+    )
+    html = html.replace(csp_marker, f'<meta http-equiv="Content-Security-Policy" content="{csp}">')
     DIST.mkdir(exist_ok=True)
     out = DIST / 'Delivery Desk.html'
-    out.write_text(html, encoding='utf-8')
+    out.write_text(html, encoding='utf-8', newline='\n')
     print(f'Wrote {out.relative_to(ROOT)} ({len(html):,} bytes, SheetJS {version})')
 
 

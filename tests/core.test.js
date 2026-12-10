@@ -483,3 +483,94 @@ test('a saved layout is cleaned and written back in the same order, without hidd
   assert.deepEqual(Object.keys(st.projects[0].layouts), ['actions']);
   assert.equal(st.settings.lastLayouts.risks.cols.title, 'Issue');
 });
+
+test('safeUrl and safeSharePointUrl enforce https, valid hostnames, and no embedded credentials', () => {
+  assert.equal(C.safeUrl('https://contoso.sharepoint.com/sites/Delivery'), 'https://contoso.sharepoint.com/sites/Delivery');
+  assert.equal(C.safeUrl('https://user:pass@contoso.sharepoint.com/a'), '');
+  assert.equal(C.safeUrl('https://evil@contoso.com/a'), '');
+  assert.equal(C.safeUrl('javascript:alert(1)'), '');
+  assert.equal(C.safeUrl('http://contoso.sharepoint.com/a'), '');
+
+  assert.equal(C.safeSharePointUrl('https://contoso.sharepoint.com/sites/Delivery/fin.xlsx'), 'https://contoso.sharepoint.com/sites/Delivery/fin.xlsx');
+  assert.equal(C.safeSharePointUrl('https://contoso-my.sharepoint.com/:x:/r/doc.xlsx'), 'https://contoso-my.sharepoint.com/:x:/r/doc.xlsx');
+  assert.equal(C.safeSharePointUrl('https://evil.com/?x=.sharepoint.com/a.xlsx'), '');
+  assert.equal(C.safeSharePointUrl('https://evil.com/#.sharepoint.com/a.xlsx'), '');
+  assert.equal(C.safeSharePointUrl('https://user@contoso.sharepoint.com/a.xlsx'), '');
+  assert.equal(C.safeSharePointUrl('https://evilsharepoint.com/a.xlsx'), '');
+  assert.equal(C.safeSharePointUrl('https://sharepoint.com/a.xlsx'), '');
+  assert.equal(C.safeSharePointUrl('http://contoso.sharepoint.com/a.xlsx'), '');
+});
+
+test('dates reject impossible calendar values and monthOf supports DD/MM/YYYY without crashing readMapped', () => {
+  assert.equal(C.toISODate('2026-02-30'), '');
+  assert.equal(C.toISODate('2026-13'), '');
+  assert.equal(C.toISODate('2026-00'), '');
+  assert.equal(C.toISODate('2026-02-28'), '2026-02-28');
+  assert.equal(C.addDays(5, 'not-a-date'), '');
+  assert.equal(C.monthOf('31/01/2027'), '2027-01');
+  assert.equal(C.monthOf('2026-13'), '');
+
+  const aoa = [
+    ['Month', 'Billing Forecast', 'Revenue Forecast'],
+    ['31/01/2027', 50000, 40000],
+    ['28/02/2027', 60000, 55000],
+    ['99/99/2027', 1000, 1000],
+  ];
+  const res = C.readMapped(aoa, { headerRow: 0, layout: 'rows', monthCol: 'Month', billF: 'Billing Forecast', revF: 'Revenue Forecast' });
+  assert.equal(res.billing.length, 2);
+  assert.equal(res.billing[0].forecast, '2027-01-31');
+  assert.equal(res.billing[1].forecast, '2027-02-28');
+  assert.equal(res.revenue.length, 2);
+});
+
+test('workbook helpers and state normalization are safe against prototype keys like toString, constructor, and __proto__', () => {
+  const aoa = [
+    ['toString', 'toString', 'constructor', '__proto__', 'Action'],
+    ['v1', 'v2', 'c1', 'p1', 'Ship release'],
+  ];
+  const tbl = C.sheetTable(aoa, 0);
+  assert.deepEqual(tbl.headers, ['toString', 'toString (2)', 'constructor', '__proto__', 'Action']);
+  assert.equal(tbl.rows[0].Action, 'Ship release');
+  assert.equal(({}).polluted, undefined);
+
+  const applied = C.applyColumns('actions', tbl, { title: 'Action' });
+  assert.equal(applied.rows.length, 1);
+  assert.equal(applied.rows[0].Action, 'Ship release');
+  assert.equal(Object.prototype.hasOwnProperty.call(applied.extras[0], 'toString'), true);
+  assert.equal(Object.prototype.hasOwnProperty.call(applied.extras[0], '__proto__'), false);
+
+  const lay = C.normalizeLayout({ keep: true, sheetName: 'Actions', headers: ['toString', 'constructor', 'Action'], cols: { title: 'Action' }, widths: [10, 10, 30], fmts: { toString: '0', __proto__: '0' } }, 'actions');
+  const items = [{ title: 'Ship release', xc: { toString: 'secret', constructor: 'secret2' } }];
+  const custOut = C.layoutAoa(lay, items, (r, k) => r[k], (r, h) => (r.xc && Object.prototype.hasOwnProperty.call(r.xc, h) ? r.xc[h] : ''), { omitExtras: true });
+  assert.deepEqual(custOut.aoa, [['Action'], ['Ship release']]);
+
+  const dirtyJson = JSON.parse('{"projects":[{"id":1,"name":"P"}],"actions":[{"id":1,"pid":1,"title":"A","xc":{"Note":"ok","__proto__":"bad","constructor":"bad","nested":{"a":1}}}]}');
+  const clean = C.normalizeState(dirtyJson);
+  assert.deepEqual(clean.actions[0].xc, { Note: 'ok' });
+});
+
+test('normalizeUsers caps PBKDF2 iterations and audit helpers defuse formulas and filename collisions', () => {
+  const salt = '0123456789abcdef0123456789abcdef';
+  const hash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const users = C.normalizeUsers([
+    { email: 'a@co.com', name: 'A', salt, hash, iter: 999999999, admin: true },
+    { email: 'b@co.com', name: 'B', salt, hash, iter: 5 },
+    { email: 'c@co.com', name: 'C', salt, hash, iter: 300000 },
+  ]);
+  assert.equal(users[0].iter, 150000);
+  assert.equal(users[1].iter, 150000);
+  assert.equal(users[2].iter, 300000);
+
+  const csv = C.auditCsv([
+    { at: '2026-12-10T00:00:00Z', user: 'a@co.com', name: 'A', action: 'Changed', project: 'P', detail: '\t=CMD()' },
+    { at: '2026-12-10T00:00:01Z', user: 'a@co.com', name: 'A', action: 'Changed', project: 'P', detail: ' =1+1' },
+    { at: '2026-12-10T00:00:02Z', user: 'a@co.com', name: 'A', action: 'Changed', project: 'P', detail: 'line1\rline2' },
+  ]);
+  assert.match(csv, /'\t=CMD\(\)/);
+  assert.match(csv, /' =1\+1/);
+  assert.match(csv, /"line1\rline2"/);
+
+  assert.equal(C.auditFile('a.patel@co.com'), 'a.patel_at_co.com.jsonl');
+  assert.notEqual(C.auditFile('a+b@co.com'), C.auditFile('a_b@co.com'));
+});
+
