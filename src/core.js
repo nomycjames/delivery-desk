@@ -207,6 +207,7 @@
     urgency: ['High', 'Medium', 'Low'],
     actionStatus: ['New', 'Work in progress', 'Cancelled', 'Duplicate', 'Closed', 'Invalid', 'On hold'],
     share: ['Internal only', 'Shared with customer'],
+    report: ['Not included', 'To', 'CC'],
     side: ['Internal', 'Customer'],
     billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
     revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
@@ -220,7 +221,7 @@
     health: ['Green', 'Amber', 'Red'],
     activityType: ['Installation', 'Configuration', 'Integration', 'Testing', 'Upgrade', 'Migration', 'Maintenance', 'Support', 'Other'],
     activityStatus: ['Planned', 'In progress', 'Done', 'On hold', 'Cancelled'],
-    handoverStatus: ['Not started', 'In progress', 'Done', 'Not applicable'],
+    handoverStatus: ['Not started', 'In progress', 'Complete'],
     subStatus: ['Open', 'In progress', 'Done', 'Cancelled'],
   };
   const SYSTEM_TYPES = ['Lab', 'Staging', 'Production', 'DR', 'Other'];
@@ -296,18 +297,36 @@
     return prefix || def;
   }
 
+  /** Several values typed in one cell ("Revenue; Schedule", "Billing, Scope"), each mapped onto opts, joined with "; ". */
+  function pickMany(v, opts, def) {
+    const out = String(v == null ? '' : v).split(/\s*[;,\/\n]\s*|\s+and\s+|\s*&\s*/i).map((x) => pick(x, opts, '')).filter((x, i, a) => x && a.indexOf(x) === i);
+    return out.length ? out.join('; ') : def;
+  }
+
   /* ---------- workbook parsing ---------- */
 
   const BILLING_HEADERS = {
     name: ['milestone', 'billingmilestone', 'name', 'description', 'item'],
-    amount: ['amount', 'value', 'billingamount', 'invoiceamount'],
-    planned: ['planned', 'planneddate', 'plannedbilldate', 'baseline', 'baselinedate', 'plan'],
+    task: ['tasknumber', 'taskno', 'tasknum', 'task', 'projecttask', 'tasknbr'],
+    event: ['eventnumber', 'eventno', 'eventnum', 'event', 'billingevent', 'eventnbr'],
+    amount: ['amount', 'billamt', 'billamount', 'billingamt', 'value', 'billingamount', 'invoiceamount'],
+    planned: ['planned', 'planneddate', 'plannedbilldate', 'baseline', 'baselinedate', 'plan', 'date', 'billdate', 'eventdate'],
     forecast: ['forecast', 'forecastdate', 'forecastbilldate'],
     actual: ['actual', 'actualdate', 'invoiced', 'invoicedate', 'invoicedon', 'actualbilldate', 'billedon'],
     status: ['status', 'state'],
     owner: ['owner', 'billingowner'],
     ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
+    notes: ['comments', 'comment', 'notes', 'remarks'],
   };
+  /** A billing line's name: its milestone name, or built from its Oracle task and event numbers. */
+  function billingName(o) {
+    const n = String(o.name == null ? '' : o.name).trim();
+    if (n) return n;
+    const t = String(o.task == null ? '' : o.task).trim(), e = String(o.event == null ? '' : o.event).trim();
+    return [t ? 'Task ' + t : '', e ? 'Event ' + e : ''].filter(Boolean).join(' · ');
+  }
+  /** Key that matches a billing line between uploads: task and event numbers when the sheet has them, else the name. */
+  const billingKey = (r) => (String(r.task || '').trim() || String(r.event || '').trim() ? 'te:' + norm(r.task) + '|' + norm(r.event) : 'n:' + norm(r.name));
   const REVENUE_HEADERS = {
     period: ['month', 'period'],
     planned: ['planned', 'plannedrevenue', 'plan', 'budget'],
@@ -382,14 +401,19 @@
 
   /* ---------- Microsoft Project plan (Excel export) ---------- */
   const PLAN_HEADERS = {
-    name: ['name', 'taskname', 'task', 'milestone', 'title'],
+    id: ['id', 'uniqueid', 'taskid', 'wbs', 'planid'],
+    name: ['taskname', 'name', 'task', 'milestonename', 'title', 'milestone'],
+    phase: ['phase', 'stage', 'workstream', 'group', 'summarytask'],
+    status: ['status'],
+    owner: ['owner', 'resourcenames', 'resource', 'assignedto'],
+    ownerEmail: ['owneremail', 'email'],
     start: ['start', 'startdate'],
     finish: ['finish', 'finishdate', 'end', 'enddate', 'forecast'],
     baseline: ['baselinefinish', 'baseline', 'baselineenddate', 'plannedfinish', 'planned'],
     actual: ['actualfinish', 'actual', 'actualenddate'],
     pct: ['complete', 'percentcomplete', 'pctcomplete', 'percentagecomplete'],
-    milestone: ['milestone', 'ismilestone'],
-    summary: ['summary', 'issummary'],
+    milestone: ['milestoneflag', 'milestone', 'ismilestone'],
+    summary: ['summaryflag', 'summary', 'issummary'],
     outline: ['outlinelevel', 'level', 'outline'],
     duration: ['duration'],
   };
@@ -402,7 +426,9 @@
     opts = opts || {};
     const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
     const m = mapRows(rows, PLAN_HEADERS);
-    if (!m.fields.has('name') || !m.fields.has('finish')) throw new Error('Expected the Name and Finish columns from a Microsoft Project export');
+    if (!m.fields.has('name') || !(m.fields.has('finish') || m.fields.has('baseline'))) throw new Error('Expected a task or milestone name column and a Finish (forecast) or Baseline (planned) date column');
+    // which: 'flag' = rows flagged as milestones (or zero duration); 'all' = every task that isn't a summary row.
+    const all = opts.which === 'all';
     const yes = (v) => /^(yes|y|true|1)$/i.test(String(v == null ? '' : v).trim());
     const zeroDur = (v) => /^0(\.0+)?\s*(d|day|days|edays|w|wks|h|hrs|mo|mons)?\??$/i.test(String(v == null ? '' : v).trim());
     const phases = []; // phases[level] = summary task name
@@ -412,30 +438,48 @@
       if (!name) continue;
       const level = Number(o.outline) || 1;
       if (m.fields.has('summary') ? yes(o.summary) : false) { phases[level] = name; phases.length = level + 1; continue; }
-      const isMs = m.fields.has('milestone') ? yes(o.milestone) : m.fields.has('duration') ? zeroDur(o.duration) : true;
+      const isMs = all || (m.fields.has('milestone') ? yes(o.milestone) : m.fields.has('duration') ? zeroDur(o.duration) : true);
       if (!isMs) continue;
-      const finish = toISODate(o.finish, dateOpts), base = toISODate(o.baseline, dateOpts), act = toISODate(o.actual, dateOpts);
-      const pct = parseNumber(String(o.pct == null ? '' : o.pct).replace('%', ''));
-      const done = !!act || pct === 100;
-      let phase = '';
-      for (let l = Math.min(level - 1, phases.length - 1); l >= 0; l--) if (phases[l]) { phase = phases[l]; break; }
-      out.push({ phase, name, planned: base || finish, forecast: finish, actual: act || (done ? finish : ''),
-        status: done ? 'Complete' : pct > 0 ? 'In progress' : 'Not started' });
+      const base = toISODate(o.baseline, dateOpts), finish = toISODate(o.finish, dateOpts) || base, act = toISODate(o.actual, dateOpts);
+      let pct = o.pct;
+      if (typeof pct === 'number' && pct > 0 && pct <= 1 && !/%/.test(String(pct))) pct = Math.round(pct * 100); // 0.5 from a % cell
+      pct = parseNumber(String(pct == null ? '' : pct).replace('%', ''));
+      const given = String(o.status == null ? '' : o.status).trim();
+      const st = given ? pick(given, OPTIONS.milestoneStatus, '') : '';
+      const done = !!act || pct === 100 || st === 'Complete';
+      let phase = String(o.phase == null ? '' : o.phase).trim();
+      if (!phase) for (let l = Math.min(level - 1, phases.length - 1); l >= 0; l--) if (phases[l]) { phase = phases[l]; break; }
+      const row = { phase, name, planned: base || finish, forecast: finish, actual: act || (done ? finish : ''),
+        status: st || (done ? 'Complete' : pct > 0 ? 'In progress' : 'Not started') };
+      const id = String(o.id == null ? '' : o.id).trim();
+      if (id) row.planId = id.slice(0, 40);
+      if (m.fields.has('owner') && String(o.owner || '').trim()) row.owner = String(o.owner).trim();
+      if (m.fields.has('ownerEmail') && emailOrBlank(o.ownerEmail)) row.ownerEmail = emailOrBlank(o.ownerEmail);
+      out.push(row);
     }
     return { milestones: out, columns: m.map };
   }
-  /** Match plan milestones to existing ones by name. Returns changes to apply; does not mutate. */
+  /**
+   * Match plan milestones to existing ones: by the plan's task ID first, then by name, so a renamed task in an updated
+   * plan still updates its milestone. Returns changes to apply and the existing milestones the plan no longer has
+   * (missing); does not mutate.
+   */
   function mergePlan(existing, incoming) {
+    const byId = new Map(existing.filter((x) => x.planId).map((x) => [String(x.planId), x]));
     const byName = new Map(existing.map((x) => [norm(x.name), x]));
-    const updates = [], adds = [];
+    const updates = [], adds = [], matched = new Set();
     for (const n of incoming) {
-      const cur = byName.get(norm(n.name));
-      if (!cur) { adds.push(n); continue; }
+      let cur = n.planId && byId.get(String(n.planId));
+      const byPlanId = !!cur && !matched.has(cur);
+      if (!byPlanId) cur = byName.get(norm(n.name));
+      if (!cur || matched.has(cur)) { adds.push(n); continue; }
+      matched.add(cur);
       const ch = {};
-      for (const k of ['phase', 'planned', 'forecast', 'actual', 'status']) if (n[k] && n[k] !== cur[k]) ch[k] = n[k];
+      // The name changes only when the task ID matched (a renamed task); a name match keeps the existing spelling.
+      for (const k of [byPlanId ? 'name' : '', 'phase', 'planned', 'forecast', 'actual', 'status', 'planId', 'owner', 'ownerEmail']) if (k && n[k] && n[k] !== cur[k]) ch[k] = n[k];
       if (Object.keys(ch).length) updates.push({ row: cur, changes: ch });
     }
-    return { updates, adds };
+    return { updates, adds, missing: existing.filter((x) => !matched.has(x)) };
   }
 
   /* ---------- any finance sheet, read through a column mapping the user picks ----------
@@ -581,14 +625,17 @@
     if (!sheets.billing && !sheets.revenue) throw new Error('No sheet named Billing or Revenue was found');
     if (sheets.billing) {
       const m = mapRows(sheets.billing, BILLING_HEADERS);
-      if (sheets.billing.length && !m.fields.has('name')) throw new Error('The Billing sheet needs a Milestone column');
+      if (sheets.billing.length && !m.fields.has('name') && !m.fields.has('task') && !m.fields.has('event')) throw new Error('The Billing sheet needs a Milestone column, or Task Number and Event Number columns');
       result.billing = m.rows
-        .filter((o) => String(o.name == null ? '' : o.name).trim())
+        .filter((o) => billingName(o))
         .map((o) => {
           const planned = toISODate(o.planned, dateOpts);
           const actual = toISODate(o.actual, dateOpts);
           return {
-            name: String(o.name).trim(),
+            name: billingName(o),
+            task: String(o.task == null ? '' : o.task).trim(),
+            event: String(o.event == null ? '' : o.event).trim(),
+            notes: String(o.notes == null ? '' : o.notes).trim(),
             amount: parseNumber(o.amount),
             planned,
             forecast: toISODate(o.forecast, dateOpts) || planned,
@@ -632,7 +679,9 @@
       .filter((o) => str(o.title))
       .map((o) => {
         let org = str(o.org);
-        if (org && norm(org) === norm(orgName)) org = orgName;
+        const no = norm(org);
+        if (org && (no === 'both' || (customer && no.includes(norm(orgName)) && no.includes(norm(customer))))) org = BOTH;
+        else if (org && no === norm(orgName)) org = orgName;
         else if (org && customer && norm(org) === norm(customer)) org = customer;
         else if (!org) org = pick(o.side, OPTIONS.side, 'Internal') === 'Customer' && customer ? customer : orgName;
         const groups = opts.groups || [];
@@ -663,7 +712,7 @@
     const str = (v) => String(v == null ? '' : v).trim();
     const items = m.rows.filter((o) => str(o.title)).map((o) => ({
       title: str(o.title),
-      area: pick(o.area, OPTIONS.riskArea, 'Schedule'),
+      area: pickMany(o.area, OPTIONS.riskArea, 'Schedule'),
       prob: pick(o.prob, OPTIONS.level, 'Medium'),
       impact: pick(o.impact, OPTIONS.level, 'Medium'),
       mitigation: str(o.mitigation),
@@ -713,12 +762,21 @@
       { k: 'status', l: 'Status', o: 'riskStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
     ],
     billing: [
-      { k: 'name', l: 'Milestone', req: true }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned date', t: 'date' },
+      { k: 'task', l: 'Task Number', req: true }, { k: 'event', l: 'Event Number', req: true }, { k: 'name', l: 'Milestone', req: true },
+      { k: 'planned', l: 'Date', t: 'date' }, { k: 'amount', l: 'Bill Amt', t: 'num' }, { k: 'notes', l: 'Comments' },
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
     ],
+    // A project plan (Microsoft Project export or the plan template). Labels are what parsePlan reads.
+    milestones: [
+      { k: 'id', l: 'ID' }, { k: 'phase', l: 'Phase' }, { k: 'name', l: 'Task name', req: true },
+      { k: 'baseline', l: 'Baseline finish', t: 'date' }, { k: 'finish', l: 'Finish', t: 'date' }, { k: 'actual', l: 'Actual finish', t: 'date' },
+      { k: 'pct', l: '% complete', t: 'num' }, { k: 'status', l: 'Status', o: 'milestoneStatus' }, { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
+      { k: 'milestone', l: 'Milestone flag' }, { k: 'summary', l: 'Summary flag', tpl: false }, { k: 'outline', l: 'Outline level', t: 'num', tpl: false },
+      { k: 'duration', l: 'Duration', tpl: false },
+    ],
   };
-  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS };
+  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS, milestones: PLAN_HEADERS };
 
   /**
    * Guess which header holds each field: the saved choice first (when that header is still there), then the
@@ -750,14 +808,14 @@
    * uses, keyed by their header, so they can be written back in the same layout.
    */
   function applyColumns(coll, table, cols) {
-    const req = IMPORT_FIELDS[coll].find((f) => f.req);
+    const reqs = IMPORT_FIELDS[coll].filter((f) => f.req && cols && cols[f.k]);
     const used = new Set(Object.values(cols || {}).filter(Boolean));
     const other = table.headers.filter((h) => !used.has(h));
     const rows = [], extras = [];
-    if (!cols || !cols[req.k]) return { rows, extras, other };
+    if (!reqs.length) return { rows, extras, other };
     for (const r of table.rows) {
-      const reqVal = hasOwn(r, cols[req.k]) ? r[cols[req.k]] : '';
-      if (!cellText(reqVal)) continue;
+      // A row is kept when any identifying field (title; or milestone, task or event number) has a value.
+      if (!reqs.some((f) => hasOwn(r, cols[f.k]) && cellText(r[cols[f.k]]))) continue;
       const o = {};
       for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) setProp(o, f.l, hasOwn(r, cols[f.k]) ? r[cols[f.k]] : '');
       const x = {};
@@ -876,23 +934,34 @@
   const subProgress = (subs) => ({ total: (subs || []).length, done: (subs || []).filter((x) => !isOpenSub(x)).length });
 
   /**
+   * Find the existing billing row for each uploaded one: by task and event numbers when present, else by name. Rows
+   * with the same key are matched in order, so two rows with the same name pair up first with first.
+   */
+  function billingMatcher(oldRows) {
+    const by = new Map(), seen = new Map();
+    const put = (k, r) => { if (!by.has(k)) by.set(k, []); by.get(k).push(r); };
+    for (const r of oldRows) { put(billingKey(r), r); if (billingKey(r).startsWith('te:')) put('n:' + norm(r.name), r); }
+    const taken = new Set();
+    return (r) => {
+      for (const k of [billingKey(r), 'n:' + norm(r.name)]) {
+        const list = by.get(k) || [];
+        let i = seen.get(k) || 0;
+        while (i < list.length && taken.has(list[i])) i++;
+        if (i < list.length) { seen.set(k, i + 1); taken.add(list[i]); return list[i]; }
+      }
+      return undefined;
+    };
+  }
+
+  /**
    * Compare old and new billing rows and return delay entries for forecasts that moved later.
    * Rows are matched by name and by occurrence, so two rows with the same name are compared in order.
    */
   function billingDelays(oldRows, newRows, info) {
-    const seen = new Map();
-    const byName = new Map();
-    for (const r of oldRows) {
-      const k = norm(r.name);
-      if (!byName.has(k)) byName.set(k, []);
-      byName.get(k).push(r);
-    }
+    const match = billingMatcher(oldRows);
     const out = [];
     for (const r of newRows) {
-      const k = norm(r.name);
-      const i = seen.get(k) || 0;
-      seen.set(k, i + 1);
-      const prev = (byName.get(k) || [])[i];
+      const prev = match(r);
       if (!prev || !isDate(prev.forecast) || !isDate(r.forecast)) continue;
       if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
       if (daysBetween(prev.forecast, r.forecast) > 0) {
@@ -912,18 +981,10 @@
   function mergeBilling(oldRows, newRows, fields) {
     const has = new Set(fields || []);
     if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
-    const seen = new Map();
-    const byName = new Map();
-    for (const r of oldRows) {
-      const k = norm(r.name);
-      if (!byName.has(k)) byName.set(k, []);
-      byName.get(k).push(r);
-    }
+    if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
+    const match = billingMatcher(oldRows);
     return newRows.map((r) => {
-      const k = norm(r.name);
-      const i = seen.get(k) || 0;
-      seen.set(k, i + 1);
-      const prev = (byName.get(k) || [])[i] || null;
+      const prev = match(r) || null;
       if (!prev) return { prev: null, row: r };
       const row = {};
       for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
@@ -1005,18 +1066,33 @@
   }
 
   /** Reminder schedule rules. Returns a reminder kind or ''. */
-  function actionReminder(daysToDue) {
-    if (!isFinite(daysToDue)) return '';
-    if (daysToDue === 2 || daysToDue === 0) return 'due';
-    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
+  /**
+   * Reminder rules: for action items, billing and milestones, the days before the date to send a "due" email and how
+   * often to repeat while overdue (0 = never); and whether the Monday slip digest goes out. An admin sets the
+   * workspace default; a project can use its own.
+   */
+  const REM_DEFAULT = { actions: { on: true, before: [2, 0], every: 3 }, billing: { on: true, before: [7, 2], every: 3 }, milestones: { on: true, before: [7, 2], every: 3 }, digest: { on: true } };
+  function normalizeRules(raw, base) {
+    const b = base || REM_DEFAULT, out = {};
+    for (const k of ['actions', 'billing', 'milestones']) {
+      const r = (raw && raw[k]) || {}, d = b[k];
+      const days = Array.isArray(r.before) ? r.before : r.before != null ? String(r.before).split(/[\s,;]+/) : d.before;
+      const before = [...new Set(days.map((x) => parseInt(x, 10)).filter((x) => Number.isInteger(x) && x >= 0 && x <= 90))].sort((x, y) => y - x).slice(0, 6);
+      const ev = parseInt(r.every, 10);
+      out[k] = { on: r.on == null ? d.on : !!r.on, before: r.before == null ? d.before.slice() : before, every: Number.isInteger(ev) && ev >= 0 && ev <= 60 ? ev : d.every };
+    }
+    out.digest = { on: raw && raw.digest && raw.digest.on != null ? !!raw.digest.on : b.digest.on };
+    return out;
+  }
+  /** 'due', 'overdue' or '' for an item `daysToDue` days from its date, under one kind's rule. */
+  function ruleReminder(daysToDue, rule) {
+    if (!isFinite(daysToDue) || !rule || !rule.on) return '';
+    if (daysToDue >= 0 && rule.before.includes(daysToDue)) return 'due';
+    if (daysToDue < 0 && rule.every > 0 && daysToDue % rule.every === 0) return 'overdue';
     return '';
   }
-  function dueReminder(daysToDue) {
-    if (!isFinite(daysToDue)) return '';
-    if (daysToDue === 7 || daysToDue === 2) return 'due';
-    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
-    return '';
-  }
+  const actionReminder = (daysToDue, rules) => ruleReminder(daysToDue, (rules || REM_DEFAULT).actions);
+  const dueReminder = (daysToDue, rule) => ruleReminder(daysToDue, rule || REM_DEFAULT.billing);
 
   /** Join recipients without dangling commas. */
   const recipients = (...xs) => xs.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
@@ -1026,10 +1102,30 @@
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
+  /** Owner organization value for items owned jointly by the internal organization and the customer. */
+  const BOTH = 'Both';
+  /** Fiscal year: the month Q1 starts (1-12) and whether FY27 is the year that ends or starts in 2027. Mavenir: Q1 Feb-Apr ... Q4 Nov-Jan. */
+  const DEFAULT_FY = { fyStart: 2, fyName: 'end' };
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /** Fiscal quarter of an ISO date: { q, fy, label: 'Q4 FY27' }, or null for no date. */
+  function fiscalQuarter(date, settings) {
+    if (!isDate(date)) return null;
+    const st = settings || DEFAULT_FY, start = st.fyStart >= 1 && st.fyStart <= 12 ? st.fyStart : DEFAULT_FY.fyStart;
+    const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7));
+    const startYear = m >= start ? y : y - 1;
+    const q = Math.floor(((m - start + 12) % 12) / 3) + 1;
+    const fy = st.fyName === 'start' || start === 1 ? startYear : startYear + 1;
+    return { q, fy, label: `Q${q} FY${String(fy).slice(-2)}` };
+  }
+  /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
+  const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
+  /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
+  const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
+  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
-    users: [], settings: blankSettings(), next: 1, rev: 0 });
+    users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
   /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
   /** Saved sheet layouts by collection (actions, risks, billing). */
@@ -1060,6 +1156,26 @@
         .filter((x, i, a) => x.name && a.findIndex((y) => norm(y.name) === norm(x.name)) === i).slice(0, 200);
       s.lastFinMap = normalizeFinMap(raw.lastFinMap);
       s.lastLayouts = normalizeLayouts(raw.lastLayouts);
+      // Customer view options per customer name: which optional sections are shown while screen sharing.
+      if (raw.custView && typeof raw.custView === 'object') {
+        for (const [n, o] of Object.entries(raw.custView).slice(0, 300)) {
+          const name = t(n, 120);
+          if (!name || !o || typeof o !== 'object') continue;
+          s.custView[name] = {};
+          for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+        }
+      }
+      s.remRules = normalizeRules(raw.remRules);
+      const td = parseInt(raw.trashDays, 10);
+      if (td >= 1 && td <= 3650) s.trashDays = td;
+      if (raw.spSplit != null) s.spSplit = !!raw.spSplit;
+      if (raw.spSub && typeof raw.spSub === 'object') for (const [k, v] of Object.entries(raw.spSub)) {
+        const n = t(v, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim();
+        if (COLLECTIONS.includes(k) && n) s.spSub[k] = n;
+      }
+      const fs = parseInt(raw.fyStart, 10);
+      if (fs >= 1 && fs <= 12) s.fyStart = fs;
+      if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1124,9 +1240,19 @@
     for (const p of s.projects) {
       for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
-      for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
+      for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
+      p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
       p.layouts = normalizeLayouts(p.layouts);
+      // Project plan import choices, kept so an updated plan re-syncs the same way.
+      if (p.planOpts && typeof p.planOpts === 'object') {
+        const o = p.planOpts, t = (v, n) => String(v == null ? '' : v).slice(0, n);
+        p.planOpts = { which: o.which === 'all' ? 'all' : 'flag', missing: o.missing === 'remove' ? 'remove' : 'keep', groupLabel: t(o.groupLabel, 40).trim() || 'Phase',
+          file: t(o.file, 200), at: t(o.at, 40), by: t(o.by, 120) };
+      } else p.planOpts = null;
+      // The last import or bulk delete, kept so it can be undone: { at, by, what, file, colls: { coll: { added: [ids], prev: [rows] } } }.
+      if (p.lastImport && (typeof p.lastImport !== 'object' || !p.lastImport.colls || typeof p.lastImport.colls !== 'object')) p.lastImport = null;
+      if (p.lastImport) for (const c of Object.keys(p.lastImport.colls)) if (!COLLECTIONS.includes(c) || c === 'projects') delete p.lastImport.colls[c];
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -1143,13 +1269,32 @@
     }
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
     for (const k of ['actions', 'risks']) for (const r of s[k]) r.subs = normalizeSubs(r.subs);
+    // Comments and change history on every tracked item; created and closed dates on action items and risks.
+    for (const k of ['actions', 'risks', 'milestones', 'billing', 'activities', 'handover', 'delays']) for (const r of s[k]) {
+      r.history = (Array.isArray(r.history) ? r.history : []).filter((h) => h && typeof h === 'object')
+        .map((h) => { const o = { at: String(h.at || ''), what: String(h.what || '') }; for (const f of ['from', 'to']) if (h[f] !== undefined) o[f] = h[f]; o.note = String(h.note || ''); o.by = String(h.by || ''); return o; });
+    }
+    for (const k of ['actions', 'risks']) for (const r of s[k]) { if (r.closed == null || (r.closed && !isDate(r.closed))) r.closed = ''; if (r.created == null) r.created = ''; }
     for (const k of ['actions', 'risks', 'billing']) for (const r of s[k]) if ('xc' in r) { const x = normalizeExtras(r.xc); if (x) r.xc = x; else delete r.xc; }
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (h.completed == null) h.completed = '';
     for (const d of s.delays) if (LEGACY_REASON[d.reason]) d.reason = LEGACY_REASON[d.reason]; else if (d.reason && !OPTIONS.delayReason.includes(d.reason)) d.reason = pick(d.reason, OPTIONS.delayReason, 'Not set');
-    for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
+    for (const h of s.handover) {
+      // Done and Not applicable became Complete; Not applicable is kept as a note.
+      if (h.status === 'Done') h.status = 'Complete';
+      else if (h.status === 'Not applicable') { h.status = 'Complete'; h.notes = ('Not applicable. ' + (h.notes || '')).trim(); }
+      else if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
+      if (h.links == null) h.links = '';
+      else h.links = String(h.links).split(/\s+/).map(safeUrl).filter(Boolean).slice(0, 20).join('\n');
+    }
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
+    for (const c of s.contacts) if (!OPTIONS.report.includes(c.report)) c.report = 'Not included';
+    // "Value at risk" became the revenue and the billing amounts affected (billing delays count as billing).
+    for (const d of s.delays) {
+      if (d.revAmt == null && d.billAmt == null) { const v = Number(d.impact) || 0; d.billAmt = d.kind === 'Billing' ? v : 0; d.revAmt = d.kind === 'Billing' ? 0 : v; }
+      d.revAmt = Number(d.revAmt) || 0; d.billAmt = Number(d.billAmt) || 0; delete d.impact;
+    }
     return s;
   }
 
@@ -1208,6 +1353,18 @@
    * Make loaded data safe to use: integer ids, known collections only, child rows pointing at real projects,
    * and a `next` id above every existing id (so edits from other tools can't cause id collisions).
    */
+  /** Deleted projects: { at, by, byEmail, project, rows: { coll: [rows] } }, newest first. */
+  function normalizeTrash(raw) {
+    return (Array.isArray(raw) ? raw : []).filter((t) => t && typeof t === 'object' && t.project && Number.isInteger(Number(t.project.id)) && typeof t.at === 'string')
+      .map((t) => {
+        const rows = {};
+        for (const k of COLLECTIONS) if (k !== 'projects' && t.rows && Array.isArray(t.rows[k])) rows[k] = t.rows[k].filter((x) => x && typeof x === 'object' && Number.isInteger(Number(x.id)));
+        return { at: t.at, by: String(t.by || ''), byEmail: String(t.byEmail || '').toLowerCase(), project: Object.assign({}, t.project, { id: Number(t.project.id) }), rows };
+      }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
+  }
+  /** Deleted projects still inside the retention period (days) at `nowIso`. */
+  const keptTrash = (trash, nowIso, days) => (trash || []).filter((t) => (Date.parse(nowIso) - Date.parse(t.at)) / 86400000 < days);
+
   function normalizeState(raw) {
     const s = blankState();
     if (raw && typeof raw === 'object') {
@@ -1216,6 +1373,7 @@
       if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
       s.users = normalizeUsers(raw.users);
       s.settings = normalizeSettings(raw.settings);
+      s.trash = normalizeTrash(raw.trash);
     }
     let max = 0;
     for (const k of COLLECTIONS) {
@@ -1232,6 +1390,8 @@
     }
     const pids = new Set(s.projects.map((p) => p.id));
     for (const k of COLLECTIONS) if (k !== 'projects') s[k] = s[k].filter((x) => pids.has(x.pid));
+    // Deleted projects keep their ids, so new rows never reuse them.
+    for (const t of s.trash) { max = Math.max(max, t.project.id); for (const rows of Object.values(t.rows)) for (const r of rows) max = Math.max(max, Number(r.id) || 0); }
     const n = raw && Number.isInteger(raw.next) ? raw.next : 1;
     s.next = Math.max(n, max + 1);
     return migrate(s);
@@ -1240,13 +1400,13 @@
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
-    OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
-    emailList, ownerList, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
+    emailList, ownerList, billingName, billingKey, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });

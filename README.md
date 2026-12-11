@@ -71,7 +71,15 @@ Columns: action, type, severity, priority, **owner organization** (the internal 
 
 **Open items** above the register counts the open items by priority, by severity and by owner (an item with two owners counts for both). Select a count to list just those open items; select it again, or **Clear filters**, to show everything. The Owner filter and the Search page's Owner filter match any one of an item's owners.
 
-Owner organization and responsible group are separate columns. Above each project's register, filter by owner organization and by responsible group (or groups not set); the Search page filters every project's actions by both too. Exports follow the filters.
+Owner organization can be the internal organization, the customer, or **Both**. Owner organization and responsible group are separate columns.
+
+**Filters:** above every register (action items, risks, milestones, billing, delays, activities, handover, stakeholders), **Filter by column** filters on any column. List columns (status, severity, owner, group, impact area…) take several values at once, dates and amounts take a range, and text columns a "contains" search. Active filters show as chips with × to remove them. The Search page filters action items on several statuses too. Exports follow the filters.
+
+**Comments and history:** every action item, risk, milestone, billing row, activity, handover item and delay keeps a history of changes and comments. Add a comment in the item's drawer; each one is stamped with the date, time and who added it. Closing an item sets its closed date; **Reopen** on a closed item needs a comment, which goes into the history. Risks have a created and a closed date. Exports add a "Comments and history" sheet (not in customer view).
+
+**Undo an import:** after an Excel import (action items, risks, billing, project plan) or a bulk delete (**Delete N selected**), a bar offers **Undo**, which removes what the import added and puts back what it changed or deleted, in one step.
+
+**Email addresses** have a copy button wherever they appear; the stakeholders list has **Copy all emails**.
 
 ## Subtasks
 
@@ -99,22 +107,26 @@ When an open billing milestone is due within the reminder window (7 days by defa
 - **Remind me later** hides the bar until you open Delivery Desk in a new browser tab.
 - Billing rows also have an **Invoice** button.
 - The template, the default recipients and the reminder window are set in **Settings → Invoice email**. The template uses these placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}.
-- Each project can set its customer PO number and its own recipients under **Details & setup → Invoicing**.
+- Each project can set its customer PO number, its own recipients and its own invoice email template under **Details & setup → Invoicing** (blank uses the template in Settings).
 - For a project whose billing comes from a linked Excel file, mark the milestone invoiced in that file.
 
 ## Sales to operations handover
 
-The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. Each item has a **Completed** date, filled in with today when its status is set to Done (and editable). The checklist can be exported to Excel.
+The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. Each item has an owner, a due date, a status (Not started, In progress, Complete), a **Date closed** (filled in with today when set to Complete, and editable), comments, and **links to artifacts** (https links, one per line, such as the SOW in SharePoint). The tab header shows the handover status as a whole: Not started, In progress, or Complete once every item is complete. Older Done items become Complete; Not applicable becomes Complete with a note. The checklist can be exported to Excel.
 
 ## Customer view
 
-For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**, with only their shared subtasks. Financials, health, internal IDs, value at risk, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
+For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**, with only their shared subtasks. Financials (unless Invoicing details is on), health, internal IDs, revenue and billing amounts on delays, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
+
+On the Customer view page, each customer has **Also show** options, kept in the shared settings: delivery runway, invoicing details (an Invoicing tab with billing milestones, dates, amounts and status, plus the billing runway), shared risks, calling out open shared risks at the top of the project overview, and the delay tracker. **Hide** on any row takes it off the screen for this session only, without changing it; **Show again** brings hidden rows back.
+
+**Email this report** (customer view) builds an email of what the customer sees. Each customer stakeholder has a **Customer report email** setting: To, CC, or Not included, which fills the recipients. **Open in Outlook** starts the email with a plain-text report; **Copy report** copies formatted tables to paste into the body.
 
 ## Exports
 
 Each table's **Export** button exports what is on the page: the rows you ticked, or all rows shown when none are ticked (in customer view, only the shared rows, without internal columns). Choose **Download to this PC**, or **Save to SharePoint folder**.
 
-A page opened from a file on the PC cannot sign in to SharePoint, so it cannot upload there directly. **Save to SharePoint folder** writes the file into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it. In a shared workspace that is the `Exports` subfolder of the workspace folder; under **Settings** you can rename it, choose a different synced folder on your laptop, and add the SharePoint folder link that the tool offers to open after each export.
+A page opened from a file on the PC cannot sign in to SharePoint, so it cannot upload there directly. **Save to SharePoint folder** writes the file into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it. In a shared workspace that is the `Exports` subfolder of the workspace folder; under **Settings** you can rename it, choose a different synced folder on your laptop, and add the SharePoint folder link that the tool offers to open after each export. By default each kind of export goes into its own subfolder (Action items, Risks, Delay tracker…); the folder names can be changed, or the split turned off, under **Settings → Exports to SharePoint**.
 
 ## Look
 
@@ -138,7 +150,7 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 - **Billing vs revenue**: on the portfolio and each project, the share of billing invoiced against the share of planned revenue recognized. The variance (billing % minus revenue %) is amber at 5 points and red at 10.
 - **Summary**: pick a project (or all) and any of Billing, Revenue, Action item register and Delay tracker. **Copy for email** puts formatted tables on the clipboard for Outlook; **Print** prints only the summary.
 - **Export to Excel**: Action items, Risks, Delay tracker (with a Change history sheet) and Customer stakeholders, per project; all delays from the Delays page; and filtered search results. See Exports above.
-- **Search**: action items across projects filtered by owner, project, status and keyword, or a keyword search across every part of one project or all of them.
+- **Search**: action items across projects filtered by owner, project, one or more statuses and keyword, or a keyword search across every part of one project or all of them (comments included). Keyword results fold into collapsible groups per project and per kind of item with counts (for example "Action items 13"); **Expand all** opens them.
 - **Customer stakeholders**: name, designation, email, contact number and time zone, with their local time.
 
 ## Screens and editing
@@ -156,9 +168,9 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 Everyone signs in with their work email and a PIN or password before any project detail is shown, in a shared workspace and in sample mode. The first person creates the first account; others choose **Create your account**. In sample mode the accounts are kept in the browser. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
 
-The first account in a workspace is an **admin**; admins can make others admin. Only admins see the Audit log. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
+The first account in a workspace is an **admin**; admins can make others admin. Everyone can open **My audit log**, which shows only their own actions; admins see everyone's, and the accounts list. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
 
-**Deleting projects:** the person who created a project can delete it, and an admin can delete any project. Others see who can.
+**Deleting projects:** the person who created a project can delete it, and an admin can delete any project. Others see who can. A deleted project goes to **Deleted projects** in the sidebar with everything it had, and can be restored there. It is removed for good after the retention period (30 days by default; an admin sets it on that page).
 
 **RVP list:** admins keep the list of RVP names and emails under **Settings → RVPs** (**Add the RVPs already on projects** fills it from existing projects). On a project, picking an RVP from the drop-down fills in the email. Renaming an RVP in the list updates every project that uses it.
 
@@ -168,11 +180,19 @@ This identifies who did what. It is not access control: anyone who can edit the 
 
 Moving an open milestone or billing forecast later logs a delay automatically. **+ Add delay** logs one by hand: the Logged date is today, you enter the original forecast, and the delay is calculated against the current forecast (today until you reset it). **Reset forecast** records a new date, or goes back to the original, and also moves the milestone or billing row the delay came from. Every change to an entry is kept in its history, shown with **History**.
 
-Root causes: Customer, Delayed delivery by R&D, Scope change, Third party, Resourcing, Requirement gap, Commercials / approvals (older entries are converted on load). **Reset original** changes the original forecast itself, for example after a re-baseline, with an optional reason that goes into the history. Above the tracker, filter by **Visible to the customer** and by root cause. The export menu has **Change history only**, an Excel file of every change to every delay shown.
+Root causes: Customer, Delayed delivery by R&D, Scope change, Third party, Resourcing, Requirement gap, Commercials / approvals (older entries are converted on load). Under the current forecast, every revised forecast is listed in order. **Set as original** makes the current forecast the new original (the delay restarts at zero). **Reset original** changes the original forecast itself, for example after a re-baseline, or picks one of the revised forecasts, with an optional reason; the original shows how many times and when it was reset. All of it goes into the history.
+
+Instead of a single value at risk, each delay has **Revenue affected** and **Billing affected** amounts (older values move to billing for billing delays and to revenue otherwise), and a **Quarter** column: the fiscal quarter of the original forecast, and the new quarter in red when the delay moves it into another one. Fiscal quarters default to Mavenir's (Q1 Feb–Apr, Q2 May–Jul, Q3 Aug–Oct, Q4 Nov–Jan, the fiscal year named by the year it ends in) and can be changed, or reset to that default, under **Settings → Fiscal quarters**. The export menu has **Change history only**, an Excel file of every change to every delay shown.
 
 ## Milestones from the project plan
 
-**Update from project plan** on the Delivery tab reads a Microsoft Project plan saved as Excel (File → Save As → Excel Workbook, keeping the default task fields; add the Milestone and Baseline Finish columns if your map leaves them out). Rows marked Milestone (or zero-duration tasks) become milestones, under the summary task above them as the phase. Planned is the baseline finish, forecast the finish, and actual the actual finish. Milestones match by name: changed dates and status are updated, a later forecast is logged in the delay tracker, new milestones are added, and milestones that are not in the plan are kept.
+**Import project plan** on the Delivery tab reads a project plan from Excel: a Microsoft Project plan saved as Excel (File → Save As → Excel Workbook), or the **plan template** (Download template), or any other layout. A window lets you pick the column for each field (ID, phase, task name, baseline finish, finish, actual finish, % complete, status, owner, milestone flag, summary flag, outline level, duration), choose whether only rows flagged as milestones or every task row become milestones, what to do with milestones that are no longer in the plan (keep or remove), and the name for milestone groups (Phase by default, or your own such as Stage or Workstream). Summary rows become the group when there is no phase column. Planned is the baseline finish, forecast the finish, and actual the actual finish.
+
+All of these choices are saved with the project, so **Re-sync from updated plan** reads the next version the same way. Milestones match by the plan's task ID first (so a renamed task updates its milestone), then by name: changed dates and status are updated, a later forecast is logged in the delay tracker, and new milestones are added. **Keep my sheet's headers and layout** makes exports and the template use your plan's format. Undo reverses a sync.
+
+## Reminder rules
+
+The **Reminders** page previews today's reminder emails. When they go out is set by rules: for action items, billing and milestones, the days before the date to send a "due" email and how often to repeat while overdue (0 for no overdue emails), each switchable on or off, plus the Monday slip digest. The original schedule is the default (actions 2 days before and on the due date; billing and milestones 7 and 2 days before; every 3 days while overdue). An admin changes the workspace default under **Settings → Reminder rules**; any project can use its own rules under **Details & setup → Reminder rules**. The rules are saved in `delivery-desk-data.json` (`settings.remRules` and each project's `remRules`); the Power Automate flow needs its condition step pointed at them to follow changes.
 
 ## Project layout
 

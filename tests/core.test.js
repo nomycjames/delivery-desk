@@ -69,7 +69,7 @@ test('parseFinancials parses both sheets before changing anything, and rejects b
     billing: [{ Milestone: 'A', Amount: '$1,000', 'Planned date': 46343, 'Forecast date': '2026-12-01', 'Invoiced on': '', Status: '' }],
     revenue: [{ Month: '2026-11', Planned: 100, Forecast: 80, Actual: '' }, { Month: 46343, Planned: 50, Forecast: 50, Actual: 50 }],
   });
-  assert.deepEqual(res.billing[0], { name: 'A', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
+  assert.deepEqual(res.billing[0], { name: 'A', task: '', event: '', notes: '', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
   assert.equal(res.revenue[0].period, '2026-11');
   assert.equal(res.revenue[0].status, 'At risk');
   assert.equal(res.revenue[1].status, 'Recognized');
@@ -323,7 +323,7 @@ test('settings and projects get invoicing, handover and systems defaults', () =>
     [{ name: 'Lab 2', type: 'Lab' }, { name: 'Prod-East', type: 'Production' }, { name: 'Customer UAT', type: 'Staging' }, { name: 'X', type: 'Other' }]);
   assert.equal(s.activities.length, 1);
   assert.equal(s.activities[0].status, 'In progress');
-  assert.equal(s.handover[0].status, 'Done');
+  assert.equal(s.handover[0].status, 'Complete');
 });
 
 test('emailList and ownerList split several people', () => {
@@ -352,7 +352,7 @@ test('parsePlan reads milestones and phases from a Microsoft Project export', ()
     { phase: 'Design', name: 'Design approved', planned: '2027-01-25', forecast: '2027-01-31', actual: '', status: 'Not started' },
     { phase: 'Build', name: 'UAT done', planned: '2027-03-01', forecast: '2027-03-01', actual: '2027-03-02', status: 'Complete' },
   ]);
-  assert.throws(() => C.parsePlan([{ Task: 'x' }]), /Name and Finish/);
+  assert.throws(() => C.parsePlan([{ Task: 'x' }]), /name column and a Finish/);
   const { updates, adds } = C.mergePlan([{ id: 1, name: 'design APPROVED', planned: '2027-01-25', forecast: '2027-01-28', actual: '', status: 'Not started', phase: 'Design' }], milestones);
   assert.equal(adds.length, 1);
   assert.deepEqual(updates[0].changes, { forecast: '2027-01-31' });
@@ -574,3 +574,95 @@ test('normalizeUsers caps PBKDF2 iterations and audit helpers defuse formulas an
   assert.notEqual(C.auditFile('a+b@co.com'), C.auditFile('a_b@co.com'));
 });
 
+
+test('billing sheets with Oracle headers: Task Number, Event Number, Date, Bill Amt, Comments', () => {
+  const t = C.sheetTable([['Task Number', 'Event Number', 'Date', 'Bill Amt', 'Comments'], ['1.1', '3', 46343, '$12,500', 'PO pending'], ['1.2', '', '2027-01-31', 800, '']], 0);
+  const cols = C.guessColumns('billing', t.headers, null);
+  assert.deepEqual(cols, { task: 'Task Number', event: 'Event Number', planned: 'Date', amount: 'Bill Amt', notes: 'Comments' });
+  const a = C.applyColumns('billing', t, cols);
+  assert.equal(a.rows.length, 2);
+  const res = C.parseFinancials({ billing: a.rows, revenue: null }).billing;
+  assert.equal(res[0].name, 'Task 1.1 · Event 3');
+  assert.equal(res[0].amount, 12500);
+  assert.equal(res[0].planned, '2026-11-17');
+  assert.equal(res[0].forecast, '2026-11-17');
+  assert.equal(res[0].notes, 'PO pending');
+  assert.equal(res[1].name, 'Task 1.2');
+  // A later upload matches by task and event, even when the name was edited in the tool.
+  const old = [{ id: 7, name: 'Renamed', task: '1.1', event: '3', forecast: '2026-11-17', status: 'Not started' }];
+  const m = C.mergeBilling(old, [Object.assign({}, res[0], { forecast: '2026-12-01' })], ['task', 'event', 'planned', 'amount', 'notes', 'forecast']);
+  assert.equal(m[0].prev, old[0]);
+  assert.equal(C.billingDelays(old, [Object.assign({}, res[0], { forecast: '2026-12-01' })]).length, 1);
+});
+
+test('owner organization can be both the internal organization and the customer', () => {
+  const r = C.parseActions([{ Action: 'A', 'Owner organization': 'Both' }, { Action: 'B', 'Owner organization': 'Mavenir & Acme' }, { Action: 'C', 'Owner organization': 'Acme' }], { orgName: 'Mavenir', customer: 'Acme' }).items;
+  assert.deepEqual(r.map((x) => [x.org, x.side]), [['Both', 'Customer'], ['Both', 'Customer'], ['Acme', 'Customer']]);
+});
+
+test('customer view options default per customer and survive normalizing', () => {
+  const s = C.normalizeSettings({ custView: { 'Acme': { invoicing: 1, delays: false, junk: true }, '': { runway: false } } });
+  assert.deepEqual(Object.keys(s.custView), ['Acme']);
+  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false });
+  assert.deepEqual(C.custViewOf(s, 'Other'), C.CUST_VIEW_DEFAULT);
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], contacts: [{ id: 2, pid: 1, name: 'A', report: 'bcc' }, { id: 3, pid: 1, name: 'B', report: 'CC' }] });
+  assert.deepEqual(st.contacts.map((c) => c.report), ['Not included', 'CC']);
+});
+
+test('fiscal quarters follow the Mavenir default and can be changed', () => {
+  const st = C.normalizeSettings({});
+  assert.equal(st.fyStart, 2); assert.equal(st.fyName, 'end');
+  assert.equal(C.fiscalQuarter('2026-02-01', st).label, 'Q1 FY27');
+  assert.equal(C.fiscalQuarter('2026-07-31', st).label, 'Q2 FY27');
+  assert.equal(C.fiscalQuarter('2026-12-11', st).label, 'Q4 FY27');
+  assert.equal(C.fiscalQuarter('2027-01-31', st).label, 'Q4 FY27');
+  assert.deepEqual(C.quarterMonths(st), ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']);
+  const cal = C.normalizeSettings({ fyStart: 1, fyName: 'end' });
+  assert.equal(C.fiscalQuarter('2026-12-11', cal).label, 'Q4 FY26');
+  assert.equal(C.fiscalQuarter('2026-12-11', C.normalizeSettings({ fyStart: 2, fyName: 'start' })).label, 'Q4 FY26');
+  assert.equal(C.fiscalQuarter('', st), null);
+});
+
+test('delay value at risk moves to revenue or billing amount', () => {
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], delays: [{ id: 2, pid: 1, kind: 'Billing', impact: 500 }, { id: 3, pid: 1, kind: 'Milestone', impact: 70 }] });
+  assert.deepEqual(st.delays.map((d) => [d.billAmt, d.revAmt, 'impact' in d]), [[500, 0, false], [0, 70, false]]);
+});
+
+test('a project plan re-syncs by task ID, then name, and reports milestones no longer in the plan', () => {
+  const rows = [
+    { ID: 7, Phase: 'Build', 'Task name': 'Code complete (renamed)', 'Baseline finish': '2027-01-10', Finish: '2027-01-20', '% complete': 0.5, Owner: 'Ann', Status: '', 'Actual finish': '' },
+    { ID: 9, Phase: 'Test', 'Task name': 'UAT signed off', 'Baseline finish': '2027-02-01', Finish: '2027-02-01', Status: 'complete', 'Actual finish': '2027-02-01' },
+    { ID: 11, Phase: 'Test', 'Task name': 'New gate', Finish: '2027-03-01' },
+  ];
+  const res = C.parsePlan(rows, { which: 'all' });
+  assert.equal(res.milestones.length, 3);
+  assert.deepEqual(res.milestones[0], { phase: 'Build', name: 'Code complete (renamed)', planned: '2027-01-10', forecast: '2027-01-20', actual: '', status: 'In progress', planId: '7', owner: 'Ann' });
+  assert.equal(res.milestones[1].status, 'Complete');
+  const existing = [{ id: 1, name: 'Code complete', planId: '7', forecast: '2027-01-10' }, { id: 2, name: 'UAT signed off' }, { id: 3, name: 'Old milestone' }];
+  const m = C.mergePlan(existing, res.milestones);
+  assert.deepEqual(m.updates.map((u) => u.row.id), [1, 2]);
+  assert.equal(m.updates[0].changes.name, 'Code complete (renamed)');
+  assert.deepEqual(m.adds.map((x) => x.name), ['New gate']);
+  assert.deepEqual(m.missing.map((x) => x.id), [3]);
+});
+
+test('reminder rules default to the original schedule and can be changed', () => {
+  const r = C.normalizeRules(null);
+  assert.deepEqual([2, 0, -3, -6, 1, -1].map((d) => C.ruleReminder(d, r.actions)), ['due', 'due', 'overdue', 'overdue', '', '']);
+  assert.deepEqual([7, 2, -3].map((d) => C.ruleReminder(d, r.billing)), ['due', 'due', 'overdue']);
+  const c = C.normalizeRules({ actions: { before: '5, 1', every: 0 }, billing: { on: false } });
+  assert.deepEqual(c.actions, { on: true, before: [5, 1], every: 0 });
+  assert.equal(C.ruleReminder(-3, c.actions), '');
+  assert.equal(C.ruleReminder(7, c.billing), '');
+  assert.deepEqual(c.milestones, { on: true, before: [7, 2], every: 3 });
+});
+
+test('deleted projects keep their ids reserved and expire after the retention days', () => {
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'A' }], trash: [{ at: '2026-12-01T00:00:00Z', by: 'N', project: { id: 40, name: 'Old' }, rows: { actions: [{ id: 41, pid: 40 }] } }] });
+  assert.equal(st.trash.length, 1);
+  assert.ok(st.next > 41);
+  assert.equal(C.keptTrash(st.trash, '2026-12-20T00:00:00Z', 30).length, 1);
+  assert.equal(C.keptTrash(st.trash, '2027-01-05T00:00:00Z', 30).length, 0);
+  const h = C.normalizeState({ projects: [{ id: 1, name: 'A' }], handover: [{ id: 2, pid: 1, status: 'Not applicable', links: 'https://x.sharepoint.com/a javascript:alert(1)' }] }).handover[0];
+  assert.equal(h.status, 'Complete'); assert.match(h.notes, /Not applicable/); assert.equal(h.links, 'https://x.sharepoint.com/a');
+});

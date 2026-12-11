@@ -173,7 +173,7 @@
     const items = C.DEFAULT_HANDOVER.split('\n');
     const HO = [];
     [[1, 10], [2, 7], [3, 13]].forEach(([pid, done]) => items.forEach((item, k) => HO.push({
-      id: i++, pid, item, status: k < done ? 'Done' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), completed: k < done ? t(-32 + k) : '', notes: '',
+      id: i++, pid, item, status: k < done ? 'Complete' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), completed: k < done ? t(-32 + k) : '', notes: '',
     })));
     return { rows: { activities: AC, upgrades: UP, handover: HO }, next: i };
   }
@@ -228,14 +228,30 @@
     cust = name || '';
     toastEl.style.display = 'none'; // never carry an internal message onto the shared screen
     try { if (cust) sessionStorage.setItem('dd-cust', cust); else sessionStorage.removeItem('dd-cust'); } catch (e) { /* storage blocked */ }
+    if (typeof custHidden !== 'undefined') { custHidden.clear(); saveCustHidden(); }
   }
   /** Whether a row may be shown right now. Outside customer view, everything. */
   function visible(coll, r) {
     if (!cust) return true;
     const p = proj(coll === 'projects' ? r.id : r.pid);
     if (!p || p.customer !== cust) return false;
+    if (coll !== 'projects' && custHidden.has(coll + '|' + r.id)) return false;
+    const o = cvo();
+    if ((coll === 'risks' && !o.risks) || (coll === 'delays' && !o.delays)) return false;
     if (SHARE_COLLS.has(coll)) return C.isShared(r);
+    if (coll === 'billing') return o.invoicing;
     return coll === 'projects' || coll === 'milestones' || coll === 'contacts';
+  }
+  /** Customer view options for the customer on screen (set on the Customer view page, kept in the shared settings). */
+  const cvo = () => C.custViewOf(S.settings, cust);
+  /* Items taken off the shared screen for this session only ("coll|id"). They are not deleted or changed. */
+  const custHidden = new Set((() => { try { return JSON.parse(sessionStorage.getItem('dd-custhide') || '[]'); } catch (e) { return []; } })());
+  const saveCustHidden = () => { try { sessionStorage.setItem('dd-custhide', JSON.stringify([...custHidden])); } catch (e) { /* storage blocked */ } };
+  const hideBtn = (coll, r) => (cust ? `<button class="x" data-chide="${esc(coll + '|' + r.id)}" title="Take this off the screen for this session; nothing is deleted">Hide</button>` : '');
+  /** "n items hidden" with Show again, while in customer view. */
+  function custHiddenBar(pid) {
+    const n = [...custHidden].filter((k) => { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); return r && (pid == null || r.pid === pid); }).length;
+    return n ? `<p class="cs noprint custhid">${plural(n, 'item')} hidden from this screen. <button class="tl" data-cshow="${pid == null ? '' : esc(pid)}">Show again</button></p>` : '';
   }
   const custProjects = () => S.projects.filter((p) => p.customer === cust);
   /* Action register filters per project: owner organization and responsible group ('-' = no group). This browser only. */
@@ -244,7 +260,106 @@
     && (!f.owner || (f.owner === '~none' ? !C.ownerList(r.owner).length : C.ownerList(r.owner).some((o) => lc(o) === f.owner))) && (!f.severity || r.severity === f.severity) && (!f.urgency || r.urgency === f.urgency)
     && (!f.open || C.isOpenAction(r)); };
   /** A row shows on its project page: allowed in this view and, for action items, passing the register filters. */
-  const shownRow = (coll, r) => visible(coll, r) && (coll !== 'actions' || actPass(r)) && (coll !== 'delays' || delPass(r));
+  const shownRow = (coll, r) => visible(coll, r) && (coll !== 'actions' || actPass(r)) && colPass(coll, r);
+
+  /* ---------- column filters ----------
+   * Every column of a register can filter it: list columns (status, severity, owner, group…) by ticking one or more
+   * values, dates and amounts by a from–to range, long text by words it contains. Per project, this browser only. */
+  const colF = {};          // 'coll|pid' -> { field: { vals: [..] } | { from, to } | { q } }
+  const cfOpen = new Set(); // ids of filter panels left open
+  const MULTI_SEP = /\s*[;\n]\s*/;
+  /** The name a project uses for its milestone groups (Phase by default; Stage, Workstream… from its own plan style). */
+  const msLabel = (pid) => { const p = proj(pid); return (p && p.planOpts && p.planOpts.groupLabel) || 'Phase'; };
+  const withLabel = (coll, c, pid) => (coll === 'milestones' && c.k === 'phase' ? Object.assign({}, c, { l: msLabel(pid) }) : c);
+  const filterCols = (coll, pid) => (SCHEMA[coll] || []).filter((c) => c.k && !c.nofilter && !(cust && CUST_HIDDEN.has(c.k))).map((c) => withLabel(coll, c, pid));
+  const fKind = (c) => (c.t === 'date' || c.t === 'month' ? 'date' : c.t === 'num' ? 'num' : LONG_K.has(c.k) && !c.o ? 'text' : 'set');
+  /** The values of a row for a list filter ('' = blank). Owners and impact areas can hold several. */
+  function fVals(coll, r, c) {
+    const v = r[c.k];
+    if (coll === 'actions' && c.k === 'owner') { const l = C.ownerList(v); return l.length ? l : ['']; }
+    if (c.multi) { const l = String(v == null ? '' : v).split(MULTI_SEP).filter(Boolean); return l.length ? l : ['']; }
+    return [v == null ? '' : String(v)];
+  }
+  const fLabel = (coll, c, v, pid) => (v === '' ? (c.blank || 'Blank') : c.k === 'org' ? orgText(v, pid) : c.t === 'date' ? fmtDate(v) : v);
+  const fActive = (x) => !!x && ((x.vals && x.vals.length) || x.from || x.to || (x.q && x.q.trim()) || x.min !== undefined && x.min !== '' || x.max !== undefined && x.max !== '');
+  function colPass(coll, r) {
+    const f = colF[coll + '|' + r.pid];
+    if (!f) return true;
+    for (const c of filterCols(coll)) {
+      const x = f[c.k];
+      if (!fActive(x)) continue;
+      const v = r[c.k];
+      if (x.vals && x.vals.length) { const mine = fVals(coll, r, c).map((s) => lc(s).trim()); if (!x.vals.some((s) => mine.includes(lc(s).trim()))) return false; }
+      if (x.from || x.to) {
+        const d = String(v || '').slice(0, c.t === 'month' ? 7 : 10);
+        if (!d || (x.from && d < x.from.slice(0, d.length)) || (x.to && d > x.to.slice(0, d.length))) return false;
+      }
+      if (x.min !== undefined && x.min !== '' && !(Number(v) >= C.parseNumber(x.min))) return false;
+      if (x.max !== undefined && x.max !== '' && !(Number(v) <= C.parseNumber(x.max))) return false;
+      if (x.q && x.q.trim() && !lc(v).includes(lc(x.q).trim())) return false;
+    }
+    return true;
+  }
+  /** Quick choices for status filters. */
+  const OPEN_SETS = { actions: O.actionStatus.filter((s) => C.isOpenAction({ status: s })), risks: ['Open', 'Mitigating'], milestones: ['Not started', 'In progress', 'Delayed'],
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
+  /** A drop-down of tick boxes, used by the column filters and the search page. */
+  function msel(id, label, opts, picked, attrs, extra) {
+    const on = opts.filter(([v]) => picked.includes(v));
+    const sum = !on.length ? 'All' : on.length <= 2 ? on.map(([, l]) => l).join(', ') : on.length + ' selected';
+    return `<details class="msel" id="${esc(id)}"${cfOpen.has(id) ? ' open' : ''}><summary><span class="ml">${esc(label)}</span> <span class="mv${on.length ? ' on' : ''}">${esc(sum)}</span></summary><div class="mopts" role="group" aria-label="${esc(label)}">`
+      + opts.map(([v, l]) => `<label class="mo"><input type="checkbox" ${attrs} value="${esc(v)}"${picked.includes(v) ? ' checked' : ''}> ${esc(l)}</label>`).join('')
+      + (extra || '') + '</div></details>';
+  }
+  /** The filter bar of one register: active filters as chips, and a panel with a filter for every column. */
+  function colFilterBar(coll, pid) {
+    const key = coll + '|' + pid, f = colF[key] || {};
+    const all = S[coll].filter((r) => r.pid === pid && visible(coll, r));
+    if (!all.length) return '';
+    const cols = filterCols(coll, pid);
+    const n = all.filter((r) => shownRow(coll, r)).length;
+    const a = (k) => `data-cf="${esc(key)}" data-cfk="${esc(k)}"`;
+    const chips = cols.filter((c) => fActive(f[c.k])).map((c) => {
+      const x = f[c.k];
+      const v = x.vals && x.vals.length ? x.vals.map((s) => fLabel(coll, c, s, pid)).join(', ') : x.q ? '“' + x.q + '”'
+        : x.from || x.to ? (x.from ? (c.t === 'month' ? x.from : fmtDate(x.from)) : '…') + ' – ' + (x.to ? (c.t === 'month' ? x.to : fmtDate(x.to)) : '…') : (x.min || '…') + ' – ' + (x.max || '…');
+      return `<span class="fchip on">${esc(c.l)}: ${esc(v)}<button class="cfx" data-cfclr="${esc(key)}" data-cfk="${esc(c.k)}" aria-label="Remove the ${esc(c.l)} filter">×</button></span>`;
+    }).join('');
+    const ctl = cols.map((c) => {
+      const kind = fKind(c), x = f[c.k] || {};
+      if (kind === 'set') {
+        const seen = new Map();
+        const base = c.o ? (typeof c.o === 'function' ? (all[0] ? optsOf(c, all[0]) : []) : c.o) : [];
+        for (const v of base) seen.set(lc(v).trim(), v);
+        for (const r of all) for (const v of fVals(coll, r, c)) if (!seen.has(lc(v).trim())) seen.set(lc(v).trim(), v);
+        let vals = [...seen.values()];
+        if (!c.o) vals.sort((p, q) => (p === '' ? 1 : q === '' ? -1 : String(p).localeCompare(String(q))));
+        if (vals.length > 80) return `<label class="cft">${esc(c.l)} <input type="search" ${a(c.k)} data-cft="1" value="${esc(x.q || '')}" placeholder="Contains…"></label>`;
+        const pre = c.k === 'status' && OPEN_SETS[coll] ? `<div class="mpre"><button type="button" class="tl" data-cfpre="${esc(key)}" data-cfk="status" data-v="open">Open only</button><button type="button" class="tl" data-cfpre="${esc(key)}" data-cfk="status" data-v="">All</button></div>` : '';
+        return msel(`cf-${coll}-${pid}-${c.k}`, c.l, vals.map((v) => [v, fLabel(coll, c, v, pid)]), x.vals || [], a(c.k) + ' data-cfv="1"', pre);
+      }
+      if (kind === 'date' || kind === 'num') {
+        const ty = kind === 'num' ? 'text" inputmode="decimal' : c.t === 'month' ? 'month' : 'date';
+        const lo = kind === 'num' ? 'min' : 'from', hi = kind === 'num' ? 'max' : 'to';
+        return `<fieldset class="cfr"><legend>${esc(c.l)}</legend><input type="${ty}" ${a(c.k)} data-cfr="${lo}" value="${esc(x[lo] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at least' : 'from'}" placeholder="${kind === 'num' ? 'Min' : ''}"><span aria-hidden="true">–</span><input type="${ty}" ${a(c.k)} data-cfr="${hi}" value="${esc(x[hi] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at most' : 'to'}" placeholder="${kind === 'num' ? 'Max' : ''}"></fieldset>`;
+      }
+      return `<label class="cft">${esc(c.l)} <input type="search" ${a(c.k)} data-cft="1" value="${esc(x.q || '')}" placeholder="Contains…"></label>`;
+    }).join('');
+    const pid0 = `cfp-${coll}-${pid}`;
+    return `<div class="cfbar">${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
+      + `<details class="cfp" id="${pid0}"${cfOpen.has(pid0) ? ' open' : ''}><summary>Filter by column</summary><div class="cfgrid">${ctl}</div><p class="cs">Tick one or more values in a list to show only those rows. Filters apply to this browser only.</p></details></div>`;
+  }
+  // A tick-box drop-down closes when you click anywhere else.
+  document.addEventListener('click', (e) => { for (const d of document.querySelectorAll('details.msel[open]')) if (!d.contains(e.target)) d.open = false; }, true);
+  /** Change a column filter from its control. */
+  function cfChange(el) {
+    const key = el.dataset.cf, k = el.dataset.cfk, f = colF[key] || (colF[key] = {}), x = f[k] || (f[k] = {});
+    if (el.dataset.cfv) {
+      const box = el.closest('.mopts');
+      x.vals = [...box.querySelectorAll('input[data-cfv]:checked')].map((i) => i.value);
+    } else if (el.dataset.cfr) x[el.dataset.cfr] = el.value;
+    else if (el.dataset.cft) x.q = el.value;
+  }
   const orgName = () => (S.settings && S.settings.orgName) || C.DEFAULT_ORG;
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
   const nextId = () => S.next++;
@@ -293,13 +408,13 @@
   }
   /** Clear all in-memory modals, drafts, filters, selections, customer view and audit cache (on sign-out or workspace switch). */
   function resetUiState() {
-    drawer = null; hmodal = null; invm = null; mapper = null; importer = null; dialogBack = null;
+    drawer = null; hmodal = null; invm = null; crm = null; mapper = null; importer = null; dialogBack = null;
     setCust('');
     auditCache = null;
     auditFilter.user = ''; auditFilter.action = ''; auditFilter.text = '';
     pf.pm = ''; pf.rvp = ''; pf.q = '';
-    srch.mode = 'actions'; srch.q = ''; srch.owner = ''; srch.org = ''; srch.group = ''; srch.pid = ''; srch.status = 'open'; srch.kq = ''; srch.kpid = '';
-    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen]) for (const k of Object.keys(o)) delete o[k];
+    srch.mode = 'actions'; srch.q = ''; srch.owner = ''; srch.org = ''; srch.group = ''; srch.pid = ''; srch.st = OPEN_SETS.actions.slice(); srch.late = false; srch.kq = ''; srch.kpid = '';
+    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen, colF, cmDraft, reopenDraft]) for (const k of Object.keys(o)) delete o[k];
     for (const s of [openHistory, resetOpen, resetOrig, upgOpen, subCmOpen, askLater, invLater, ...Object.values(sel)]) s.clear();
     try { sessionStorage.removeItem('dd-later'); sessionStorage.removeItem('dd-invlater'); } catch (e) { /* storage blocked */ }
     document.body.classList.remove('menu-open');
@@ -370,7 +485,7 @@
         try {
           const dir = await WS.getDirectoryHandle(AUDIT_DIR, { create: true });
           for await (const [name, h] of dir.entries()) {
-            if (h.kind === 'file' && name.endsWith('.jsonl')) list = list.concat(C.parseAudit(await (await h.getFile()).text()));
+            if (h.kind === 'file' && name.endsWith('.jsonl') && (isAdmin() || (me && name === C.auditFile(me.email)))) list = list.concat(C.parseAudit(await (await h.getFile()).text()));
           }
         } catch (err) { /* folder not synced yet */ }
       });
@@ -390,6 +505,20 @@
   const rowLabel = (coll, r) => String(r.name || r.title || r.item || r.period || (r.component ? r.component + (r.version ? ' ' + r.version : '') : '') || ADD_LABEL[coll] || coll);
   const auditVal = (v) => (v === '' || v == null ? '(blank)' : C.isDate(v) ? fmtDate(v) : String(v));
   const historyOf = (d) => (Array.isArray(d.history) ? d.history : (d.history = []));
+  /** Fiscal quarter label of a date, from the quarter settings ('' for no date). */
+  const fq = (date) => { const q = C.fiscalQuarter(date, S.settings); return q ? q.label : ''; };
+  /** A delay's quarter: the original forecast's quarter, and the current one when it moved into another quarter. */
+  function delayQuarter(d) {
+    const a = fq(d.from), b = fq(d.to);
+    if (!a && !b) return '–';
+    return !a || !b || a === b ? esc(a || b) : `${esc(a)} → ${pill('p-bad', b)}`;
+  }
+  const delayQuarterText = (d) => { const a = fq(d.from), b = fq(d.to); return !a || !b || a === b ? a || b : a + ' → ' + b; };
+  /** Every forecast a delay has had after the original, oldest first: { date, at, note, by }. */
+  const revisions = (d) => historyOf(d).filter((h) => C.isDate(h.to) && !/original/i.test(h.what || '')).map((h) => ({ date: h.to, at: h.at, note: h.note, by: h.by }))
+    .filter((x, i, a) => i === 0 || x.date !== a[i - 1].date);
+  /** Changes to the original forecast, oldest first. */
+  const origChanges = (d) => historyOf(d).filter((h) => /original/i.test(h.what || ''));
   /** Add a delay entry, logged today, with the first line of its change history. */
   function addDelay(pid, d, what, note) {
     S.delays.push(Object.assign({ id: nextId(), pid, logged: today }, d, { history: [{ at: stamp(), what, from: d.from, to: d.to, note: note || '', by: byName() }] }));
@@ -458,9 +587,9 @@
       } },
     ],
     billing: [
-      { k: 'name', l: 'Milestone' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
+      { k: 'name', l: 'Milestone' }, { k: 'task', l: 'Task number' }, { k: 'event', l: 'Event number' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
       { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' },
-      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' },
+      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'notes', l: 'Comments' },
       { l: 'Slip', c: (b) => {
         if (!C.isOpenBilling(b)) return pill('p-mut', 'Done');
         if (billLate(b)) return pill('p-bad', `Overdue ${daysBetween(b.forecast, today)}d`);
@@ -476,28 +605,30 @@
     actions: [
       { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
       { k: 'urgency', l: 'Priority', o: O.urgency },
-      { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
+      { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid), lab: (o, r) => orgText(o, r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
       { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' },
-      { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
+      { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus }, { k: 'closed', l: 'Closed on', t: 'date' },
       { k: 'share', l: 'Customer view', o: O.share },
       { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
         : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
     ],
     risks: [
-      { k: 'title', l: 'Risk' }, { k: 'area', l: 'Impact area', o: O.riskArea }, { k: 'prob', l: 'Probability', o: O.level },
+      { k: 'title', l: 'Risk' }, { k: 'area', l: 'Impact area', o: O.riskArea, multi: true }, { k: 'prob', l: 'Probability', o: O.level },
       { k: 'impact', l: 'Impact', o: O.level }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
-      { k: 'status', l: 'Status', o: O.riskStatus }, { k: 'share', l: 'Customer view', o: O.share },
+      { k: 'status', l: 'Status', o: O.riskStatus }, { k: 'created', l: 'Created', t: 'date' }, { k: 'closed', l: 'Closed on', t: 'date' }, { k: 'share', l: 'Customer view', o: O.share },
     ],
     contacts: [
       { k: 'name', l: 'Name' }, { k: 'designation', l: 'Designation' }, { k: 'email', l: 'Email', t: 'email' },
       { k: 'phone', l: 'Contact number', t: 'tel' }, { k: 'tz', l: 'Time zone', list: 'tzlist' },
+      { k: 'report', l: 'Customer report email', o: O.report },
       { l: 'Local time now', c: (r) => esc(localTime(r.tz)) },
     ],
     delays: [
       { k: 'kind', l: 'Area', o: O.delayArea }, { k: 'item', l: 'What slipped' }, { k: 'from', l: 'Original forecast', t: 'date' },
       { k: 'to', l: 'Current forecast', t: 'date' },
       { l: 'Delay', c: (d) => (C.isDate(d.from) && C.isDate(d.to) ? pill(C.delayDays(d) > 0 ? 'p-bad' : 'p-ok', `${daysBetween(d.from, d.to)} days`) : '') },
-      { k: 'reason', l: 'Root cause', o: O.delayReason }, { k: 'detail', l: 'Detail' }, { k: 'impact', l: 'Value at risk', t: 'num' },
+      { l: 'Quarter', c: (d) => delayQuarter(d) },
+      { k: 'reason', l: 'Root cause', o: O.delayReason }, { k: 'detail', l: 'Detail' }, { k: 'revAmt', l: 'Revenue affected', t: 'num' }, { k: 'billAmt', l: 'Billing affected', t: 'num' },
       { k: 'owner', l: 'Owner' }, { k: 'recovery', l: 'Recovery action' }, { k: 'logged', l: 'Logged', t: 'date' },
       { k: 'share', l: 'Customer view', o: O.share },
     ],
@@ -512,7 +643,8 @@
     { k: 'fromVer', l: 'From version' }, { k: 'version', l: 'Version' }, { k: 'date', l: 'Upgraded on', t: 'date' }, { k: 'by', l: 'By' }, { k: 'notes', l: 'Notes' },
   ];
   SCHEMA.handover = [
-    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'completed', l: 'Completed', t: 'date' }, { k: 'notes', l: 'Notes' },
+    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'completed', l: 'Date closed', t: 'date' }, { k: 'notes', l: 'Comments' },
+    { k: 'links', l: 'Links to artifacts', nofilter: true },
   ];
   /** Systems (Lab, Production…) are defined per project, under Details & setup. */
   const sysNames = (pid) => ((proj(pid) || {}).systems || []).map((x) => x.name);
@@ -522,30 +654,32 @@
   /** Components named in this project's upgrades and activities, offered while typing. */
   const compList = (pid) => `<datalist id="complist">${[...new Set(S.upgrades.concat(S.activities).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
-  const hoOpen = (h) => h.status !== 'Done' && h.status !== 'Not applicable';
+  const hoOpen = (h) => h.status !== 'Complete';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
   /** Owner organization: the internal organization or the project's customer. */
-  const orgOptions = (pid) => [orgName(), (proj(pid) || {}).customer].filter((x, i, a) => x && a.indexOf(x) === i);
+  const orgOptions = (pid) => { const c = (proj(pid) || {}).customer; return [orgName(), c, c ? C.BOTH : ''].filter((x, i, a) => x && a.indexOf(x) === i); };
+  /** Display text of an owner organization; "Both" names the two organizations. */
+  const orgText = (v, pid) => (v === C.BOTH ? `${orgName()} and ${(proj(pid) || {}).customer || 'customer'}` : String(v == null ? '' : v));
   /** Responsible groups are defined per project, under Details & setup. */
   const groupOptions = (pid) => [''].concat((proj(pid) || {}).groups || []);
   const optsOf = (c, r) => (typeof c.o === 'function' ? c.o(r) : c.o);
-  const optTag = (o, v, c) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(o)}</option>`;
+  const optTag = (o, v, c, r) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(c.lab && r ? c.lab(o, r) : o)}</option>`;
   /** Columns that never show in customer view. */
-  const CUST_HIDDEN = new Set(['share', 'impact']);
+  const CUST_HIDDEN = new Set(['share', 'impact', 'revAmt', 'billAmt']);
 
   const BLANK = {
-    billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
+    billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
-    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only', subs: [] }),
+    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', created: today, closed: '', share: 'Internal only', subs: [] }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
-    contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '' }),
-    delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
+    contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '', report: 'Not included' }),
+    delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', revAmt: 0, billAmt: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
       history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
   BLANK.activities = () => ({ title: 'New activity', system: '', component: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
   BLANK.upgrades = () => ({ component: '', system: '', fromVer: '', version: '', date: today, by: byName(), notes: '' });
-  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), completed: '', notes: '' });
+  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), completed: '', notes: '', links: '' });
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder',
     activities: 'activity', upgrades: 'upgrade', handover: 'checklist item' };
   /** Current time in a contact's time zone, e.g. "Tue 9:05 AM". */
@@ -568,8 +702,8 @@
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
-      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
-      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
+      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
@@ -586,7 +720,83 @@
 
   const openHistory = new Set();   // delay ids whose history is expanded (this browser only)
   const resetOpen = new Set();     // delay ids showing the reset-forecast form
-  const fmtAt = (a) => { a = String(a || ''); return C.isDate(a.slice(0, 10)) ? fmtDate(a.slice(0, 10)) + (a.length > 10 ? ',' + a.slice(10) : '') : a; };
+  const fmtAt = (a) => { a = String(a || ''); return /^\d{4}-\d\d-\d\dT/.test(a) ? when(a) : C.isDate(a.slice(0, 10)) ? fmtDate(a.slice(0, 10)) + (a.length > 10 ? ',' + a.slice(10) : '') : a; };
+
+  /* ---------- comments, change history and reopening ----------
+   * Action items, risks, milestones, billing, activities, handover items and delays keep a history: every field change
+   * and every comment, each stamped with the date and time and who made it. A closed item can be reopened with a
+   * comment, which is recorded too. History and comments are internal: never shown in customer view. */
+  const HIST_COLLS = new Set(['actions', 'risks', 'milestones', 'billing', 'activities', 'handover', 'delays']);
+  /** Whether an item counts as closed, per register. */
+  const CLOSED = {
+    actions: (r) => !C.isOpenAction(r), risks: (r) => r.status === 'Closed', milestones: (r) => !C.isOpenMilestone(r), billing: (r) => !C.isOpenBilling(r),
+    activities: (r) => r.status === 'Done' || r.status === 'Cancelled', handover: (r) => r.status === 'Done' || r.status === 'Complete' || r.status === 'Not applicable',
+  };
+  const isClosedRow = (e, r) => !!(CLOSED[e] && CLOSED[e](r));
+  /** Statuses a closed item can go back to, the first one suggested. */
+  const REOPEN_TO = { actions: ['Work in progress', 'New', 'On hold'], risks: ['Open', 'Mitigating'], milestones: ['In progress', 'Not started', 'Delayed'],
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
+  const reopenDraft = {};   // 'coll|id' -> { status, note }
+  const cmDraft = {};       // 'coll|id' -> comment typed but not added yet
+  const addHist = (r, h) => { historyOf(r).push(Object.assign({ at: new Date().toISOString(), by: byName() }, h)); };
+  /** Comments and change history of an item, newest first, with a box to add a comment and, when closed, to reopen it. */
+  function histBlock(e, r) {
+    const key = e + '|' + r.id, h = historyOf(r);
+    const ro = e === 'billing' && linked(proj(r.pid));
+    let reopen = '';
+    if (isClosedRow(e, r) && !ro) {
+      const dr = reopenDraft[key] || { status: REOPEN_TO[e][0], note: '' };
+      reopen = `<div class="reopen" id="reopen"><label for="ro-st">Reopen this ${esc(ADD_LABEL[e])}</label><div class="reset"><select id="ro-st" data-rokey="${esc(key)}">${REOPEN_TO[e].map((s) => `<option${s === dr.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`
+        + `<textarea id="ro-note" data-rokey="${esc(key)}" rows="2" placeholder="Why it is being reopened (required)" aria-label="Reason for reopening">${esc(dr.note || '')}</textarea><button class="pri" data-reopen="${esc(key)}">Reopen</button></div><p id="ro-msg" class="cs err" role="alert"></p></div>`;
+    }
+    const items = h.slice().reverse().map((x) => {
+      const isC = x.what === 'Comment';
+      return `<li class="${isC ? 'hc' : x.what === 'Reopened' ? 'hr' : ''}"><span class="cs-i nw">${esc(fmtAt(x.at))}${x.by ? ' · ' + esc(x.by) : ''}</span> `
+        + (isC ? `<div class="cmt">${esc(x.note || '')}</div>` : `<span>${esc(x.what || '')}</span>${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? `<div class="cmt">${esc(x.note)}</div>` : ''}`) + '</li>';
+    }).join('');
+    const nC = h.filter((x) => x.what === 'Comment').length;
+    return reopen + `<div class="df full"><label for="cm-new">Comments and history <span class="cs-i">· ${plural(nC, 'comment')}, ${plural(h.length - nC, 'change')}</span></label>`
+      + `<div class="cmadd"><textarea id="cm-new" rows="2" data-cmkey="${esc(key)}" placeholder="Add a comment: an update, a decision, a next step">${esc(cmDraft[key] || '')}</textarea><button data-cmadd="${esc(key)}">Add comment</button></div>`
+      + `<ul class="hlist hcm">${items || '<li class="cs-i">No comments or changes yet.</li>'}</ul><span class="cs">Internal: comments and history never show in customer view.</span></div>`;
+  }
+  /** Set the closed date when an item closes and clear it when it opens again. */
+  function syncClosed(e, r, wasClosed) {
+    if (!CLOSED[e] || !('closed' in r || e === 'actions' || e === 'risks')) return;
+    const now = isClosedRow(e, r);
+    if (now && !wasClosed && !r.closed) r.closed = today;
+    if (!now && wasClosed) r.closed = '';
+  }
+  function reopenItem(key) {
+    const [e, id] = key.split('|'), r = (S[e] || []).find((x) => x.id === Number(id));
+    if (!r || !visible(e, r) || !isClosedRow(e, r)) return;
+    const st = (document.getElementById('ro-st') || {}).value || REOPEN_TO[e][0];
+    const note = ((document.getElementById('ro-note') || {}).value || '').trim();
+    if (note.length < 3) { const m = document.getElementById('ro-msg'); if (m) m.textContent = 'Add a comment that says why it is being reopened.'; const t = document.getElementById('ro-note'); if (t) t.focus(); return; }
+    if (!REOPEN_TO[e].includes(st)) return;
+    const from = r.status;
+    r.status = st;
+    if ((e === 'milestones' || e === 'billing') && r.actual) { addHist(r, { what: (e === 'billing' ? 'Invoiced on' : 'Actual') + ' cleared', from: r.actual, to: '' }); r.actual = ''; }
+    if (e === 'handover') r.completed = '';
+    if ('closed' in r || e === 'actions' || e === 'risks') r.closed = '';
+    addHist(r, { what: 'Reopened', from, to: st, note });
+    delete reopenDraft[key];
+    save();
+    audit('Reopened', `${ADD_LABEL[e]} “${rowLabel(e, r)}”: ${from} → ${st}. ${note}`, r.pid);
+    pendingToast = `Reopened: ${rowLabel(e, r)} is ${st} again.`;
+    rerender();
+  }
+  function addComment(key) {
+    const [e, id] = key.split('|'), r = (S[e] || []).find((x) => x.id === Number(id));
+    if (!r || !visible(e, r) || cust) return;
+    const t = document.getElementById('cm-new'), c = C.newComment(t ? t.value : cmDraft[key], byName());
+    if (!c) { if (t) t.focus(); return; }
+    historyOf(r).push({ at: c.at, what: 'Comment', note: c.text, by: c.by });
+    delete cmDraft[key];
+    save();
+    audit('Comment added', `${ADD_LABEL[e]} “${rowLabel(e, r)}”: ${c.text.length > 200 ? c.text.slice(0, 200) + '…' : c.text}`, r.pid);
+    rerender();
+    const t2 = document.getElementById('cm-new'); if (t2) t2.focus();
+  }
   const histVal = (v) => (C.isDate(v) ? fmtDate(v) : v === '' || v == null ? '–' : typeof v === 'number' ? String(v) : v);
 
   /* Tables show formatted, wrapping text. Status stays editable in the row (and Reset forecast on delays);
@@ -604,7 +814,8 @@
   /** A person's name; the email shows on hover and in the edit drawer. */
   const person = (n, email) => (n ? `<span${email ? ` title="${esc(email)}"` : ''}>${esc(n)}</span>` : '<span class="cs-i">Unassigned</span>');
   /** Quiet chip for the owner organization: internal vs customer. */
-  const orgChip = (o) => (o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
+  const orgChip = (o, pid) => (o === C.BOTH ? `<span class="oc">${esc(orgName())}</span> <span class="oc ext">${esc((proj(pid) || {}).customer || 'Customer')}</span>`
+    : o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
   /** One compact badge: only Critical/High severity and High/Critical urgency are called out. */
   const prio = (r) => [r.severity === 'Critical' ? pill('p-bad', 'Critical') : r.severity === 'High' ? pill('p-amb', 'High') : '',
     r.urgency === 'High' ? pill('p-mut', 'High priority') : ''].filter(Boolean).join(' ') || '<span class="cs-i">–</span>';
@@ -619,7 +830,7 @@
       { l: 'Variance', h: (r) => calcCol('milestones', 'Variance')(r) },
     ],
     billing: [
-      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name) }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
+      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name, r.notes) + ((r.task || r.event) && r.name !== C.billingName({ task: r.task, event: r.event }) ? cs(esc(C.billingName({ task: r.task, event: r.event }))) : '') }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
       { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Invoiced on', h: (r) => fd(r.actual) },
       { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
     ],
@@ -631,16 +842,17 @@
       { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) + subBadge(r) },
       { l: 'Status', st: 1 },
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
-      { l: 'Owner organization', h: (r) => orgChip(r.org) },
+      { l: 'Owner organization', h: (r) => orgChip(r.org, r.pid) },
       { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
-      { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) },
+      { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) + (r.closed && !C.isOpenAction(r) ? cs('Closed ' + fd(r.closed)) : '') + lastCm(r) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
       { l: 'Severity / priority', cls: 'nw', h: prio },
     ],
     risks: [
-      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) + subBadge(r) },
+      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) + subBadge(r) + lastCm(r) },
       { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => tx(r.owner) },
       { l: 'Prob. / impact', h: (r) => `<span class="pi">${lvl(r.prob)}<span class="cs-i">/</span>${lvl(r.impact)}</span>` },
+      { l: 'Created / closed', cls: 'nw', h: (r) => fd(r.created) + (r.closed ? cs('Closed ' + fd(r.closed)) : '') },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
     ],
     activities: [
@@ -651,13 +863,15 @@
     handover: [
       { l: 'Checklist item', cls: 'wide', h: (r) => tt(r.item, r.notes) }, { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => person(r.owner) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (hoLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : '') },
-      { l: 'Completed', cls: 'nw', h: (r) => (r.completed ? fd(r.completed) : '–') },
-      { l: 'Notes', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') },
+      { l: 'Date closed', cls: 'nw', h: (r) => (r.completed ? fd(r.completed) : '–') },
+      { l: 'Comments', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') + lastCm(r) },
+      { l: 'Links', h: (r) => artifactLinks(r.links) },
     ],
     contacts: [
       { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
-      { l: 'Email', h: (r) => { const e = C.emailOrBlank(r.email); return e ? `<a href="mailto:${esc(encodeURIComponent(e).replace(/%40/g, '@'))}">${esc(e)}</a>` : tx(r.email); } },
+      { l: 'Email', h: (r) => { const e = C.emailOrBlank(r.email); return e ? `<span class="nw"><a href="mailto:${esc(encodeURIComponent(e).replace(/%40/g, '@'))}">${esc(e)}</a> ${cpy(e)}</span>` : tx(r.email); } },
       { l: 'Contact number', h: (r) => tx(r.phone) }, { l: 'Time zone', h: (r) => tx(r.tz) }, { l: 'Local time now', h: (r) => esc(localTime(r.tz)) },
+      { l: 'Report email', h: (r) => (r.report === 'To' || r.report === 'CC' ? pill(r.report === 'To' ? 'p-ok' : 'p-mut', r.report) : '<span class="cs-i">Not included</span>') },
     ],
   };
   /* ---------- collapsible groups ----------
@@ -691,6 +905,17 @@
     }).join('');
   }
 
+  /** Small copy button for an email address (or a list of them). */
+  const ICON_COPY = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>';
+  const cpy = (v, what) => { const e = String(v == null ? '' : v).trim(); return e ? `<button type="button" class="cpy" data-copy="${esc(e)}" title="Copy ${esc(what || 'email')}" aria-label="Copy ${esc(what || 'email')} ${esc(e)}">${ICON_COPY}</button>` : ''; };
+  /** Copy button that copies whatever is typed in a field. */
+  const cpyFrom = (id, what) => `<button type="button" class="cpy" data-copyfrom="${esc(id)}" title="Copy ${esc(what || 'email')}" aria-label="Copy ${esc(what || 'email')}">${ICON_COPY}</button>`;
+  /** Fields that hold email addresses. */
+  const EMAIL_KEYS = new Set(['email', 'ownerEmail', 'pmEmail', 'dmEmail', 'rvpEmail', 'stake', 'invTo', 'invCc']);
+
+  /** A small note of the latest comment, with the comment on hover. Internal only. */
+  const lastCm = (r) => { if (cust) return ''; const c = (r.history || []).filter((x) => x.what === 'Comment').pop(); return c ? ` <span class="cmn" title="${esc('Latest: ' + fmtAt(c.at) + (c.by ? ' · ' + c.by : '') + ': ' + c.note)}">${plural((r.history || []).filter((x) => x.what === 'Comment').length, 'comment')}</span>` : ''; };
+
   /** Outside customer view, a small tag marks rows the customer can see. */
   const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Shared</span>' : '');
   const editBtn = (e, r) => `<button class="x edb" data-edit="${esc(e)}" data-id="${esc(r.id)}" aria-label="Edit ${esc(rowLabel(e, r))}" title="Edit">✎</button>`;
@@ -698,42 +923,44 @@
   /** Delay tracker: logged date and current forecast are set by the tool; the delay is calculated. */
   function delayTable(pid) {
     const rows = S.delays.filter((d) => d.pid === pid && shownRow('delays', d));
-    const span = cust ? 8 : 9;
+    const span = cust ? 9 : 10;
     const body = grouped('delays', pid, rows, (d) => {
       const id = esc(d.id), h = historyOf(d);
       const n = C.isDate(d.from) && C.isDate(d.to) ? daysBetween(d.from, d.to) : NaN;
       const delay = isFinite(n) ? pill(n > 0 ? 'p-bad' : 'p-ok', `${n} day${Math.abs(n) === 1 ? '' : 's'}`) : '<span class="cs">Enter the original forecast</span>';
       const inDrawer = drawer && drawer.e === 'delays' && drawer.id === d.id;
-      const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}<div><button class="tl" data-rsopen="${id}">Reset forecast</button></div>`;
-      const fo = resetOrig.has(d.id) && !inDrawer ? origForm(d) : `${fd(d.from)}${cust ? '' : `<div><button class="tl" data-ropen="${id}">Reset original</button></div>`}`;
+      const revs = revisions(d), prevRevs = revs.filter((x) => x.date !== d.to);
+      const revNote = prevRevs.length ? `<div class="cs" title="${esc(revs.map((x) => fmtDate(x.date) + (x.at ? ' (set ' + fmtAt(x.at) + ')' : '')).join(' → '))}">Revised ${plural(revs.length, 'time')}: ${esc(revs.map((x) => fmtDate(x.date)).join(' → '))}</div>` : '';
+      const oc = origChanges(d), ocLast = oc[oc.length - 1];
+      const origNote = ocLast ? `<div class="cs" title="${esc(oc.map((h) => fmtAt(h.at) + ': ' + histVal(h.from) + ' → ' + histVal(h.to) + (h.note ? ' (' + h.note + ')' : '')).join('\n'))}">Original reset ${plural(oc.length, 'time')}, last ${esc(fmtAt(ocLast.at))}${ocLast.by ? ' by ' + esc(ocLast.by) : ''}</div>` : '';
+      const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}${revNote}<div><button class="tl" data-rsopen="${id}">Reset forecast</button>${!cust && C.isDate(d.to) && d.to !== d.from ? `<button class="tl" data-rsetorig="${id}" title="Make the current forecast the new original; the delay starts again from zero">Set as original</button>` : ''}</div>`;
+      const fo = resetOrig.has(d.id) && !inDrawer ? origForm(d) : `${fd(d.from)}${origNote}${cust ? '' : `<div><button class="tl" data-ropen="${id}">Reset original</button></div>`}`;
       const hist = openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
       return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide">${tt(d.item, d.kind)}${shareTag(d)}</td>`
         + `<td data-l="Original forecast">${fo}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
-        + (cust ? '' : `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`)
+        + `<td data-l="Quarter" class="nw">${delayQuarter(d)}</td>`
+        + (cust ? '' : `<td data-l="Revenue / billing" class="n">${d.revAmt ? '<div>' + fm(d.revAmt) + cs('revenue') + '</div>' : ''}${d.billAmt ? '<div>' + fm(d.billAmt) + cs('billing') + '</div>' : ''}${!d.revAmt && !d.billAmt ? '–' : ''}</td>`)
         + `<td data-l="Owner / recovery" class="mid">${tx(d.owner)}${cs(d.recovery ? 'Recovery: ' + esc(d.recovery) : '')}</td>`
-        + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${editBtn('delays', d)}</div></td></tr>${hist}`;
+        + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${hideBtn('delays', d)}${editBtn('delays', d)}</div></td></tr>${hist}`;
     }, span) || `<tr><td class="empty" colspan="${span}">${S.delays.some((d) => d.pid === pid && visible('delays', d)) ? 'No delays match these filters.' : 'Nothing yet.'}</td></tr>`;
-    const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause'].concat(cust ? [] : ['Value at risk'], ['Owner / recovery'])
-      .map((l) => `<th${l === 'Value at risk' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
+    const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause', 'Quarter'].concat(cust ? [] : ['Revenue / billing'], ['Owner / recovery'])
+      .map((l) => `<th${l === 'Revenue / billing' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
     return `<div class="scroll"><table class="stack ed sel"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
       + `<p><button data-add="delays" data-pid="${esc(pid)}">+ Add ${cust ? 'shared ' : ''}delay</button></p>`;
   }
   const resetOrig = new Set();    // delay ids showing the reset-original form
   function origForm(d) {
     const id = esc(d.id);
-    return `<div class="reset"><input type="date" id="ro-date-${id}" aria-label="New original forecast" value="${esc(d.from || today)}"><input id="ro-note-${id}" aria-label="Reason for resetting the original" placeholder="Why (optional), e.g. re-baselined"><button class="pri" data-rosave="${id}">Save</button><button class="x" data-rocancel="${id}">Cancel</button></div>`;
+    const revs = revisions(d).filter((x) => x.date !== d.from);
+    const pickRev = revs.length ? `<select id="ro-rev-${id}" data-rorev="${id}" aria-label="Use a revised forecast as the original"><option value="">Use a revised forecast…</option>${revs.map((x) => `<option value="${esc(x.date)}">${esc(fmtDate(x.date))}${x.at ? ' (set ' + esc(fmtAt(x.at)) + ')' : ''}</option>`).join('')}</select>` : '';
+    return `<div class="reset"><input type="date" id="ro-date-${id}" aria-label="New original forecast" value="${esc(d.from || today)}">${pickRev}<input id="ro-note-${id}" aria-label="Reason for resetting the original" placeholder="Why (optional), e.g. re-baselined"><button class="pri" data-rosave="${id}">Save</button><button class="x" data-rocancel="${id}">Cancel</button></div>`;
   }
   /** Delay tracker filters per project: customer visibility and root cause. This browser only. */
   const delF = {};
   const delPass = (r) => { const f = delF[r.pid] || {}; return (!f.share || r.share === f.share) && (!f.reason || (r.reason || 'Not set') === f.reason); };
   function delayFilters(pid) {
-    if (cust) return '';
-    const f = delF[pid] || {}, all = S.delays.filter((d) => d.pid === pid), n = all.filter(delPass).length;
-    const o = (v, l, cur) => `<option value="${esc(v)}"${v === (cur || '') ? ' selected' : ''}>${esc(l)}</option>`;
-    return `<div class="up auditf fbar"><label>Visible to the customer <select id="dl-share" data-pid="${esc(pid)}">${o('', 'All delays', f.share)}${o(SHARED, 'Shared with customer', f.share)}${o('Internal only', 'Internal only', f.share)}</select></label>`
-      + `<label>Root cause <select id="dl-reason" data-pid="${esc(pid)}">${o('', 'All root causes', f.reason)}${O.delayReason.map((x) => o(x, x, f.reason)).join('')}</select></label>`
-      + (f.share || f.reason ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" id="dl-clear" data-pid="${esc(pid)}">Clear filters</button>` : '') + '</div>';
+    return colFilterBar('delays', pid);
   }
   function resetForm(d) {
     const id = esc(d.id);
@@ -763,13 +990,23 @@
   }
   const DRAWER_TITLE = { billing: 'Billing milestone', revenue: 'Revenue month', actions: 'Action item', risks: 'Risk', milestones: 'Milestone', delays: 'Delay', contacts: 'Customer stakeholder',
     activities: 'Activity', upgrades: 'Upgrade', handover: 'Handover checklist item' };
-  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes']);
+  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes', 'links']);
+  /** Links to handover artifacts (https only), shown by their file or page name. */
+  function artifactLinks(v) {
+    const l = String(v || '').split(/\s+/).map(C.safeUrl).filter(Boolean);
+    return l.map((u) => { let n = u; try { const x = new URL(u); n = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || x.hostname); } catch (e) { /* keep the link */ } return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}" class="alink">${esc(n.length > 40 ? n.slice(0, 38) + '…' : n)}</a>`; }).join('<br>') || '–';
+  }
   function drawerInput(e, r, c) {
     const a = `id="dr-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
+    if (c.multi) {
+      // Several values can be ticked, e.g. a risk that hits revenue and schedule.
+      const cur = String(v).split(MULTI_SEP).filter(Boolean), opts = optsOf(c, r).concat(cur.filter((x) => !optsOf(c, r).includes(x)));
+      return `<div class="mchk" role="group" aria-labelledby="dr-${esc(c.k)}-l">${opts.map((o, i) => `<label class="fchip"><input type="checkbox"${i ? '' : ` id="dr-${esc(c.k)}"`} data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" data-multi="1" value="${esc(o)}"${cur.includes(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')}</div>`;
+    }
     if (c.o) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
-      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     if (LONG_K.has(c.k)) return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
@@ -779,16 +1016,17 @@
     if (!drawer) return '';
     const e = drawer.e, r = (S[e] || []).find((x) => x.id === drawer.id), p = r && proj(r.pid);
     if (!r || !p || !visible(e, r) || ((e === 'billing' || e === 'revenue') && linked(p))) { drawer = null; return ''; }
-    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k)));
+    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k))).map((c) => withLabel(e, c, r.pid));
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
-    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) ? ' full' : ''}"><label for="dr-${esc(c.k)}">${esc(c.l)}</label>${drawerInput(e, r, c)}${hint(c)}</div>`).join('');
+    const inp = (c) => (EMAIL_KEYS.has(c.k) ? `<div class="cpw">${drawerInput(e, r, c)}${cpyFrom('dr-' + c.k, c.l.toLowerCase())}</div>` : drawerInput(e, r, c));
+    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) || c.multi ? ' full' : ''}"><label for="dr-${esc(c.k)}" id="dr-${esc(c.k)}-l">${esc(c.l)}${c.multi ? ' <span class="cs-i">(tick all that apply)</span>' : ''}</label>${inp(c)}${hint(c)}</div>`).join('');
     let extra = '';
     if (e === 'delays') {
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
       extra = `<div class="df full"><label>Current forecast</label><div class="dval">${fd(r.to)} ${isFinite(n) ? pill(n > 0 ? 'p-bad' : 'p-ok', `${n} day${Math.abs(n) === 1 ? '' : 's'} delay`) : ''} <span class="cs-i">· logged ${fd(r.logged)}</span></div>`
         + (resetOpen.has(r.id) ? resetForm(r) : `<button class="tl" data-rsopen="${esc(r.id)}">Reset forecast</button>`) + '</div>'
-        + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
+        + `<div class="df full"><label>Change history</label>${cust ? '<p class="cs-i">Kept internal.</p>' : histList(r)}</div>`;
     }
     if (SUB_COLLS.has(e)) extra = subEditor(e, r);
     if (!cust && r.xc && Object.keys(r.xc).length) extra = xcList(p, e, r) + extra;
@@ -796,6 +1034,7 @@
     if (e === 'activities') extra = compList(r.pid) + (r.system ? `<div class="df full"><label>Environment type</label><div class="dval">${esc(sysType(r.pid, r.system) || 'Not in this project\u2019s environments list')}</div></div>` : '');
     if (e === 'upgrades') extra = compList(r.pid)
       + `<div class="df full"><label>Upgrade history of this component</label>${upgradeHist(r.pid, r.component, r.system, r.id)}</div>`;
+    if (HIST_COLLS.has(e) && !cust) extra += e === 'delays' ? histBlock(e, r).replace(/<ul class="hlist hcm">[\s\S]*$/, '</div>') : histBlock(e, r);
     return `<div class="scrim" data-drclose="1"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drh-title">`
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
       + `<div class="drb">${fields}${extra}</div>`
@@ -847,7 +1086,7 @@
       return o;
     });
   }
-  const EXPORT_NAMES = { billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
+  const EXPORT_NAMES = { milestones: 'Delivery milestones', billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
   /* Row selection for export: ticked rows of each table, this browser only. */
   const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set(), activities: new Set() };
   const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
@@ -905,18 +1144,28 @@
           XLSX.utils.book_append_sheet(wb, ws, 'Subtask comments');
         }
       }
+      if (HIST_COLLS.has(coll) && coll !== 'delays' && !histOnly && !cust) {
+        const hist = [];
+        for (const r of list) for (const x of historyOf(r)) hist.push({ Project: (proj(r.pid) || {}).name || '', Item: rowLabel(coll, r), When: /T/.test(x.at || '') ? new Date(x.at) : x.at || '',
+          Kind: x.what === 'Comment' ? 'Comment' : x.what === 'Reopened' ? 'Reopened' : 'Change', Change: x.what === 'Comment' ? '' : x.what || '', From: x.from == null ? '' : x.from, To: x.to == null ? '' : x.to, Comment: x.note || '', By: x.by || '' });
+        if (hist.length) {
+          const ws = XLSX.utils.json_to_sheet(hist, { cellDates: true, dateNF: 'yyyy-mm-dd hh:mm' });
+          ws['!cols'] = [{ wch: 24 }, { wch: 36 }, { wch: 17 }, { wch: 10 }, { wch: 22 }, { wch: 16 }, { wch: 16 }, { wch: 60 }, { wch: 18 }];
+          XLSX.utils.book_append_sheet(wb, ws, 'Comments and history');
+        }
+      }
       if (coll === 'delays') {
         const hist = [];
         // Newest change first within each delay, with the delay's current dates alongside.
         for (const d of list) for (const h of historyOf(d)) {
-          hist.push({ Project: (proj(d.pid) || {}).name || '', Delay: d.item || '', 'Root cause': d.reason || '', 'Original forecast': exportVal({ t: 'date' }, d.from), 'Current forecast': exportVal({ t: 'date' }, d.to), When: h.at || '', Change: h.what || '', From: h.from == null ? '' : h.from, To: h.to == null ? '' : h.to, Note: h.note || '', By: h.by || '' });
+          hist.push({ Project: (proj(d.pid) || {}).name || '', Delay: d.item || '', 'Root cause': d.reason || '', 'Original forecast': exportVal({ t: 'date' }, d.from), 'Current forecast': exportVal({ t: 'date' }, d.to), Quarter: delayQuarterText(d), When: h.at || '', Change: h.what || '', From: h.from == null ? '' : h.from, To: h.to == null ? '' : h.to, Note: h.note || '', By: h.by || '' });
         }
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hist), 'Change history');
       }
       const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
       const name = safe(`${histOnly ? 'Delay change history' : EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`);
       if (dest === 'sp' && !cust) {
-        const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
+        const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }), coll);
         if (!where) return;
         say(`Saved ${name} to ${where}. OneDrive uploads it to SharePoint within a minute or so.`, S.settings.spUrl ? { href: S.settings.spUrl, text: 'Open the SharePoint folder' } : null);
         audit('Exported', `${EXPORT_NAMES[coll]} (${plural(list.length, 'row')}) to ${where}`, p ? p.id : null);
@@ -950,12 +1199,16 @@
     await kvSet(exportKey(), h);
     return { dir: h, where: `the ${h.name} folder` };
   }
-  async function saveToSharePoint(name, bytes) {
+  /** The subfolder for a kind of export, when exports are split by type. */
+  const spSubOf = (coll) => (S.settings.spSplit && EXPORT_NAMES[coll] ? S.settings.spSub[coll] || EXPORT_NAMES[coll] : '');
+  async function saveToSharePoint(name, bytes, coll) {
     let target;
     try { target = await exportDir(false); } catch (e) {
       if (e.name === 'AbortError') return '';
       throw e;
     }
+    const sub = spSubOf(coll);
+    if (sub) target = { dir: await target.dir.getDirectoryHandle(sub, { create: true }), where: target.where + '/' + sub };
     const fh = await target.dir.getFileHandle(name, { create: true });
     const w = await fh.createWritable();
     try { await w.write(bytes); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
@@ -1066,7 +1319,7 @@
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
     const body = grouped(e, pid, rows, (r) => `<tr class="${ro ? '' : 'click'}${progRow(r) ? ' rp' : ''}"${ro ? '' : ` data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
-      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${editBtn(e, r)}</div></td>`) + '</tr>'
+      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${hideBtn(e, r)}${editBtn(e, r)}</div></td>`) + '</tr>'
       + (SUB_COLLS.has(e) ? subRows(e, r, span, pick) : ''), span)
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
@@ -1142,9 +1395,12 @@
       return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
-    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div></div>`
+    const o = cvo();
+    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><div class="up noprint"><button data-crm="">Email this report</button></div></div>`
+      + custHiddenBar(null)
       + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
-      + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>`;
+      + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>` : '')
+      + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>` : '');
   }
 
   /** Pick the customer to screen-share with. */
@@ -1154,9 +1410,15 @@
       const ps = S.projects.filter((p) => p.customer === n), ids = new Set(ps.map((p) => p.id));
       const count = (k) => S[k].filter((r) => ids.has(r.pid) && C.isShared(r)).length;
       const hidden = ['actions', 'risks', 'delays'].reduce((t, k) => t + S[k].filter((r) => ids.has(r.pid) && !C.isShared(r)).length, 0);
-      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
+      const o = C.custViewOf(S.settings, n);
+      const opt = (k, l, hint) => `<label class="fchip" title="${esc(hint)}"><input type="checkbox" data-cvo="${k}" data-cname="${esc(n)}"${o[k] ? ' checked' : ''}${k === 'callout' && !o.risks ? ' disabled' : ''}> ${l}</label>`;
+      const mails = S.contacts.filter((c) => ids.has(c.pid) && (c.report === 'To' || c.report === 'CC') && C.emailOrBlank(c.email)).length;
+      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p>`
+        + `<fieldset class="cvo"><legend class="cs-i">Also show</legend>${opt('runway', 'Delivery runway', 'Timeline of open delivery milestones')}${opt('invoicing', 'Invoicing details', 'Billing milestones with dates, amounts and invoice status, and the billing runway')}`
+        + `${opt('risks', 'Shared risks', 'Risks marked Shared with customer')}${opt('callout', 'Call out risks on the overview', 'List every open shared risk at the top of the project overview')}${opt('delays', 'Delay tracker', 'Delays marked Shared with customer')}</fieldset>`
+        + `<p class="cs">Report email: ${mails ? plural(mails, 'stakeholder') + ' set to To or CC' : 'no stakeholders set to To or CC yet (set it on each stakeholder)'}</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
     }).join('');
-    return `<div class="head"><div><h1>Customer view</h1><p class="sub">For screen sharing with a customer. It shows only that customer's projects, and only the action items, risks and delays marked “Shared with customer”. Financials, health, internal IDs, other customers and all internal items are hidden. Anything you add in customer view is shared with that customer.</p></div></div>`
+    return `<div class="head"><div><h1>Customer view</h1><p class="sub">For screen sharing with a customer. It shows only that customer's projects, and only the action items, risks and delays marked “Shared with customer”. Financials, health, internal IDs, other customers and all internal items are hidden. Choose below what else each customer sees. Anything you add in customer view is shared with that customer; <b>Hide</b> on a row takes it off the screen for this session without changing it.</p></div></div>`
       + `<div class="cgrid">${cards || '<p class="empty">Add a customer name to a project first.</p>'}</div>`;
   }
 
@@ -1174,12 +1436,13 @@
       + `<p class="cs">Action items are owned either by this organization or by the project's customer.</p></section>`
       + rvpSettings()
       + `<section class="pnl" id="s-invtpl"><h2>Invoice email</h2><p class="cs" style="margin-top:0">When a billing milestone is due, its project page shows a reminder with <b>Create invoice email</b>, filled from this template. Projects can override the recipients and set their PO number under Details &amp; setup.</p>`
-      + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com"></div>`
-      + `<div><label for="set-invoiceCc">CC (default)</label><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}"></div>`
+      + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><div class="cpw"><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com">${cpyFrom('set-invoiceTo')}</div></div>`
+      + `<div><label for="set-invoiceCc">CC (default)</label><div class="cpw"><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}">${cpyFrom('set-invoiceCc')}</div></div>`
       + `<div><label for="set-invoiceLead">Remind this many days before the milestone date</label><input id="set-invoiceLead" data-set="invoiceLead" type="number" min="0" max="90" value="${esc(st.invoiceLead)}"></div></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceSubject">Subject</label><input id="set-invoiceSubject" data-set="invoiceSubject" value="${esc(st.invoiceSubject)}"></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceBody">Message</label><textarea id="set-invoiceBody" data-set="invoiceBody" rows="12">${esc(st.invoiceBody)}</textarea></div>`
       + `<p class="cs">Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p><p><button class="x" id="set-invreset">Reset to the default template</button></p></section>`
+      + fiscalSettings()
       + `<section class="pnl" id="s-hotpl"><h2>Standard handover checklist</h2><p class="cs" style="margin-top:0">One item per line. A project's Handover tab can start from this list; each project can then add, remove or adjust items.</p>`
       + `<label class="vh" for="set-handoverItems">Standard handover checklist items, one per line</label><textarea id="set-handoverItems" data-set="handoverItems" rows="10">${esc(st.handoverItems)}</textarea></section>`
       + `<section class="pnl"><h2>Exports to SharePoint</h2>`
@@ -1188,7 +1451,21 @@
       + `<div><label for="set-exportDir">Export folder inside the shared workspace folder</label><input id="set-exportDir" data-set="exportDir" value="${esc(st.exportDir)}"></div></div>`
       + `<p class="cs">On this laptop exports go to: <b id="exp-where">${esc(expWhere || (WS ? wsName + '/' + st.exportDir : 'a folder you choose on the first export'))}</b></p>`
       + `<p class="up"><button id="exp-pick">Choose a different synced folder</button>${expWhere ? '<button class="x" id="exp-reset">Use the default</button>' : ''}</p>`
-      + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p></section>`;
+      + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p>`
+      + `<p><label class="fchip"><input type="checkbox" id="set-spSplit"${st.spSplit ? ' checked' : ''}> Put each kind of export in its own subfolder</label></p>`
+      + (st.spSplit ? `<div class="grid2">${Object.entries(EXPORT_NAMES).map(([k, l]) => `<div><label for="sp-sub-${k}">${esc(l)} folder</label><input id="sp-sub-${k}" data-spsub="${k}" value="${esc(st.spSub[k] || l)}"></div>`).join('')}</div><p class="cs">Folders are created inside the export folder the first time something is saved there.</p>` : '')
+      + '</section>' + remRulesSettings();
+  }
+  /** Fiscal quarters: the month Q1 starts and how the fiscal year is named. Default: Mavenir (Q1 Feb-Apr, FY named by the year it ends). */
+  function fiscalSettings() {
+    const st = S.settings, mon = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const isDef = st.fyStart === C.DEFAULT_FY.fyStart && st.fyName === C.DEFAULT_FY.fyName;
+    const q = C.fiscalQuarter(today, st);
+    return `<section class="pnl" id="s-fy"><h2>Fiscal quarters</h2><p class="cs" style="margin-top:0">Used for the quarter on delays. ${isDef ? 'Set to the Mavenir default.' : ''}</p>`
+      + `<div class="grid2"><div><label for="set-fyStart">Q1 starts in</label><select id="set-fyStart" data-set="fyStart">${mon.map((m, i) => `<option value="${i + 1}"${st.fyStart === i + 1 ? ' selected' : ''}>${m}</option>`).join('')}</select></div>`
+      + `<div><label for="set-fyName">Fiscal year is named by</label><select id="set-fyName" data-set="fyName"><option value="end"${st.fyName === 'end' ? ' selected' : ''}>The calendar year it ends in</option><option value="start"${st.fyName === 'start' ? ' selected' : ''}>The calendar year it starts in</option></select></div></div>`
+      + `<p class="cs">${C.quarterMonths(st).map((m, i) => `Q${i + 1} ${m.replace('-', '–')}`).join(' · ')} · today is ${esc(q.label)}</p>`
+      + (isDef ? '' : '<p><button class="x" id="set-fyreset">Reset to the Mavenir default</button></p>') + '</section>';
   }
   /** Look: the compact default, or the Liquid Glass style. Per browser. */
   function setLook(v) {
@@ -1307,7 +1584,7 @@
 
   const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Handover'], ['people', 'Details & setup']];
   // Customer view: no financials, and the last tab holds only the customer stakeholders.
-  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
+  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['invoicing', 'Invoicing'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
   const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people', 's-activities': 'ops', 's-upgrades': 'ops', 's-handover': 'handover', 's-systems': 'people', 's-invoice': 'people' };
   const projTab = {};   // project id -> open tab (this browser only)
   const healthDraft = {}; // project id -> { health, note } typed but not saved yet
@@ -1337,15 +1614,11 @@
   function actionFilters(p) {
     const f = actF[p.id] || (actF[p.id] = { org: '', group: '' });
     const all = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
-    const orgs = orgOptions(p.id).concat(all.map((a) => a.org)).filter((x, i, a) => x && a.indexOf(x) === i);
-    const groups = (p.groups || []).concat(all.map((a) => a.group)).filter((x, i, a) => x && a.indexOf(x) === i);
-    const o = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
-    const n = all.filter(actPass).length;
+    const n = all.filter((r) => shownRow('actions', r)).length;
     const owners = [...new Map(all.flatMap((a) => C.ownerList(a.owner)).map((x) => [lc(x), x])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-    return `<div class="up auditf fbar"><label>Owner organization <select id="ai-org" data-pid="${esc(p.id)}">${o('', 'All organizations', f.org)}${orgs.map((x) => o(x, x, f.org)).join('')}</select></label>`
-      + `<label>Responsible group <select id="ai-group" data-pid="${esc(p.id)}">${o('', 'All groups', f.group)}${groups.map((x) => o(x, x, f.group)).join('')}${o('-', 'Not set', f.group)}</select></label>`
-      + `<label>Owner <select id="ai-owner" data-pid="${esc(p.id)}">${o('', 'All owners', f.owner)}${owners.map(([k, v]) => o(k, v, f.owner)).join('')}</select></label>`
-      + (f.org || f.group || f.owner || f.severity || f.urgency || f.open ? `<span class="cs-i">Showing ${n} of ${all.length}${[f.open ? 'open' : '', f.severity ? 'severity ' + f.severity : '', f.urgency ? 'priority ' + f.urgency : ''].filter(Boolean).map((x) => ' · ' + x).join('')}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear filters</button>` : '') + '</div>'
+    const quick = f.owner || f.severity || f.urgency || f.open;
+    return colFilterBar('actions', p.id)
+      + (quick ? `<div class="up auditf fbar"><span class="cs-i">From the open-items counts: showing ${n} of ${all.length}${[f.open ? 'open' : '', f.owner ? 'owner ' + ((owners.find(([k2]) => k2 === f.owner) || [])[1] || 'unassigned') : '', f.severity ? 'severity ' + f.severity : '', f.urgency ? 'priority ' + f.urgency : ''].filter(Boolean).map((x) => ' · ' + x).join('')}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear</button></div>` : '')
       + openBreakdown(p, all);
   }
 
@@ -1368,10 +1641,11 @@
 
   function project(p) {
     const st = stats(p.id);
-    const tabsList = cust ? PTABS_CUST : PTABS;
+    const tabsList = cust ? PTABS_CUST.filter(([k]) => k !== 'invoicing' || cvo().invoicing) : PTABS;
     const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
+      : EMAIL_KEYS.has(k) ? `<div class="cpw"><input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">${cpyFrom('pf-' + k, l.toLowerCase())}</div>`
       : `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">`}</div>`;
     const select = (k, l, opts, blankLabel) => `<div><label for="pf-${k}">${esc(l)}</label><select id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}">${(blankLabel ? [''] : []).concat(opts).map((o) => `<option value="${esc(o)}"${o === (p[k] || '') ? ' selected' : ''}>${o ? esc(o) : esc(blankLabel)}</option>`).join('')}</select></div>`;
     const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk,
@@ -1380,44 +1654,51 @@
     const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
-        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div></div>`
+        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint"><button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
           + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
-          + attnBar(p) + invoiceBar(p) + figs(st, p.id))
+          + undoBar(p) + attnBar(p) + invoiceBar(p) + figs(st, p.id))
       + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
     if (tab === 'overview') {
       const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
       const risks = S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High')).slice(0, 5);
       const li = (e, r, right) => `<li><button class="rowbtn" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
+      const o = cust ? cvo() : { runway: true, invoicing: true, risks: true, callout: false };
+      const callout = cust && o.risks && o.callout ? S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed') : [];
       body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
+        + (callout.length ? `<section class="pnl callout" id="s-callout"><h2>Risks we're calling out</h2><ul class="mini">${callout.map((k) => li('risks', k, `<span class="cs-i">${esc(k.mitigation || k.owner || '')}</span> <span class="cs-i">Impact</span> ${lvl(k.impact)}`)).join('')}</ul></section>` : '')
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
-        + `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section></div>`
-        + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>`
-        + (cust ? '' : `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`);
+        + (o.risks && !callout.length ? `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section>` : '') + '</div>'
+        + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>` : '')
+        + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>` : '');
     } else if (tab === 'financials') {
       body = (WS ? srcPanelWS(p) : srcPanelDemo(p))
-        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${editTable('billing', p.id)}</section>`
+        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${colFilterBar('billing', p.id)}${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
-      body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
-        + (cust ? '' : '<p id="xlpmsg" class="sub" role="status"></p>') + `${editTable('milestones', p.id)}</section>`
-        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${exportMenu('delays', p.id)}</div></div>`
+      const po = p.planOpts;
+      body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel, or the plan template">${po && po.file ? 'Re-sync from updated plan' : 'Import project plan'}<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('milestones', p.id, 'x')}${exportMenu('milestones', p.id)}</div>`}</div>`
+        + (cust ? '' : `${po && po.file ? `<p class="cs" style="margin:0 0 8px">Last synced from ${esc(po.file)}${po.at ? ' on ' + esc(fmtAt(po.at)) : ''}${po.by ? ' by ' + esc(po.by) : ''}. Upload the updated plan to re-sync: same columns, matched by task ID, then name.</p>` : ''}<p id="xlpmsg" class="sub" role="status"></p>`) + `${colFilterBar('milestones', p.id)}${editTable('milestones', p.id)}</section>`
+        + (cust && !cvo().delays ? '' : `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${delSelBtn('delays', p.id)}${exportMenu('delays', p.id)}</div></div>`
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
-        + `${delayFilters(p.id)}${delayTable(p.id)}</section>`;
+        + `${delayFilters(p.id)}${delayTable(p.id)}</section>`);
+    } else if (tab === 'invoicing') {
+      body = custBilling(p);
     } else if (tab === 'actions') {
-      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
-        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`;
+      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${delSelBtn('actions', p.id)}${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
+        + (cust && !cvo().risks ? '' : `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${delSelBtn('risks', p.id)}${exportMenu('risks', p.id)}</div></div>${colFilterBar('risks', p.id)}${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`);
     } else if (tab === 'ops') {
-      body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${exportMenu('activities', p.id)}</div></div>`
+      body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${delSelBtn('activities', p.id)}${exportMenu('activities', p.id)}</div></div>`
         + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each environment, grouped by environment. This project's environments (${esc((p.systems || []).map((x) => sysLabel(p.id, x.name)).join(', ') || 'none yet')}) are set under Details &amp; setup.</p><p class="lowp" style="margin:-6px 0 10px"><button class="tl" data-ptab="people" data-pid="${esc(p.id)}" data-go-sys="1">Edit environments</button></p>`)
-        + `${editTable('activities', p.id)}</section>`
+        + `${colFilterBar('activities', p.id)}${editTable('activities', p.id)}</section>`
         + (cust ? '' : upgradesPanel(p));
     } else if (tab === 'handover') {
       body = handoverPanel(p);
     } else {
-      const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
+      const mails = S.contacts.filter((c) => c.pid === p.id && visible('contacts', c)).map((c) => C.emailOrBlank(c.email)).filter(Boolean);
+      const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${mails.length ? `<button data-copy="${esc(mails.join('; '))}">Copy all emails (${mails.length})</button>` : ''}${delSelBtn('contacts', p.id)}${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${colFilterBar('contacts', p.id)}${editTable('contacts', p.id)}</section>`;
       body = cust ? contacts
         : `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${select('ptype', 'Project type', O.projectType, 'Choose…')}`
         + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${rvpField(p)}`
@@ -1428,9 +1709,15 @@
         + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
         + sysEditor(p)
         + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
-        + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div></section>`
+        + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div>`
+        + `<details class="hhist"${p.invSubject || p.invBody ? ' open' : ''}><summary>Invoice email template for this project${p.invSubject || p.invBody ? ' (own template)' : ' (using the default)'}</summary>`
+        + `<p class="cs">Leave blank to use the template in Settings. Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p>`
+        + `<div><label for="pf-invSubject">Subject</label><input id="pf-invSubject" data-e="projects" data-id="${esc(p.id)}" data-k="invSubject" value="${esc(p.invSubject || '')}" placeholder="${esc(S.settings.invoiceSubject)}"></div>`
+        + `<div style="margin-top:10px"><label for="pf-invBody">Message</label><textarea id="pf-invBody" data-e="projects" data-id="${esc(p.id)}" data-k="invBody" rows="10" placeholder="${esc(S.settings.invoiceBody)}">${esc(p.invBody || '')}</textarea></div>`
+        + `<p class="up">${p.invSubject || p.invBody ? `<button class="x" data-invtplclr="${esc(p.id)}">Use the default template again</button>` : `<button class="x" data-invtplcopy="${esc(p.id)}">Start from the default template</button>`}</p></details></section>`
+        + remRulesProject(p)
         + contacts
-        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist.</p>`
+        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
         + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
     return head + `<div role="tabpanel">${body}</div>`;
@@ -1443,7 +1730,7 @@
     for (const d of D) {
       const r = d.reason || 'Not set';
       by[r] = by[r] || { n: 0, days: 0, val: 0 };
-      by[r].n++; by[r].days += C.delayDays(d); by[r].val += +d.impact || 0;
+      by[r].n++; by[r].days += C.delayDays(d); by[r].val += (+d.revAmt || 0) + (+d.billAmt || 0);
     }
     const rows = Object.entries(by).sort((a, b) => b[1].days - a[1].days || a[0].localeCompare(b[0]));
     const max = Math.max(1, ...rows.map((r) => r[1].days));
@@ -1455,12 +1742,13 @@
       const p = proj(d.pid), n = daysBetween(d.from, d.to);
       return `<tr class="click" data-go="p-${esc(d.pid)}"><td data-l="Logged">${esc(fmtDate(d.logged)) || '–'}</td><td data-l="Project"><a class="rowlink" href="#p-${esc(d.pid)}">${esc(p.name)}</a></td><td data-l="Area">${esc(d.kind)}</td><td data-l="What slipped">${esc(d.item)}</td>`
         + `<td class="n" data-l="Delay">${isFinite(n) ? n + 'd' : '–'}</td><td data-l="Root cause">${d.reason === 'Not set' || !d.reason ? pill('p-amb', 'Not set') : esc(d.reason)}</td>`
-        + `<td class="n" data-l="Value at risk">${d.impact ? esc(money(d.impact)) : '–'}</td><td data-l="Recovery action">${esc(d.recovery) || '–'}</td></tr>`;
+        + `<td data-l="Quarter" class="nw">${delayQuarter(d)}</td><td class="n" data-l="Revenue affected">${d.revAmt ? esc(money(d.revAmt)) : '–'}</td><td class="n" data-l="Billing affected">${d.billAmt ? esc(money(d.billAmt)) : '–'}</td><td data-l="Recovery action">${esc(d.recovery) || '–'}</td></tr>`;
     }).join('');
-    const value = D.reduce((s, d) => s + (+d.impact || 0), 0);
-    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(value))} value at risk</p></div><div class="up">${exportMenu('delays', 'all')}</div></div>`
+    const rv = D.reduce((s, d) => s + (+d.revAmt || 0), 0), bv = D.reduce((s, d) => s + (+d.billAmt || 0), 0);
+    const qMoved = D.filter((d) => fq(d.from) && fq(d.to) && fq(d.from) !== fq(d.to)).length;
+    return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(rv))} revenue and ${esc(money(bv))} billing affected · ${plural(qMoved, 'entry', 'entries')} moved to another quarter</p></div><div class="up">${exportMenu('delays', 'all')}</div></div>`
       + `<section class="pnl"><h2>Days of delay by root cause</h2><div class="bars">${bars || '<p class="empty">Nothing yet.</p>'}</div></section>`
-      + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Value at risk</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="8">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
+      + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Quarter</th><th>Revenue affected</th><th>Billing affected</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="10">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
   }
 
   /**
@@ -1483,24 +1771,24 @@
     const add = (kind, cls, to, cc, subject) => daily.push({ kind, cls, to, cc: ccList(to, cc || ''), subject });
     for (const a of S.actions.filter(C.isActiveAction)) {
       const p = proj(a.pid); if (!p) continue;
-      const d = daysBetween(today, a.due), r = C.actionReminder(d);
+      const d = daysBetween(today, a.due), r = C.ruleReminder(d, rulesFor(p).actions);
       if (!r) continue;
       add(r === 'overdue' ? 'Overdue action' : 'Action due', r === 'overdue' ? 'p-bad' : 'p-amb', who(a.ownerEmail || p.dmEmail, a.owner || p.dm),
         a.side === 'Customer' ? p.dmEmail : '', `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
     }
     for (const b of S.billing.filter(C.isOpenBilling)) {
       const p = proj(b.pid); if (!p) continue;
-      const d = daysBetween(today, b.forecast), r = C.dueReminder(d);
+      const d = daysBetween(today, b.forecast), r = C.ruleReminder(d, rulesFor(p).billing);
       if (r === 'due') add('Billing due', 'p-amb', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), p.dmEmail, `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
       if (r === 'overdue') add('Billing overdue', 'p-bad', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), C.recipients(p.dmEmail, p.stake), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
     }
     for (const m of S.milestones.filter(C.isOpenMilestone)) {
       const p = proj(m.pid); if (!p) continue;
-      const d = daysBetween(today, m.forecast), r = C.dueReminder(d);
+      const d = daysBetween(today, m.forecast), r = C.ruleReminder(d, rulesFor(p).milestones);
       if (r === 'due') add('Milestone due', 'p-amb', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), '', `Milestone in ${d} days: ${m.name} (${p.name})`);
       if (r === 'overdue') add('Milestone overdue', 'p-bad', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), p.stake, `OVERDUE milestone: ${m.name} (${p.name})`);
     }
-    const digests = S.projects.map((p) => {
+    const digests = S.projects.filter((p) => rulesFor(p).digest.on).map((p) => {
       const lines = [];
       for (const b of S.billing.filter((x) => x.pid === p.id && billSlip(x) > 0)) lines.push(`Billing slip: ${b.name} moved ${billSlip(b)} days (${money(b.amount)})`);
       for (const r of S.revenue.filter((x) => x.pid === p.id && x.status !== 'Recognized' && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
@@ -1509,19 +1797,28 @@
     const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><span class="tt">${esc(r.subject)}</span><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
     const digestHtml = digests.map((g) => `<div class="rem">${pill('p-bad', 'Slip digest')}<div><span class="tt">${esc(g.p.name)}: ${g.lines.length} item${g.lines.length > 1 ? 's' : ''} below plan</span><div class="to">To ${esc(g.to)}${ccList(g.to, g.p.stake || '') ? ' · CC ' + esc(ccList(g.to, g.p.stake || '')) : ''}</div><div class="to">${g.lines.map(esc).join('<br>')}</div></div></div>`).join('');
     const rule = (a, b, c) => `<tr><td data-l="Reminder">${a}</td><td data-l="When">${b}</td><td data-l="Who">${c}</td></tr>`;
+    const R = S.settings.remRules, own = S.projects.filter((p) => p.remRules).length;
+    const remWhen = (r, d) => {
+      if (!r.on) return 'Off';
+      if (!r.before.length) return 'No due reminders';
+      const pos = r.before.filter((n) => n > 0), list = pos.length > 1 ? pos.slice(0, -1).join(', ') + ' and ' + pos[pos.length - 1] : String(pos[0] || '');
+      const before = pos.length ? `${list} ${pos.length === 1 && pos[0] === 1 ? 'day' : 'days'} before` : '';
+      return r.before.includes(0) ? (before ? `${before} and on the ${d}` : `On the ${d}`) : `${before} the ${d}`;
+    };
+    const remOver = (r) => (!r.on || !r.every ? 'Off' : `Every ${plural(r.every, 'day')} while overdue`);
     return `<div class="head"><div><h1>${daily.length} reminder${daily.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the emails the Power Automate reminder flow sends, using the rules below.</p></div></div>`
       + (missing ? `<p class="sub err" role="alert">${missing} recipient${missing > 1 ? 's have' : ' has'} no email address, so ${missing > 1 ? 'those emails' : 'that email'} won't be sent. Add owner emails on the project pages.</p>` : '')
       + `<section class="pnl"><h2>Today's emails</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
       + `<section class="pnl"><h2>Monday slip digest</h2><p class="sub" style="margin-top:0">Sent each Monday to the delivery manager, with stakeholders in CC.</p>${digestHtml || '<p class="empty">No billing or revenue slip.</p>'}</section>`
       + '<section class="pnl"><h2>Rules</h2><div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>When</th><th>Who</th></tr></thead><tbody>'
-      + rule('Action due', '2 days before and on the due date', 'Owner email; manager in CC for customer-owned actions')
-      + rule('Action overdue', 'Every 3 days while overdue', 'Owner email; manager in CC for customer-owned actions')
-      + rule('Billing due', '7 and 2 days before the forecast date', 'Billing owner email, manager in CC')
-      + rule('Billing overdue', 'Every 3 days past the forecast date, until invoiced', 'Billing owner email, manager and stakeholders in CC')
-      + rule('Milestone due', '7 and 2 days before the forecast date', 'Milestone owner email (or the manager)')
-      + rule('Milestone overdue', 'Every 3 days past the forecast date', 'Milestone owner email, stakeholders in CC')
-      + rule('Slip digest', 'Mondays, for any billing slip or revenue below plan', 'Manager, stakeholders in CC')
-      + `</tbody></table></div>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
+      + rule('Action due', remWhen(R.actions, 'due date'), 'Owner email; manager in CC for customer-owned actions')
+      + rule('Action overdue', remOver(R.actions), 'Owner email; manager in CC for customer-owned actions')
+      + rule('Billing due', remWhen(R.billing, 'forecast date'), 'Billing owner email, manager in CC')
+      + rule('Billing overdue', remOver(R.billing) + (R.billing.on && R.billing.every ? ', until invoiced' : ''), 'Billing owner email, manager and stakeholders in CC')
+      + rule('Milestone due', remWhen(R.milestones, 'forecast date'), 'Milestone owner email (or the manager)')
+      + rule('Milestone overdue', remOver(R.milestones), 'Milestone owner email, stakeholders in CC')
+      + rule('Slip digest', R.digest.on ? 'Mondays, for any billing slip or revenue below plan' : 'Off', 'Manager, stakeholders in CC')
+      + `</tbody></table></div><p class="cs">Workspace rules${own ? `; ${plural(own, 'project')} use${own === 1 ? 's' : ''} its own (see Details &amp; setup)` : ''}. ${isAdmin() ? '<a href="#settings">Change the rules</a>' : 'An admin can change them in Settings.'}</p>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
   }
 
   /* ---------- rendering, keeping keyboard focus ---------- */
@@ -1533,6 +1830,9 @@
     if (el.type === 'radio' && el.name) return `input[type="radio"][name="${CSS.escape(el.name)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sumf) return `[data-sumf="${CSS.escape(d.sumf)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sumpre) return `[data-sumpre="${CSS.escape(d.sumpre)}"]`;
+    if (d.cf && d.cfk) return `[data-cf="${CSS.escape(d.cf)}"][data-cfk="${CSS.escape(d.cfk)}"]` + (d.cfr ? `[data-cfr="${CSS.escape(d.cfr)}"]` : '') + (el.type === 'checkbox' ? `[value="${CSS.escape(el.value)}"]` : '');
+    if (d.sst != null) return `input[data-sst][value="${CSS.escape(el.value)}"]`;
+    if (d.multi && d.e) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sube && d.subp && d.subid && d.subk) return `[data-sube="${CSS.escape(d.sube)}"][data-subp="${CSS.escape(d.subp)}"][data-subid="${CSS.escape(d.subid)}"][data-subk="${CSS.escape(d.subk)}"]`;
     if (d.subc) return `[data-subc="${CSS.escape(d.subc)}"]`;
     if (d.rvpname != null) return `[data-rvpname="${CSS.escape(d.rvpname)}"]`;
@@ -1618,7 +1918,7 @@
         const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
         out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
-          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(a.org || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
+          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(orgText(a.org, a.pid) || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
             actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
       }
       if (sumOpt.risks) {
@@ -1630,8 +1930,9 @@
       if (sumOpt.delays) {
         const D = S.delays.filter((x) => x.pid === pid && sumPass('delays', x));
         out += h3(`Delay tracker${sumFilterText('delays') ? ' (' + sumFilterText('delays') + ')' : ''}: ${plural(D.length, 'entry', 'entries')}`)
-          + table(['What slipped', 'Original', 'Current', 'Delay', 'Root cause', 'Recovery action'], D.map((x) => [esc(x.item || '–'), d(x.from), d(x.to),
-            C.isDate(x.from) && C.isDate(x.to) ? red(daysBetween(x.from, x.to) + ' days') : '–', esc(x.reason || ''), esc(x.recovery || '')]));
+          + table(['What slipped', 'Original', 'Current', 'Delay', 'Quarter', 'Root cause', 'Revenue / billing', 'Recovery action'], D.map((x) => [esc(x.item || '–'), d(x.from), d(x.to),
+            C.isDate(x.from) && C.isDate(x.to) ? red(daysBetween(x.from, x.to) + ' days') : '–', esc(delayQuarterText(x)), esc(x.reason || ''),
+            [x.revAmt ? money(x.revAmt) + ' revenue' : '', x.billAmt ? money(x.billAmt) + ' billing' : ''].filter(Boolean).map(esc).join('<br>') || '–', esc(x.recovery || '')]), [6]);
       }
     }
     return out + '</div>';
@@ -1643,6 +1944,8 @@
     if (e.target.id === 'obk') obkOpen = e.target.open;
     if (e.target.id === 'sumfd') sumFOpen = e.target.open;
     if (e.target.id === 'upg-all') upgAllOpen = e.target.open;
+    if (e.target.id && /^sg-/.test(e.target.id)) { if (e.target.open) sOpen.add(e.target.id); else sOpen.delete(e.target.id); }
+    if (e.target.id && /^(cf|cfp|sst)-/.test(e.target.id)) { if (e.target.open) cfOpen.add(e.target.id); else cfOpen.delete(e.target.id); }
     if (e.target.dataset && e.target.dataset.attnd) attnOpen[e.target.dataset.attnd] = e.target.open;
   }, true);
   function summaryView() {
@@ -1680,7 +1983,7 @@
 
   /* ---------- search ---------- */
 
-  const srch = { mode: 'actions', q: '', owner: '', org: '', group: '', pid: '', status: 'open', kq: '', kpid: '' };
+  const srch = { mode: 'actions', q: '', owner: '', org: '', group: '', pid: '', st: OPEN_SETS.actions.slice(), late: false, kq: '', kpid: '' };
   /** Escape text and wrap matches of q in <mark>. */
   function hl(text, q) {
     const t = String(text == null ? '' : text);
@@ -1696,11 +1999,11 @@
       && (!srch.owner || C.ownerList(a.owner).some((o) => lc(o) === srch.owner))
       && (!srch.org || lc(a.org).trim() === srch.org)
       && (!srch.group || (srch.group === '-' ? !String(a.group || '').trim() : lc(a.group).trim() === srch.group))
-      && (srch.status === 'all' || (srch.status === 'open' ? C.isOpenAction(a) : srch.status === 'late' ? actLate(a) : a.status === srch.status))
+      && (!srch.st.length || srch.st.includes(a.status)) && (!srch.late || actLate(a))
       && (!q || lc([a.title, a.owner, a.ownerEmail, a.org, a.group, a.type, a.severity, a.status, (proj(a.pid) || {}).name].join(' ')).includes(q)))
       .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   }
-  const subSearchText = (r) => (r.subs || []).flatMap((x) => [x.title, x.owner].concat((x.comments || []).map((c) => c.text)));
+  const subSearchText = (r) => (r.subs || []).flatMap((x) => [x.title, x.owner].concat((x.comments || []).map((c) => c.text))).concat((r.history || []).filter((h) => h.what === 'Comment' || h.what === 'Reopened').map((h) => h.note));
   const SEARCH_AREAS = [
     ['projects', 'Project details', (r) => [r.name, r.customer, r.pm, r.pmEmail, r.rvp, r.rvpEmail, r.dm, r.dmEmail, r.oracle, r.dyn, r.po, r.ptype, r.stake].concat(r.groups || [], (r.systems || []).map((s) => s.name), (r.healthLog || []).map((h) => h.note)), (r) => r.name, 's-details'],
     ['milestones', 'Milestones', (r) => [r.phase, r.name, r.status, r.owner, r.ownerEmail], (r) => r.name, 's-milestones'],
@@ -1728,6 +2031,21 @@
     }
     return out;
   }
+  /* Keyword results fold into groups: one per project when matches come from several projects (with its count per
+   * part, e.g. "Action items 13 · Risks 4"), and inside it one per part of the project. Folded until opened. */
+  const sOpen = new Set();
+  function searchGroups(res, q) {
+    if (!res.length) return '<p class="sub">Nothing found.</p>';
+    const pids = [...new Set(res.map((r) => r.pid))];
+    const det = (id, sum, body) => `<details class="sgrp" id="${esc(id)}"${sOpen.has(id) ? ' open' : ''}><summary><i class="chev" aria-hidden="true"></i>${sum}</summary>${body}</details>`;
+    const areas = (xs, pre, showProj) => SEARCH_AREAS.map(([coll, label]) => [coll, label, xs.filter((r) => r.coll === coll)]).filter(([, , l]) => l.length)
+      .map(([coll, label, l]) => det(`sg-${pre}-${coll}`, `${esc(label)} <span class="sgn">${l.length}</span>`, `<ul class="hits">${l.map((r) => `<li><a class="rowlink" href="#p-${esc(r.pid)}" data-goto-sec="${esc(r.sec)}" data-pid="${esc(r.pid)}">${esc(r.title)}</a>${showProj ? ` <span class="sub">· ${esc(proj(r.pid).name)}</span>` : ''}<div>${hl(r.hit, q)}</div></li>`).join('')}</ul>`)).join('');
+    const counts = (xs) => SEARCH_AREAS.map(([coll, label]) => [label, xs.filter((r) => r.coll === coll).length]).filter(([, n]) => n).map(([l, n]) => `${esc(l)} ${n}`).join(' · ');
+    const tools = `<p class="up sgt"><span class="sub">${plural(res.length, 'match', 'matches')}${pids.length > 1 ? ' in ' + plural(pids.length, 'project') : ''}</span><button class="tl" data-sgall="1">Expand all</button><button class="tl" data-sgall="">Collapse all</button></p>`;
+    if (pids.length === 1) return tools + `<div class="sgl">${areas(res, 'p' + pids[0], false)}</div>`;
+    const byProj = pids.map((pid) => [pid, res.filter((r) => r.pid === pid)]).sort((a, b) => b[1].length - a[1].length || proj(a[0]).name.localeCompare(proj(b[0]).name));
+    return tools + `<div class="sgl">${byProj.map(([pid, xs]) => det(`sg-p${pid}`, `${esc(proj(pid).name)} <span class="sgn">${plural(xs.length, 'match', 'matches')}</span> <span class="cs-i">${counts(xs)}</span>`, `<div class="sgin">${areas(xs, 'p' + pid, false)}</div>`)).join('')}</div>`;
+  }
   /** A filter select of the distinct values of one action field, across the projects in view. */
   function distinctSel(id, label, allLabel, k, withBlank) {
     const vals = new Map();
@@ -1745,14 +2063,13 @@
       const ownerMap = new Map(S.actions.flatMap((a) => C.ownerList(a.owner)).map((x) => [lc(x), x]));
       const owners = [...ownerMap.keys()].sort();
       const ownerName = (o) => ownerMap.get(o) || o;
-      const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Owner(s)">${hl(C.ownerList(a.owner).join(', ') || '–', q)}</td>`
+      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(orgText(a.org, a.pid) || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Owner(s)">${hl(C.ownerList(a.owner).join(', ') || '–', q)}</td>`
         + `<td data-l="Due" class="nw">${fd(a.due)}${actLate(a) ? ' ' + pill('p-bad', daysBetween(a.due, today) + 'd late') : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
       body = `<section class="pnl"><div class="up auditf"><label>Owner <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
         + distinctSel('s-org', 'Owner organization', 'All organizations', 'org') + distinctSel('s-group', 'Responsible group', 'All groups', 'group', true)
-        + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><label>Status <select id="s-status">${st.map(([v, l]) => `<option value="${esc(v)}"${v === srch.status ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+        + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><div class="sstw"><span class="cs-i">Status</span>${msel('sst-status', 'Status', O.actionStatus.map((x) => [x, x]), srch.st, 'data-sst="1"', `<div class="mpre"><button type="button" class="tl" data-sstpre="open">Open only</button><button type="button" class="tl" data-sstpre="">All</button></div>`)}</div><label class="chk"><input type="checkbox" id="s-late"${srch.late ? ' checked' : ''}> Overdue only</label>`
         + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, resource, group, organization…"></label></div>`
         + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p>${exportMenu('search', 'all')}</div>`
         + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner organization</th><th>Responsible group</th><th>Owner(s)</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
@@ -1760,9 +2077,7 @@
       const res = keywordResults(), q = lc(srch.kq).trim();
       let list = '<p class="sub">Type at least 2 characters.</p>';
       if (res) {
-        const groups = SEARCH_AREAS.map(([coll, label]) => [label, res.filter((r) => r.coll === coll)]).filter(([, xs]) => xs.length);
-        list = `<p class="sub">${plural(res.length, 'match', 'matches')}</p>` + (groups.map(([label, xs]) => `<h2>${esc(label)} <span class="sub">(${xs.length})</span></h2><ul class="hits">`
-          + xs.map((r) => `<li><a class="rowlink" href="#p-${esc(r.pid)}" data-goto-sec="${esc(r.sec)}" data-pid="${esc(r.pid)}">${esc(r.title)}</a> <span class="sub">· ${esc(proj(r.pid).name)}</span><div>${hl(r.hit, q)}</div></li>`).join('') + '</ul>').join('') || '<p class="sub">Nothing found.</p>');
+        list = searchGroups(res, q);
       }
       body = `<section class="pnl"><div class="up auditf"><label style="flex:1 1 18em">Search for <input id="s-kq" type="search" value="${esc(srch.kq)}" placeholder="Any word: a name, an email, a milestone, a version, a root cause…"></label>`
         + `<label>In <select id="s-kpid">${projOpt(srch.kpid)}</select></label></div>${list}</section>`;
@@ -1789,7 +2104,9 @@
   }
 
   function auditView() {
-    const all = auditCache || [];
+    // Admins see everyone's actions; everyone else sees only their own.
+    const admin = isAdmin(), mine = (e) => admin || (me && lc(e.user) === lc(me.email));
+    const all = (auditCache || []).filter(mine);
     const f = auditFilter, q = f.text.trim().toLowerCase();
     const rows = all.filter((e) => (!f.user || e.user === f.user) && (!f.action || e.action === f.action)
       && (!q || (e.name + ' ' + e.user + ' ' + e.action + ' ' + e.project + ' ' + e.detail).toLowerCase().includes(q)));
@@ -1802,17 +2119,17 @@
       || `<tr><td class="empty" colspan="5">${auditCache ? 'No entries match.' : 'Loading…'}</td></tr>`;
     const lastIn = (email) => { const e = all.find((x) => x.user === email && x.action === 'Signed in'); return e ? when(e.at) : '–'; };
     const admins = (S.users || []).filter((u) => u.admin).length;
-    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
+    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
       + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
       + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
-    return `<div class="head"><div><h1>Audit log</h1><p class="sub">Every sign-in and change, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
-      + `<section class="pnl"><div class="up auditf"><label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>`
+    return `<div class="head"><div><h1>Audit log</h1><p class="sub">${admin ? 'Every sign-in and change by everyone' : 'Your own sign-ins and changes. Admins see everyone’s'}, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
+      + `<section class="pnl"><div class="up auditf">${admin ? `<label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>` : ''}`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
       + `<label style="flex:1 1 16em">Search <input id="af-text" type="search" value="${esc(f.text)}" placeholder="Project, field, value…"></label></div>`
       + `<p class="sub">${rows.length > shown.length ? `Showing the newest 500 of ${rows.length} entries. Download CSV for all of them.` : plural(rows.length, 'entry', 'entries')}</p>`
       + `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Project</th><th>Detail</th></tr></thead><tbody>${table}</tbody></table></div></section>`
-      + `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Only admins see this page. Removing an account signs that person out; they can create a new one, for example to reset a forgotten PIN. There is always at least one admin.</p>`
-      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
+      + (!admin ? '' : `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Only admins see this section. Removing an account signs that person out; they can create a new one, for example to reset a forgotten PIN. There is always at least one admin.</p>`
+      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`);
   }
 
   /** 15 px outline icons for the sidebar and top bar. */
@@ -1834,7 +2151,7 @@
   };
   /** Lock background scroll and mark background landmarks inert whenever a drawer or modal is open. */
   function syncOverlays() {
-    const dlg = app.querySelector('#drawer, #hmodal, #invm, #mapm, #imm');
+    const dlg = app.querySelector('#drawer, #hmodal, #invm, #crm, #mapm, #imm');
     const open = !!dlg;
     document.body.classList.toggle('modal-open', open);
     if (topbar) topbar.inert = open;
@@ -1857,8 +2174,8 @@
       sumOpt.pid = Number(h.slice(8)) || 'all'; h = 'summary';
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
-    if (h === 'audit' && !isAdmin()) h = 'portfolio'; // the audit log is for admins only
-    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
+    if (!cust) purgeTrash();
+    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
     // Customer view: only the customer's home and their own projects can be reached.
     if (cust && !custProjects().length) setCust('');
     if (cust && (p ? p.customer !== cust : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
@@ -1869,13 +2186,15 @@
     nav.innerHTML = (cust
       ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
       : navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
-        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + (isAdmin() ? navLink('audit', 'Audit log') : ''))
+        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + navLink('audit', isAdmin() ? 'Audit log' : 'My audit log')
+        + ((S.trash || []).length ? navLink('deleted', `Deleted projects (${S.trash.length})`) : ''))
       + `<hr><div class="navh">Projects</div>`
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}"><b class="pj-ini" aria-hidden="true">${esc(projIni(x.name))}</b>${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     document.body.classList.toggle('custmode', !!cust);
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
     else if (h === 'customer') app.innerHTML = customerPicker();
+    else if (h === 'deleted') app.innerHTML = trashView();
     else if (h === 'settings') { refreshExpWhere(); app.innerHTML = settingsView(); }
     else if (h === 'summary') app.innerHTML = summaryView();
     else if (h === 'search') app.innerHTML = searchView();
@@ -1886,6 +2205,7 @@
     app.insertAdjacentHTML('beforeend', drawerHtml());
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     app.insertAdjacentHTML('beforeend', invoiceModalHtml());
+    app.insertAdjacentHTML('beforeend', crmModalHtml());
     app.insertAdjacentHTML('beforeend', mapperHtml());
     app.insertAdjacentHTML('beforeend', importerHtml());
     syncOverlays();
@@ -1957,7 +2277,7 @@
     if (daysBetween(oldVal, newVal) <= 0) return '';
     audit('Delay logged', `${kind} “${r.name}” moved ${auditVal(oldVal)} → ${auditVal(newVal)}`, r.pid);
     addDelay(r.pid, { srcId: r.id, kind, item: r.name, from: oldVal, to: newVal, reason: 'Not set', detail: '',
-      impact: +r.amount || 0, owner: r.owner || '', recovery: '', prevStatus: r.status }, 'Logged automatically', `${kind} forecast moved later`);
+      revAmt: kind === 'Billing' ? 0 : +r.amount || 0, billAmt: kind === 'Billing' ? +r.amount || 0 : 0, owner: r.owner || '', recovery: '', prevStatus: r.status }, 'Logged automatically', `${kind} forecast moved later`);
     if (kind === 'Milestone' && r.status !== 'Complete') r.status = 'Delayed';
     return `Logged a ${daysBetween(oldVal, newVal)}-day delay for “${r.name}” in the delay tracker.`;
   }
@@ -1977,6 +2297,23 @@
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    const wasClosed = isClosedRow(coll, r);
+    if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
+      && !(coll === 'billing' && linked(proj(r.pid)))) {
+      // Reopening a closed item asks why: put the status back and open the reopen box in its drawer.
+      reopenDraft[coll + '|' + r.id] = { status: REOPEN_TO[coll].includes(el.value) ? el.value : REOPEN_TO[coll][0], note: '' };
+      el.value = r.status;
+      if (cust) { say('Reopen it outside customer view.'); return; }
+      openDrawer(coll, r.id);
+      const t2 = document.getElementById('ro-note'); if (t2) { t2.focus(); t2.scrollIntoView({ block: 'center' }); }
+      say('Add a comment to reopen it.');
+      return;
+    }
+    if (el.dataset.multi) {
+      const picked = [...document.querySelectorAll(`input[data-multi][data-e="${CSS.escape(coll)}"][data-id="${CSS.escape(String(r.id))}"][data-k="${CSS.escape(k)}"]:checked`)].map((x) => x.value);
+      if (!picked.length) { el.checked = true; say('Keep at least one ticked.'); return; }
+      el.value = picked.join('; ');
+    }
     const isSingleEmail = (coll === 'projects' && ['pmEmail', 'dmEmail', 'rvpEmail'].includes(k))
       || (coll === 'contacts' && k === 'email') || ((coll === 'billing' || coll === 'milestones') && k === 'ownerEmail');
     const isMultiEmail = (coll === 'actions' && k === 'ownerEmail') || (coll === 'projects' && ['invTo', 'invCc', 'stake'].includes(k));
@@ -1996,8 +2333,13 @@
       r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
         : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
     }
-    if (coll === 'handover' && k === 'status') { if (r.status === 'Done' && !r.completed) r.completed = today; if (r.status !== 'Done') r.completed = ''; }
-    if (coll === 'handover' && k === 'completed' && r.completed && r.status !== 'Done') r.status = 'Done';
+    if (coll === 'handover' && k === 'status') { if (r.status === 'Complete' && !r.completed) r.completed = today; if (r.status !== 'Complete') r.completed = ''; }
+    if (coll === 'handover' && k === 'completed' && r.completed && r.status !== 'Complete') r.status = 'Complete';
+    if (coll === 'handover' && k === 'links') {
+      const raw = String(r.links || '').split(/\s+/).filter(Boolean), ok = raw.map(C.safeUrl).filter(Boolean);
+      r.links = ok.join('\n');
+      if (ok.length < raw.length) say('Only links that start with https:// are kept.');
+    }
     if (coll === 'upgrades' && ['component', 'system', 'date', 'version'].includes(k)) chainUpgrades(r.pid);
     if (coll === 'actions' && k === 'org') r.side = r.org === orgName() ? 'Internal' : 'Customer'; // the reminder flow CCs the manager on customer-owned actions
     if (coll === 'projects' && k === 'customer') {
@@ -2010,6 +2352,12 @@
       const lab = document.querySelector(`label[for="${el.id}"]`);
       const field = col ? col.l : lab ? lab.textContent : el.getAttribute('aria-label') || k;
       if (coll === 'delays') historyOf(r).push({ at: stamp(), what: field + ' changed', from: old == null ? '' : old, to: r[k], by: byName() });
+      else if (HIST_COLLS.has(coll)) addHist(r, { what: field + ' changed', from: old == null ? '' : old, to: r[k] });
+      if (k === 'status' || k === 'actual') {
+        const c0 = r.closed;
+        syncClosed(coll, r, wasClosed);
+        if ((r.closed || '') !== (c0 || '') && HIST_COLLS.has(coll) && coll !== 'delays') addHist(r, { what: 'Closed on ' + (r.closed ? 'set' : 'cleared'), from: c0 || '', to: r.closed || '' });
+      }
       audit('Changed', `${coll === 'projects' ? 'Project details' : ADD_LABEL[coll] + ' “' + rowLabel(coll, r) + '”'}: ${field} ${auditVal(old)} → ${auditVal(now)}`, coll === 'projects' ? r.id : r.pid);
     }
     if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
@@ -2268,36 +2616,6 @@
    * Milestones match by name: dates and status are updated, forecast moves are logged in the delay tracker, and new
    * milestones are added. Milestones that are not in the plan are kept.
    */
-  async function importPlan(file, pid) {
-    const msg = document.getElementById('xlpmsg');
-    if (msg) msg.textContent = 'Reading ' + file.name + '…';
-    try {
-      const p = proj(pid);
-      if (!p) throw new Error('That project no longer exists');
-      const { wb, opts, rows } = await readWorkbook(file);
-      const sheet = wb.SheetNames.find((n) => /task/i.test(n)) || wb.SheetNames[0];
-      const data = rows(sheet);
-      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
-      const res = C.parsePlan(data, opts);
-      if (!res.milestones.length) throw new Error('No milestones were found. In Microsoft Project, include the Milestone column (or zero-duration tasks) in the export');
-      const { updates, adds } = C.mergePlan(S.milestones.filter((m) => m.pid === pid), res.milestones);
-      let moved = 0;
-      for (const { row, changes } of updates) {
-        const old = row.forecast;
-        Object.assign(row, changes);
-        if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
-      }
-      for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
-      save();
-      audit('Uploaded plan', `${file.name}: ${adds.length} milestones added, ${updates.length} updated`, pid);
-      pendingToast = `Project plan ${file.name}: ${adds.length} milestone${adds.length === 1 ? '' : 's'} added, ${updates.length} updated`
-        + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
-      queueRender();
-    } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
-    }
-  }
-
   /**
    * Read the workbook's Subtasks sheet, if it has one, and attach each row to the imported item (or else the
    * project's existing item) with the same title. Returns text for the message and the audit log.
@@ -2320,10 +2638,12 @@
    * rows, column widths, number formats and the columns the tool doesn't use are saved on the project, and the
    * template and exports are written in that layout. The file is read in this browser only. */
   let importer = null; // { coll, pid, file, wb, opts, sheet, headerRow, cols, keep }
-  const IMPORT_NAME = { actions: 'action items', risks: 'risks', billing: 'billing milestones' };
-  const IMPORT_MSG = { actions: 'xlmsg', risks: 'xlrmsg', billing: 'xlbmsg' };
-  const IMPORT_SHEET = { actions: /action/i, risks: /risk/i, billing: /bill/i };
-  const TEMPLATE_SHEET = { actions: 'Action items', risks: 'Risks', billing: 'Billing' };
+  const IMPORT_NAME = { actions: 'action items', risks: 'risks', billing: 'billing milestones', milestones: 'milestones' };
+  const IMPORT_MSG = { actions: 'xlmsg', risks: 'xlrmsg', billing: 'xlbmsg', milestones: 'xlpmsg' };
+  const IMPORT_SHEET = { actions: /action/i, risks: /risk/i, billing: /bill/i, milestones: /task|plan|milestone/i };
+  const TEMPLATE_SHEET = { actions: 'Action items', risks: 'Risks', billing: 'Billing', milestones: 'Project plan' };
+  /** A project's plan import choices: which rows are milestones, what to do with milestones the plan no longer has, group label. */
+  const planOpts = (p) => Object.assign({ which: 'flag', missing: 'keep', groupLabel: 'Phase' }, (p && p.planOpts) || {});
   /** The saved layout of this project's sheet for a collection, or null. */
   const layoutOf = (p, coll) => (p && p.layouts && p.layouts[coll]) || null;
   const keptLayout = (p, coll) => { const l = layoutOf(p, coll); return l && l.keep ? l : null; };
@@ -2341,6 +2661,7 @@
         || wb.SheetNames.find((n) => IMPORT_SHEET[coll].test(n) && !/sub.?task|comment/i.test(n)) || wb.SheetNames[0];
       rememberDialogBack();
       importer = { coll, pid, file, wb, opts, rows, sheet, keep: saved ? !!saved.keep : false, saved };
+      if (coll === 'milestones') Object.assign(importer, planOpts(p));
       importerSheet();
       if (msg) msg.textContent = '';
       drawer = null; hmodal = null; invm = null; mapper = null;
@@ -2373,14 +2694,17 @@
   function importerParse() {
     const im = importer, p = proj(im.pid);
     const t = C.sheetTable(sheetArrays(im.wb, im.sheet), im.headerRow);
-    const req = C.IMPORT_FIELDS[im.coll].find((f) => f.req);
-    if (!im.cols[req.k]) throw new Error(`Choose the column that holds the ${req.l.toLowerCase()}`);
+    const reqs = C.IMPORT_FIELDS[im.coll].filter((f) => f.req);
+    if (!reqs.some((f) => im.cols[f.k])) throw new Error(`Choose the column that holds the ${reqs.map((f) => f.l).join(' or the ')}`);
     const a = C.applyColumns(im.coll, t, im.cols);
-    if (!a.rows.length) throw new Error(`No rows have a value in “${im.cols[req.k]}”`);
+    if (!a.rows.length) throw new Error(`No rows have a value in “${reqs.filter((f) => im.cols[f.k]).map((f) => im.cols[f.k]).join('” or “')}”`);
     let items;
     if (im.coll === 'actions') items = C.parseActions(a.rows, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, im.opts)).items;
     else if (im.coll === 'risks') items = C.parseRisks(a.rows, im.opts).items;
-    else {
+    else if (im.coll === 'milestones') {
+      items = C.parsePlan(a.rows, Object.assign({ which: im.which }, im.opts)).milestones;
+      if (!items.length) throw new Error(im.which === 'all' ? 'No task rows were found' : 'No rows are flagged as milestones. Choose the Milestone flag column, or import every task row');
+    } else {
       const parsed = C.parseFinancials({ billing: a.rows, revenue: null }, Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, im.opts));
       items = parsed.billing; items.fields = parsed.billingColumns.fields;
     }
@@ -2394,7 +2718,7 @@
     const ex = (h) => { const r = t.rows.find((x) => String(x[h]).trim() !== ''); const v = r ? String(r[h]).trim() : ''; return v ? ` (e.g. ${v.length > 24 ? v.slice(0, 24) + '…' : v})` : ''; };
     const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label == null ? v : label)}</option>`;
     const taken = new Set(Object.values(im.cols));
-    const fields = C.IMPORT_FIELDS[im.coll].map((f) => `<div><label for="im-c-${f.k}">${esc(f.l)}${f.req ? ' (required)' : ''}</label><select id="im-c-${f.k}" data-imcol="${f.k}">`
+    const fields = C.IMPORT_FIELDS[im.coll].map((f) => `<div><label for="im-c-${f.k}">${esc(f.l)}${f.req ? (C.IMPORT_FIELDS[im.coll].filter((x) => x.req).length > 1 ? ' (this or another starred field) *' : ' (required)') : ''}</label><select id="im-c-${f.k}" data-imcol="${f.k}">`
       + opt('', im.cols[f.k] || '', 'Not in this sheet')
       + t.headers.map((h) => opt(h, im.cols[f.k] || '', h + (taken.has(h) && im.cols[f.k] !== h ? ' (used)' : '') + ex(h))).join('') + '</select></div>').join('');
     let preview = '', ok = false, other = [];
@@ -2402,7 +2726,11 @@
       const r = importerParse();
       other = r.other;
       ok = true;
-      preview = `Will import ${plural(r.items.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`
+      if (im.coll === 'milestones') {
+        const mg = C.mergePlan(S.milestones.filter((m) => m.pid === p.id), r.items);
+        preview = `Found ${plural(r.items.length, 'milestone')}: ${mg.adds.length} new, ${mg.updates.length} with changes`
+          + (mg.missing.length ? `; ${plural(mg.missing.length, 'milestone')} in Delivery Desk ${mg.missing.length === 1 ? 'is' : 'are'} not in this plan and will be ${im.missing === 'remove' ? 'removed' : 'kept'}` : '') + '.';
+      } else preview = `Will import ${plural(r.items.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`
         + (im.coll === 'billing' ? ' (matching milestone names are updated, new ones added)' : '') + '.';
     } catch (e) { preview = e.message + '.'; other = t.headers.filter((h) => !taken.has(h)); }
     const otherNote = !other.length ? '' : im.keep
@@ -2414,6 +2742,14 @@
       + `<div class="grid2"><div><label for="im-sheet">Sheet</label><select id="im-sheet" data-im="sheet">${im.wb.SheetNames.map((n) => opt(n, im.sheet)).join('')}</select></div>`
       + `<div><label for="im-headerRow">Header row</label><select id="im-headerRow" data-im="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(im.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div></div>`
       + `<div class="grid2">${fields}</div>`
+      + (im.coll === 'milestones' ? `<fieldset class="mpl"><legend>Which rows are milestones</legend>`
+        + `<label><input type="radio" name="im-which" data-im="which" value="flag"${im.which !== 'all' ? ' checked' : ''}> Rows flagged as milestones (Milestone flag = Yes, or zero duration)</label>`
+        + `<label><input type="radio" name="im-which" data-im="which" value="all"${im.which === 'all' ? ' checked' : ''}> Every task row (summary rows become groups)</label></fieldset>`
+        + `<fieldset class="mpl"><legend>Milestones that are no longer in the plan</legend>`
+        + `<label><input type="radio" name="im-missing" data-im="missing" value="keep"${im.missing !== 'remove' ? ' checked' : ''}> Keep them</label>`
+        + `<label><input type="radio" name="im-missing" data-im="missing" value="remove"${im.missing === 'remove' ? ' checked' : ''}> Remove them (Undo puts them back)</label></fieldset>`
+        + `<div class="grid2"><div><label for="im-glabel">Name for milestone groups</label><input id="im-glabel" data-im="glabel" value="${esc(im.groupLabel || 'Phase')}" placeholder="Phase, Stage, Workstream…"></div></div>`
+        + '<p class="cs">These choices and the columns are saved with the project, so the next upload of the updated plan re-syncs the same way: milestones are matched by the plan’s task ID, then by name.</p>' : '')
       + `<fieldset class="mpl"><legend>Header format</legend>`
       + `<label><input type="radio" name="im-keep" data-im="keep" value="1"${im.keep ? ' checked' : ''}> Keep my sheet’s headers and layout</label>`
       + `<label><input type="radio" name="im-keep" data-im="keep" value=""${im.keep ? '' : ' checked'}> Use the standard Delivery Desk headers</label></fieldset>`
@@ -2427,6 +2763,9 @@
     if (el.dataset.im === 'sheet') { im.sheet = el.value; importerSheet(); }
     else if (el.dataset.im === 'headerRow') { im.headerRow = Number(el.value); importerSheet(true); }
     else if (el.dataset.im === 'keep') im.keep = !!el.value;
+    else if (el.dataset.im === 'which') im.which = el.value === 'all' ? 'all' : 'flag';
+    else if (el.dataset.im === 'missing') im.missing = el.value === 'remove' ? 'remove' : 'keep';
+    else if (el.dataset.im === 'glabel') im.groupLabel = el.value.trim().slice(0, 40) || 'Phase';
     else if (el.dataset.imcol) {
       const k = el.dataset.imcol;
       // A column holds one field: picking it here clears it from the other field.
@@ -2471,8 +2810,25 @@
     const layout = await captureLayout(im, r.table);
     const xc = (i) => (im.keep && Object.keys(r.extras[i] || {}).length ? r.extras[i] : null);
     const cols = Object.entries(im.cols).map(([k, h]) => h + ' → ' + (C.IMPORT_FIELDS[im.coll].find((f) => f.k === k) || {}).l).join(', ');
-    let note;
-    if (im.coll === 'billing') {
+    const snap = snapRows(p.id, [im.coll, 'delays']);
+    let note, what;
+    if (im.coll === 'milestones') {
+      const { updates, adds, missing } = C.mergePlan(S.milestones.filter((m) => m.pid === p.id), r.items);
+      let moved = 0;
+      for (const { row, changes } of updates) {
+        const old = row.forecast;
+        Object.assign(row, changes);
+        if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
+      }
+      for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid: p.id, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
+      const gone = im.missing === 'remove' ? new Set(missing.map((m) => m.id)) : new Set();
+      if (gone.size) S.milestones = S.milestones.filter((m) => !(m.pid === p.id && gone.has(m.id)));
+      p.planOpts = { which: im.which, missing: im.missing, groupLabel: im.groupLabel || 'Phase', file: im.file.name, at: new Date().toISOString(), by: byName() };
+      const summary = `${adds.length} added, ${updates.length} updated${gone.size ? `, ${gone.size} removed` : missing.length ? `, ${missing.length} not in the plan kept` : ''}`;
+      audit('Uploaded plan', `${im.file.name}: ${summary}`, p.id);
+      what = `Updated milestones from the project plan: ${summary}`;
+      note = `Project plan ${im.file.name}: ${summary}` + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
+    } else if (im.coll === 'billing') {
       if (linked(p)) { importer = null; dialogBack = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
       const old = S.billing.filter((b) => b.pid === p.id);
       r.items.forEach((b, i) => { const x = xc(i); if (x) b.xc = x; });
@@ -2483,6 +2839,7 @@
       }
       for (const d of delays) addDelay(p.id, d, 'Logged automatically', 'Forecast moved in ' + im.file.name);
       audit('Uploaded billing', `${im.file.name}: ${added} added, ${updated} updated`, p.id);
+      what = `Imported billing: ${added} added, ${updated} updated`;
       note = `Billing from ${im.file.name}: ${added} added, ${updated} updated`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '') + '.';
     } else {
@@ -2491,13 +2848,75 @@
       for (const it of added) S[im.coll].push(it);
       audit(im.coll === 'actions' ? 'Uploaded actions' : 'Uploaded risks', `${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.audit}`, p.id);
       note = `Imported ${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.text}.`;
+      what = `Imported ${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`;
     }
+    recordUndo(p.id, snap, what, im.file.name);
     p.layouts = Object.assign({}, p.layouts, { [im.coll]: layout });
     S.settings.lastLayouts = Object.assign({}, S.settings.lastLayouts, { [im.coll]: layout });
     pendingToast = `${note} Columns: ${cols}.${im.keep ? ' Exports and the template now use your sheet’s format.' : ''}`;
     importer = null; dialogBack = null;
     save();
     queueRender();
+  }
+
+  /* ---------- undo the last import or bulk delete ----------
+   * Before an import (or a delete of several rows) the project's rows in the registers it touches are noted. After it,
+   * the project keeps what changed: the ids it added and the rows as they were before. Undo puts them back in one step,
+   * instead of deleting imported rows one by one. Kept in the data file until the next import, Undo or Keep. */
+  function snapRows(pid, colls) {
+    const m = {};
+    for (const c of colls) m[c] = new Map(S[c].filter((x) => x.pid === pid).map((x) => [x.id, JSON.stringify(x)]));
+    return m;
+  }
+  function recordUndo(pid, snap, what, file) {
+    const p = proj(pid);
+    if (!p) return;
+    const colls = {};
+    for (const [c, before] of Object.entries(snap)) {
+      const now = new Map(S[c].filter((x) => x.pid === pid).map((x) => [x.id, x]));
+      const added = [...now.keys()].filter((id) => !before.has(id));
+      const prev = [];
+      for (const [id, js] of before) if (!now.has(id) || JSON.stringify(now.get(id)) !== js) prev.push(JSON.parse(js));
+      if (added.length || prev.length) colls[c] = { added, prev };
+    }
+    p.lastImport = Object.keys(colls).length ? { at: new Date().toISOString(), by: byName(), what, file: file || '', colls } : null;
+  }
+  function undoImport(pid) {
+    const p = proj(pid), u = p && p.lastImport;
+    if (!u) return;
+    let n = 0;
+    for (const [c, ch] of Object.entries(u.colls || {})) {
+      if (!C.COLLECTIONS.includes(c) || c === 'projects') continue;
+      const gone = new Set(ch.added || []);
+      n += S[c].filter((x) => x.pid === pid && gone.has(x.id)).length;
+      S[c] = S[c].filter((x) => !(x.pid === pid && gone.has(x.id)));
+      for (const row of ch.prev || []) {
+        if (!row || row.pid !== pid) continue;
+        const i = S[c].findIndex((x) => x.id === row.id);
+        if (i >= 0) S[c][i] = row; else { S[c].push(row); S.next = Math.max(S.next, row.id + 1); }
+        n++;
+      }
+    }
+    p.lastImport = null;
+    for (const s of Object.values(sel)) s.clear();
+    save();
+    audit('Undid import', `${u.what}${u.file ? ' from ' + u.file : ''}`, pid);
+    pendingToast = `Undone: ${u.what}. ${plural(n, 'row')} put back as they were.`;
+    rerender();
+  }
+  /** Bar on the project page offering to undo the last import or bulk delete. */
+  function undoBar(p) {
+    const u = p.lastImport;
+    if (cust || !u || !u.colls) return '';
+    return `<section class="attn imp noprint" id="undobar"><div class="attn-t"><div><h2>${esc(u.what)}${u.file ? ' from ' + esc(u.file) : ''}</h2>`
+      + `<p class="cs-i">${esc(when(u.at))}${u.by ? ' · ' + esc(u.by) : ''}. Undo removes the rows it added and puts back the rows it changed or deleted. Edits made since then to those rows are lost.</p></div>`
+      + `<div class="up"><button class="pri" id="undo-imp" data-pid="${esc(p.id)}">Undo</button><button class="x" id="undo-keep" data-pid="${esc(p.id)}">Keep it</button></div></div></section>`;
+  }
+  /** "Delete selected" for registers with ticked rows. */
+  function delSelBtn(coll, pid) {
+    if (cust || !sel[coll]) return '';
+    const n = S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).length;
+    return n ? `<button class="x" data-delsel="${coll}" data-pid="${esc(pid)}">Delete ${n} selected</button>` : '';
   }
 
   /** Write items into a sheet in the saved layout of the user's own file. */
@@ -2525,6 +2944,15 @@
    * A ready-to-fill workbook: the standard headers (with a sheet of allowed values and, for action items and risks,
    * a Subtasks sheet), or the project's own saved layout with no rows.
    */
+  /** Example rows in the project plan template: replace them with your own plan. */
+  const PLAN_EXAMPLE = [
+    { id: 1, phase: 'Initiation', name: 'Kick-off held', baseline: '2027-01-15', finish: '2027-01-15', pct: 0, milestone: 'Yes' },
+    { id: 2, phase: 'Design', name: 'Solution design signed off', baseline: '2027-02-12', finish: '2027-02-19', pct: 0, milestone: 'Yes' },
+    { id: 3, phase: 'Build', name: 'Lab environment ready', baseline: '2027-03-05', finish: '2027-03-05', pct: 0, milestone: 'Yes' },
+    { id: 4, phase: 'Build', name: 'Configure core network functions', baseline: '2027-03-26', finish: '2027-03-26', pct: 0, milestone: 'No' },
+    { id: 5, phase: 'Test', name: 'UAT complete', baseline: '2027-04-23', finish: '2027-04-30', pct: 0, milestone: 'Yes' },
+    { id: 6, phase: 'Launch', name: 'Go-live', baseline: '2027-05-14', finish: '2027-05-14', pct: 0, milestone: 'Yes' },
+  ];
   async function downloadTemplate(coll, pid, mine) {
     try {
       await loadSheetJS();
@@ -2532,8 +2960,9 @@
       const lay = mine ? keptLayout(p, coll) : null;
       if (lay) XL.utils.book_append_sheet(wb, layoutSheet(lay, coll, []), lay.sheetName || TEMPLATE_SHEET[coll]);
       else {
-        const F = C.IMPORT_FIELDS[coll];
-        const ws = XL.utils.aoa_to_sheet([F.map((f) => f.l)]);
+        const F = C.IMPORT_FIELDS[coll].filter((f) => f.tpl !== false);
+        const ex = coll === 'milestones' ? PLAN_EXAMPLE.map((r) => F.map((f) => (r[f.k] == null ? '' : r[f.k]))) : [];
+        const ws = XL.utils.aoa_to_sheet([F.map((f) => f.l)].concat(ex));
         ws['!cols'] = F.map((f) => ({ wch: f.req ? 40 : f.t ? 14 : 20 }));
         XL.utils.book_append_sheet(wb, ws, TEMPLATE_SHEET[coll]);
       }
@@ -2549,7 +2978,9 @@
       const rows = Math.max(...lists.map((l) => l[1].length), 0);
       const aoa = [lists.map((l) => l[0])];
       for (let i = 0; i < rows; i++) aoa.push(lists.map((l) => l[1][i] || ''));
-      aoa.push([], ['Dates: a real Excel date or YYYY-MM-DD. Values outside these lists are read as the closest match or the default. Rows are internal unless Customer view says Shared with customer.']);
+      aoa.push([], [coll === 'milestones'
+        ? 'Dates: a real Excel date or YYYY-MM-DD. Baseline finish = planned date, Finish = current forecast. Milestone flag = Yes marks a milestone; choose "every task row" at import to take all rows. Keep the ID column so later uploads re-sync renamed tasks. Rename Phase to your own grouping (Stage, Workstream…).'
+        : 'Dates: a real Excel date or YYYY-MM-DD. Values outside these lists are read as the closest match or the default. Rows are internal unless Customer view says Shared with customer.']);
       const ref = XL.utils.aoa_to_sheet(aoa);
       ref['!cols'] = lists.map(() => ({ wch: 24 }));
       XL.utils.book_append_sheet(wb, ref, 'Allowed values');
@@ -2642,13 +3073,13 @@
     const opts = [''].concat(known || !p.rvp ? [] : [p.rvp], list.map((x) => x.name));
     const rvpMail = C.emailOrBlank(p.rvpEmail);
     return `<div><label for="pf-rvpsel">RVP</label><select id="pf-rvpsel" data-pid="${esc(p.id)}">${opts.map((n) => `<option value="${esc(n)}"${n === (p.rvp || '') ? ' selected' : ''}>${n ? esc(n) + (n === p.rvp && !known ? ' (not in the RVP list)' : '') : 'Choose…'}</option>`).join('')}</select></div>`
-      + `<div><label>RVP email</label><div class="dval">${rvpMail ? `<a href="mailto:${esc(encodeURIComponent(rvpMail))}">${esc(rvpMail)}</a>` : p.rvpEmail ? esc(p.rvpEmail) : '<span class="cs-i">Filled in from the RVP list</span>'}</div></div>`;
+      + `<div><label>RVP email</label><div class="dval">${rvpMail ? `<a href="mailto:${esc(encodeURIComponent(rvpMail))}">${esc(rvpMail)}</a> ${cpy(rvpMail)}` : p.rvpEmail ? esc(p.rvpEmail) : '<span class="cs-i">Filled in from the RVP list</span>'}</div></div>`;
   }
   function rvpSettings() {
     const list = S.settings.rvps || [], admin = isAdmin();
     const rows = list.map((x, i) => admin
-      ? `<tr><td data-l="Name"><input data-rvpname="${i}" value="${esc(x.name)}" aria-label="RVP name"></td><td data-l="Email"><input data-rvpemail="${i}" type="email" value="${esc(x.email)}" aria-label="RVP email"></td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td data-l=""><button class="ic" data-rvpdel="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`
-      : `<tr><td data-l="Name">${esc(x.name)}</td><td data-l="Email">${esc(x.email || '–')}</td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td></td></tr>`).join('')
+      ? `<tr><td data-l="Name"><input data-rvpname="${i}" value="${esc(x.name)}" aria-label="RVP name"></td><td data-l="Email"><div class="cpw"><input data-rvpemail="${i}" type="email" value="${esc(x.email)}" aria-label="RVP email">${cpy(x.email)}</div></td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td data-l=""><button class="ic" data-rvpdel="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`
+      : `<tr><td data-l="Name">${esc(x.name)}</td><td data-l="Email">${esc(x.email || '–')} ${cpy(x.email)}</td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td></td></tr>`).join('')
       || '<tr><td class="empty" colspan="4">No RVPs yet.</td></tr>';
     return `<section class="pnl" id="s-rvps"><h2>RVPs</h2><p class="cs" style="margin-top:0">${admin ? 'Names and emails of the RVPs. On each project the RVP is picked from this list and the email fills in. Renaming an RVP here updates their projects.' : 'Kept by admins. On each project the RVP is picked from this list.'}</p>`
       + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Email</th><th class="n">Projects</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -2738,6 +3169,82 @@
   }
   let upgAllOpen = false;
 
+  /* ---------- reminder rules ----------
+   * When reminder emails go out. An admin sets the workspace rules in Settings (the original schedule is the default);
+   * a project can use its own rules under Details & setup. The Reminders page and the flow follow them. */
+  const REM_KINDS = [['actions', 'Action items', 'due date'], ['billing', 'Billing milestones', 'forecast date'], ['milestones', 'Delivery milestones', 'forecast date']];
+  const rulesFor = (p) => (p && p.remRules) || S.settings.remRules;
+  function rulesTable(rules, scope, editable) {
+    const a = (k, f) => `data-rr="${scope}" data-rk="${k}" data-rf="${f}"${editable ? '' : ' disabled'}`;
+    return `<div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>On</th><th>Days before the date</th><th>Repeat while overdue, every</th></tr></thead><tbody>`
+      + REM_KINDS.map(([k, l, d]) => { const r = rules[k]; return `<tr><td data-l="Reminder">${l}<div class="cs">before the ${d}</div></td><td data-l="On"><input type="checkbox" ${a(k, 'on')} aria-label="${l} reminders on"${r.on ? ' checked' : ''}></td>`
+        + `<td data-l="Days before"><input ${a(k, 'before')} value="${esc(r.before.join(', '))}" aria-label="${l}: days before the ${d}" placeholder="e.g. 7, 2, 0" style="max-width:10em"></td>`
+        + `<td data-l="Repeat every"><input type="number" min="0" max="60" ${a(k, 'every')} value="${esc(r.every)}" aria-label="${l}: repeat every so many days while overdue" style="max-width:6em"> days <span class="cs-i">(0 = no overdue emails)</span></td></tr>`; }).join('')
+      + `<tr><td data-l="Reminder">Monday slip digest</td><td data-l="On"><input type="checkbox" ${a('digest', 'on')} aria-label="Monday slip digest on"${rules.digest.on ? ' checked' : ''}></td><td colspan="2" class="cs-i">Billing slip and revenue below plan, each Monday</td></tr></tbody></table></div>`;
+  }
+  function remRulesSettings() {
+    const ed = isAdmin(), def = JSON.stringify(S.settings.remRules) === JSON.stringify(C.normalizeRules(null));
+    return `<section class="pnl" id="s-rules"><h2>Reminder rules</h2><p class="cs" style="margin-top:0">The default for every project in this workspace. ${ed ? 'Projects can use their own rules under Details &amp; setup.' : 'Only an admin can change the default; a project can use its own rules under Details &amp; setup.'}</p>`
+      + rulesTable(S.settings.remRules, 'ws', ed) + (ed && !def ? '<p><button class="x" id="rr-reset">Reset to the original schedule</button></p>' : '') + '</section>';
+  }
+  function remRulesProject(p) {
+    const own = !!p.remRules;
+    return `<section class="pnl" id="s-prules"><h2>Reminder rules</h2><p class="up"><label class="fchip"><input type="checkbox" id="rr-own" data-pid="${esc(p.id)}"${own ? ' checked' : ''}> Use rules for this project only</label></p>`
+      + (own ? rulesTable(p.remRules, String(p.id), true) : `<p class="cs">Using the workspace rules from Settings: ${esc(REM_KINDS.map(([k, l]) => { const r = S.settings.remRules[k]; return l.toLowerCase() + ' ' + (r.on ? (r.before.join(', ') || 'no') + ' days before' + (r.every ? ', every ' + r.every + ' days overdue' : '') : 'off'); }).join('; '))}.</p>`) + '</section>';
+  }
+  function remRuleChange(el) {
+    const scope = el.dataset.rr, k = el.dataset.rk, f = el.dataset.rf;
+    const p = scope === 'ws' ? null : proj(scope);
+    if (scope === 'ws' ? !isAdmin() : !p) return;
+    const cur = JSON.parse(JSON.stringify(rulesFor(p)));
+    cur[k][f] = f === 'on' ? el.checked : el.value;
+    const next = C.normalizeRules(cur, rulesFor(p));
+    if (p) p.remRules = next; else S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: next }));
+    save(); audit('Changed', `Reminder rules${p ? '' : ' (workspace default)'}: ${k} ${f} → ${f === 'on' ? (el.checked ? 'on' : 'off') : f === 'before' ? next[k].before.join(', ') : next[k].every}`, p ? p.id : null);
+    rerender();
+  }
+
+  /* ---------- deleted projects ----------
+   * Deleting a project moves it, with all its rows, to S.trash. It can be restored until the retention period (days,
+   * set by an admin) runs out; then it is removed for good the next time anyone opens the workspace. */
+  function purgeTrash() {
+    const t = S.trash || [], kept = C.keptTrash(t, new Date().toISOString(), S.settings.trashDays);
+    if (kept.length === t.length) return;
+    const gone = t.filter((x) => !kept.includes(x));
+    S.trash = kept; save();
+    for (const x of gone) audit('Removed deleted project', `${x.project.name} (kept ${S.settings.trashDays} days)`, x.project.id);
+  }
+  const trashKey = (x) => x.at + '|' + x.project.id;
+  const canPurge = (x) => !!me && (isAdmin() || lc(x.byEmail) === lc(me.email) || lc(x.project.createdBy || '') === lc(me.email));
+  function trashView() {
+    const days = S.settings.trashDays, now = Date.now();
+    const rows = (S.trash || []).map((x) => {
+      const n = Object.values(x.rows).reduce((a, l) => a + l.length, 0);
+      const left = Math.max(0, Math.ceil(days - (now - Date.parse(x.at)) / 86400000));
+      return `<tr><td data-l="Project">${esc(x.project.name)}${cs(esc(x.project.customer || ''))}</td><td data-l="Deleted">${esc(fmtAt(x.at))}${x.by ? cs('by ' + esc(x.by)) : ''}</td>`
+        + `<td class="n" data-l="Rows">${n}</td><td data-l="Removed for good in">${left <= 3 ? pill('p-bad', plural(left, 'day')) : plural(left, 'day')}</td>`
+        + `<td data-l=""><div class="up nw"><button data-trrest="${esc(trashKey(x))}">Restore</button>${canPurge(x) ? `<button class="x" data-trdel="${esc(trashKey(x))}">Delete now</button>` : ''}</div></td></tr>`;
+    }).join('');
+    return `<div class="head"><div><h1>Deleted projects</h1><p class="sub">Deleted projects stay here for ${plural(days, 'day')} and can be restored with everything they had. After that they are removed for good.</p></div></div>`
+      + `<section class="pnl"><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Deleted</th><th class="n">Rows</th><th>Removed for good in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">Nothing deleted.</td></tr>'}</tbody></table></div></section>`
+      + `<section class="pnl"><h2>How long to keep deleted projects</h2>${isAdmin()
+        ? `<div class="grid2"><div><label for="set-trashDays">Days</label><input id="set-trashDays" data-set="trashDays" type="number" min="1" max="3650" value="${esc(days)}"></div></div><p class="cs">Applies to everyone in this workspace.</p>`
+        : `<p class="cs">${plural(days, 'day')}. An admin can change this.</p>`}</section>`;
+  }
+  function restoreTrash(key) {
+    const x = (S.trash || []).find((t) => trashKey(t) === key);
+    if (!x) return;
+    const pr = Object.assign({}, x.project);
+    if (S.projects.some((q) => q.id === pr.id)) { say('A project with the same id is already here.'); return; }
+    S.projects.push(pr);
+    for (const [k, list] of Object.entries(x.rows)) if (C.COLLECTIONS.includes(k)) for (const r of list) if (!S[k].some((y) => y.id === r.id)) S[k].push(r);
+    S.trash = S.trash.filter((t) => t !== x);
+    S = C.normalizeState(S);
+    save(); audit('Restored project', pr.name, pr.id);
+    pendingToast = `“${pr.name}” restored.`;
+    location.hash = 'p-' + pr.id;
+  }
+
   /* ---------- sales to operations handover ---------- */
   const stdHandover = () => String(S.settings.handoverItems || '').split('\n').map((x) => x.trim()).filter(Boolean);
   function handoverPanel(p) {
@@ -2745,23 +3252,30 @@
     const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length;
     const missing = stdHandover().filter((x) => !H.some((h) => lc(h.item).trim() === lc(x).trim())).length;
     const pctDone = H.length ? Math.round((done / H.length) * 100) : 0;
-    const head = `<div class="ph"><h2>Sales to operations handover</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
+    const hst = handoverStatus(p.id);
+    const head = `<div class="ph"><h2>Sales to operations handover ${pill(hst === 'Complete' ? 'p-ok' : hst === 'In progress' ? 'p-amb' : 'p-mut', hst)}</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
     if (!H.length) {
       return `<section class="pnl" id="s-handover">${head}<p class="cs" style="margin:0 0 10px">Track what sales hands over to delivery before kick-off. Start from the standard checklist (set in Settings) and adjust it for this project, or add your own items.</p>`
         + `<p class="up"><button class="pri" id="ho-std" data-pid="${esc(p.id)}">Start from the standard checklist (${stdHandover().length} items)</button><button data-add="handover" data-pid="${esc(p.id)}">+ Add item</button></p></section>`;
     }
     return `<section class="pnl" id="s-handover">${head}`
-      + `<div class="bars"><div class="br"><span>${done} of ${H.length} done${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
-      + editTable('handover', p.id)
+      + `<div class="bars"><div class="br"><span>${done} of ${H.length} complete${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
+      + colFilterBar('handover', p.id) + editTable('handover', p.id)
       + (missing ? `<p class="lowp"><button class="tl" id="ho-std" data-pid="${esc(p.id)}">Add the ${plural(missing, 'missing standard item')}</button></p>` : '')
       + '</section>';
+  }
+  /** The project's handover as a whole: Not started, In progress, or Complete when every item is complete. */
+  function handoverStatus(pid) {
+    const H = S.handover.filter((h) => h.pid === pid);
+    if (H.length && H.every((h) => h.status === 'Complete')) return 'Complete';
+    return H.some((h) => h.status !== 'Not started') ? 'In progress' : 'Not started';
   }
   function addStdHandover(pid) {
     const p = proj(pid), have = new Set(S.handover.filter((h) => h.pid === pid).map((h) => lc(h.item).trim()));
     let n = 0;
     stdHandover().forEach((item, k) => {
       if (have.has(lc(item).trim())) return;
-      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '' }); n++;
+      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '', links: '' }); n++;
     });
     save(); audit('Added', `${plural(n, 'handover checklist item')}`, pid);
     pendingToast = `Added ${plural(n, 'checklist item')}. Set owners and due dates, then tick them off as sales hands over.`;
@@ -2807,7 +3321,7 @@
   function invoiceEmail(b) {
     if (invDraft[b.id]) return invDraft[b.id];
     const p = proj(b.pid) || {}, st = S.settings, v = invoiceVars(b);
-    return { to: p.invTo || st.invoiceTo || '', cc: p.invCc || st.invoiceCc || '', subject: C.fillTemplate(st.invoiceSubject, v), body: C.fillTemplate(st.invoiceBody, v) };
+    return { to: p.invTo || st.invoiceTo || '', cc: p.invCc || st.invoiceCc || '', subject: C.fillTemplate(String(p.invSubject || '').trim() || st.invoiceSubject, v), body: C.fillTemplate(String(p.invBody || '').trim() || st.invoiceBody, v) };
   }
   function invoiceModalHtml() {
     if (!invm) return '';
@@ -2818,8 +3332,8 @@
     return `<div class="scrim" data-invclose="1"></div><div class="hmodal invm" id="invm" role="dialog" aria-modal="true" aria-labelledby="inv-title">`
       + `<div class="ph"><h2 id="inv-title">Invoice email: ${esc(b.name)}</h2><button class="ic" data-invclose="1" aria-label="Close">×</button></div>`
       + `<p class="cs-i" style="margin:2px 0 10px">${esc(p.name)} · ${esc(money(b.amount))} · ${dueText(b)} · from the template in Settings; edit anything before sending.</p>`
-      + `<div class="grid2"><div><label for="inv-to">To</label><input id="inv-to" data-bid="${esc(b.id)}" value="${esc(m.to)}" placeholder="billing@company.com"></div>`
-      + `<div><label for="inv-cc">CC</label><input id="inv-cc" data-bid="${esc(b.id)}" value="${esc(m.cc)}"></div></div>`
+      + `<div class="grid2"><div><label for="inv-to">To</label><div class="cpw"><input id="inv-to" data-bid="${esc(b.id)}" value="${esc(m.to)}" placeholder="billing@company.com">${cpyFrom('inv-to')}</div></div>`
+      + `<div><label for="inv-cc">CC</label><div class="cpw"><input id="inv-cc" data-bid="${esc(b.id)}" value="${esc(m.cc)}">${cpyFrom('inv-cc')}</div></div></div>`
       + `<div style="margin-top:10px"><label for="inv-subject">Subject</label><input id="inv-subject" data-bid="${esc(b.id)}" value="${esc(m.subject)}"></div>`
       + `<div style="margin-top:10px"><label for="inv-body">Message</label><textarea id="inv-body" data-bid="${esc(b.id)}" rows="12">${esc(m.body)}</textarea></div>`
       + `<p id="inv-len-warn" class="cs err" role="status"${mailto.length > 1900 ? '' : ' hidden'}>This message is long (${mailto.length} characters) and may be cut off by Outlook when opened via mailto. Use Copy email instead.</p>`
@@ -2844,6 +3358,93 @@
     for (const b of invDue(Number(pid))) invLater.add(invKey(b));
     try { sessionStorage.setItem('dd-invlater', JSON.stringify([...invLater])); } catch (e) { /* private mode */ }
     rerender();
+  }
+
+  /* ---------- customer view: invoicing tab and report email ---------- */
+
+  /** Billing milestones as the customer sees them (only when "Invoicing details" is on): read-only, no internal fields. */
+  function custBilling(p) {
+    const rows = S.billing.filter((b) => b.pid === p.id && visible('billing', b)).sort((a, b) => String(a.forecast || a.planned).localeCompare(String(b.forecast || b.planned)));
+    const body = rows.map((b) => `<tr><td data-l="Milestone" class="wide">${tt(b.name)}</td><td data-l="Planned">${fd(b.planned)}</td><td data-l="Forecast">${fd(b.forecast)}</td>`
+      + `<td data-l="Amount" class="n">${b.amount === '' || b.amount == null ? '–' : esc(money(b.amount))}</td><td data-l="Status">${stPill(b.status)}</td><td data-l="Invoiced on">${b.actual ? fd(b.actual) : '–'}</td>`
+      + `<td data-l=""><div class="up nw">${hideBtn('billing', b)}</div></td></tr>`).join('');
+    return `<section class="pnl" id="s-billing"><h2>Invoicing</h2><div class="scroll"><table class="stack ed"><thead><tr><th>Milestone</th><th>Planned</th><th>Forecast</th><th class="n">Amount</th><th>Status</th><th>Invoiced on</th><th><span class="vh">Hide</span></th></tr></thead>`
+      + `<tbody>${body || '<tr><td class="empty" colspan="7">No billing milestones.</td></tr>'}</tbody></table></div></section>`
+      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`;
+  }
+
+  let crm = null;             // { pid } while the customer report email window is open ('' = all of the customer's projects)
+  const crmDraft = {};        // key -> { to, cc, subject } edited in the window
+  const crmPids = () => (crm && crm.pid !== '' ? [Number(crm.pid)] : custProjects().map((p) => p.id)).filter((id) => { const p = proj(id); return p && p.customer === cust; });
+  /** To and CC from the stakeholders' "Customer report email" setting. */
+  function crmRecipients(pids) {
+    const ids = new Set(pids), pickM = (w) => [...new Set(S.contacts.filter((c) => ids.has(c.pid) && c.report === w).map((c) => C.emailOrBlank(c.email)).filter(Boolean))].join('; ');
+    return { to: pickM('To'), cc: pickM('CC') };
+  }
+  function crmEmail() {
+    const key = String(crm.pid), pids = crmPids();
+    if (crmDraft[key]) return crmDraft[key];
+    const r = crmRecipients(pids), one = pids.length === 1 ? proj(pids[0]) : null;
+    return { to: r.to, cc: r.cc, subject: `${one ? one.name : cust}: project update, ${fmtDate(today)}` };
+  }
+  /** The report: the same things the customer sees on screen, as an email-friendly table layout and as plain text. */
+  function custReport(pids) {
+    const o = cvo();
+    const th = 'style="text-align:left;border-bottom:1px solid #999;padding:4px 8px;font-size:13px"';
+    const td = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;vertical-align:top"';
+    const d = (x) => (C.isDate(x) ? fmtDate(x) : x || '–');
+    let html = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">${esc(pids.length === 1 ? proj(pids[0]).name : cust)}: project update</h2>`
+      + `<p style="margin:0 0 10px;font-size:13px;color:#555">As of ${esc(fmtDate(today))}${me ? ' · ' + esc(me.name) : ''}</p>`;
+    let text = `${pids.length === 1 ? proj(pids[0]).name : cust}: project update\nAs of ${fmtDate(today)}\n`;
+    const sect = (title, heads, rows) => {
+      html += `<h3 style="margin:12px 0 4px;font-size:15px">${esc(title)}</h3>` + (rows.length
+        ? `<table style="border-collapse:collapse;margin:4px 0 12px"><tr>${heads.map((h) => `<th ${th}>${esc(h)}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td ${td}>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`
+        : '<p style="margin:2px 0 12px;font-size:13px;color:#555">None.</p>');
+      text += `\n${title}\n` + (rows.length ? rows.map((r) => '- ' + r.filter((c) => c && c !== '–').join(' | ')).join('\n') : '- None') + '\n';
+    };
+    for (const pid of pids) {
+      const p = proj(pid);
+      if (pids.length > 1) { html += `<h2 style="margin:16px 0 2px;font-size:16px;border-top:2px solid #0b1f4b;padding-top:8px">${esc(p.name)}</h2>`; text += `\n== ${p.name} ==\n`; }
+      const of = (c) => S[c].filter((r) => r.pid === pid && visible(c, r));
+      sect('Delivery milestones', ['Milestone', 'Planned', 'Forecast', 'Status'], of('milestones').sort((a, b) => String(a.forecast || a.planned).localeCompare(String(b.forecast || b.planned)))
+        .map((m) => [m.name, d(m.planned), m.actual ? 'Done ' + d(m.actual) : d(m.forecast), m.status || '']));
+      sect('Open action items', ['Action', 'Owner', 'Due', 'Status'], of('actions').filter(C.isOpenAction).sort((a, b) => String(a.due).localeCompare(String(b.due)))
+        .map((a) => [a.title, a.owner || 'Unassigned', d(a.due), a.status + (actLate(a) ? ' (overdue)' : '')]));
+      if (o.risks) sect('Risks', ['Risk', 'Impact', 'Mitigation', 'Owner', 'Status'], of('risks').filter((k) => k.status !== 'Closed').map((k) => [k.title, k.impact || '', k.mitigation || '', k.owner || '', k.status || '']));
+      if (o.delays) sect('Delays', ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Quarter', 'Root cause'], of('delays').map((x) => [x.item, d(x.from), d(x.to), C.isDate(x.from) && C.isDate(x.to) ? daysBetween(x.from, x.to) + ' days' : '', delayQuarterText(x), x.reason && x.reason !== 'Not set' ? x.reason : '']));
+      if (o.invoicing) sect('Invoicing', ['Milestone', 'Forecast', 'Amount', 'Status'], of('billing').filter(C.isOpenBilling).map((b) => [b.name, d(b.forecast), b.amount === '' || b.amount == null ? '' : money(b.amount), b.status || '']));
+    }
+    return { html: html + '</div>', text };
+  }
+  function crmModalHtml() {
+    if (!crm) return '';
+    if (!cust) { crm = null; return ''; }
+    const pids = crmPids(), m = crmEmail(), rep = custReport(pids);
+    const mailto = C.mailtoLink(m.to, m.cc, m.subject, rep.text);
+    const none = !m.to && !m.cc;
+    return `<div class="scrim" data-crmclose="1"></div><div class="hmodal invm" id="crm" role="dialog" aria-modal="true" aria-labelledby="crm-title">`
+      + `<div class="ph"><h2 id="crm-title">Email this report</h2><button class="ic" data-crmclose="1" aria-label="Close">×</button></div>`
+      + `<p class="cs-i" style="margin:2px 0 10px">${none ? 'No stakeholder is set to To or CC yet. Set “Customer report email” on each stakeholder, or type addresses here.' : 'To and CC come from each stakeholder’s “Customer report email” setting.'} The report holds only what this customer view shows.</p>`
+      + `<div class="grid2"><div><label for="crm-to">To</label><div class="cpw"><input id="crm-to" value="${esc(m.to)}">${cpyFrom('crm-to')}</div></div>`
+      + `<div><label for="crm-cc">CC</label><div class="cpw"><input id="crm-cc" value="${esc(m.cc)}">${cpyFrom('crm-cc')}</div></div></div>`
+      + `<div style="margin-top:10px"><label for="crm-subject">Subject</label><input id="crm-subject" value="${esc(m.subject)}"></div>`
+      + `<div class="crmprev" id="crm-prev" tabindex="0" aria-label="Report preview">${rep.html}</div>`
+      + `<p id="crm-len-warn" class="cs err" role="status"${mailto.length > 1900 ? '' : ' hidden'}>This report is long, so Outlook may cut it off when opened this way. Select Copy report, start the email with Open in Outlook, and paste.</p>`
+      + `<div class="hmf"><a class="btnlink pri" id="crm-open" href="${esc(mailto)}">Open in Outlook</a><button id="crm-copy">Copy report (formatted)</button><button class="x" data-crmclose="1">Close</button></div>`
+      + `<p class="cs">Open in Outlook starts the email with a plain-text report. For the formatted tables, select Copy report and paste it into the email body.</p></div>`;
+  }
+  function openCrm(pid) { rememberDialogBack(); crm = { pid: pid == null ? '' : String(pid) }; drawer = null; hmodal = null; invm = null; rerender(); const f = document.getElementById('crm-to'); if (f) f.focus(); }
+  function closeCrm() { if (!crm) return; crm = null; rerender(); restoreDialogBack(); }
+  async function copyCrm() {
+    const rep = custReport(crmPids());
+    try {
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]);
+      } else if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(rep.text);
+      else throw new Error('no clipboard');
+      say('Report copied. Paste it into the email body.');
+      audit('Copied customer report', cust);
+    } catch (e) { say('Could not copy automatically. Select the preview and press Ctrl+C.'); }
   }
 
   /** "No change needed": record that the health was reviewed against the open critical items. */
@@ -3265,6 +3866,7 @@
       if (mapper) { e.preventDefault(); closeMapper(); return; }
       if (importer) { e.preventDefault(); closeImporter(); return; }
       if (invm) { e.preventDefault(); closeInvoice(); return; }
+      if (crm) { e.preventDefault(); closeCrm(); return; }
       if (drawer) { e.preventDefault(); closeDrawer(); return; }
       if (document.body.classList.contains('menu-open')) {
         e.preventDefault(); document.body.classList.remove('menu-open'); syncMenuAria();
@@ -3273,7 +3875,7 @@
       return;
     }
     if (e.key === 'Tab') {
-      const dlg = document.querySelector('#drawer, #hmodal, #invm, #mapm, #imm');
+      const dlg = document.querySelector('#drawer, #hmodal, #invm, #crm, #mapm, #imm');
       if (dlg) {
         const list = [...dlg.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')]
           .filter((x) => !x.hidden && (x.offsetParent !== null || x.getClientRects().length > 0));
@@ -3305,6 +3907,10 @@
     if (el.id === 'xlb' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('billing', f, Number(el.dataset.pid)); return; }
     if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('actions', f, Number(el.dataset.pid)); return; }
     if (el.id === 'xlr' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('risks', f, Number(el.dataset.pid)); return; }
+    if (el.dataset.cf) { cfChange(el); rerender(); return; }
+    if (el.id === 'ro-st') { const k2 = el.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { status: el.value }); return; }
+    if (el.id === 'ro-note' || el.id === 'cm-new') return;
+    if (el.dataset.sst != null) { srch.st = [...document.querySelectorAll('input[data-sst]:checked')].map((i) => i.value); rerender(); return; }
     if (el.dataset.sel) { const set = sel[el.dataset.sel], id = Number(el.dataset.id); if (el.checked) set.add(id); else set.delete(id); queueRender(); return; }
     if (el.dataset.selall) {
       const coll = el.dataset.selall, pid = Number((location.hash.match(/^#p-(\d+)/) || [])[1]);
@@ -3324,8 +3930,26 @@
       audit('Changed', `Project details: RVP ${auditVal(old)} → ${auditVal(p.rvp)}`, p.id); save(); queueRender(); return;
     }
     if (el.id === 'dl-share' || el.id === 'dl-reason') { const f = delF[el.dataset.pid] || (delF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
-    if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; importPlan(f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('milestones', f, Number(el.dataset.pid)); return; }
     if (el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
+    if (el.id === 'rr-own') {
+      const p = proj(el.dataset.pid); if (!p) return;
+      p.remRules = el.checked ? JSON.parse(JSON.stringify(S.settings.remRules)) : null;
+      save(); audit('Changed', `Reminder rules: ${el.checked ? 'own rules for this project' : 'workspace rules'}`, p.id); rerender(); return;
+    }
+    if (el.id === 'set-spSplit') { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSplit: el.checked })); save(); audit('Changed', `Settings: exports ${el.checked ? 'split into subfolders by type' : 'in one folder'}`); rerender(); return; }
+    if (el.dataset.spsub) {
+      const sub = Object.assign({}, S.settings.spSub, { [el.dataset.spsub]: el.value });
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSub: sub })); save(); audit('Changed', `Settings: ${EXPORT_NAMES[el.dataset.spsub]} export folder → ${S.settings.spSub[el.dataset.spsub] || EXPORT_NAMES[el.dataset.spsub]}`); rerender(); return;
+    }
+    if (el.dataset.rr) { remRuleChange(el); return; }
+    if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
+    if (el.dataset.cvo) {
+      const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
+      cv[n] = Object.assign(C.custViewOf(S.settings, n), { [k]: el.checked });
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { custView: cv }));
+      save(); audit('Changed', `Customer view for ${n}: ${k} ${el.checked ? 'shown' : 'hidden'}`); rerender(); return;
+    }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
       const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
@@ -3351,6 +3975,7 @@
     if (el.id === 'af-user') { auditFilter.user = el.value; rerender(); return; }
     if (el.id === 'af-action') { auditFilter.action = el.value; rerender(); return; }
     if (el.id === 'af-text' || el.id === 's-q' || el.id === 's-kq') return;
+    if (el.id === 's-late') { srch.late = el.checked; rerender(); return; }
     if (el.id === 's-owner' || el.id === 's-org' || el.id === 's-group' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
     if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
@@ -3435,8 +4060,18 @@
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.cmkey) { cmDraft[e.target.dataset.cmkey] = e.target.value; return; }
+    if (id === 'ro-note') { const k2 = e.target.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { note: e.target.value }); return; }
+    if (e.target.dataset && e.target.dataset.cf && (e.target.dataset.cft || e.target.inputMode === 'decimal')) { cfChange(e.target); clearTimeout(app._cfTimer); app._cfTimer = setTimeout(rerender, 250); return; }
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
+    if (/^crm-(to|cc|subject)$/.test(id) && crm) {
+      const m = crmDraft[String(crm.pid)] = Object.assign({}, crmEmail(), { [id.slice(4)]: e.target.value });
+      const mailto = C.mailtoLink(m.to, m.cc, m.subject, custReport(crmPids()).text);
+      const a = document.getElementById('crm-open'); if (a) a.href = mailto;
+      const warn = document.getElementById('crm-len-warn'); if (warn) warn.hidden = mailto.length <= 1900;
+      return;
+    }
     if (/^inv-(to|cc|subject|body)$/.test(id)) {
       const bid = Number(e.target.dataset.bid), b = S.billing.find((x) => x.id === bid);
       if (!b) return;
@@ -3463,7 +4098,7 @@
   });
 
   app.addEventListener('click', (e) => {
-    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose],[data-invclose],[data-mpclose],[data-imclose]');
+    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose],[data-invclose],[data-crmclose],[data-mpclose],[data-imclose]');
     if (!el) return;
     const d = el.dataset;
     if (el.tagName === 'TR') {
@@ -3471,6 +4106,28 @@
       if (d.go) location.hash = d.go; else openDrawer(d.edit, Number(d.id));
       return;
     }
+    if (d.reopen) { reopenItem(d.reopen); return; }
+    if (d.cmadd) { addComment(d.cmadd); return; }
+    if (el.id === 'undo-imp') { if (confirmed(el, 'Click again to undo')) undoImport(Number(d.pid)); return; }
+    if (el.id === 'undo-keep') { const p = proj(d.pid); if (p) { p.lastImport = null; save(); rerender(); } return; }
+    if (d.delsel) {
+      const coll = d.delsel, pid = Number(d.pid), ids = new Set(S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).map((x) => x.id));
+      if (!ids.size || !confirmed(el, `Click again to delete ${ids.size}`)) return;
+      const snap = snapRows(pid, [coll]);
+      S[coll] = S[coll].filter((x) => !ids.has(x.id));
+      sel[coll].clear();
+      if (drawer && drawer.e === coll && ids.has(drawer.id)) drawer = null;
+      const what = `Deleted ${plural(ids.size, ADD_LABEL[coll], coll === 'activities' ? 'activities' : coll === 'delays' ? 'delay entries' : undefined)}`;
+      recordUndo(pid, snap, what, '');
+      save(); audit('Deleted', what, pid); rerender(); return;
+    }
+    if (d.sgall != null) { for (const x of document.querySelectorAll('details.sgrp')) { x.open = !!d.sgall; if (d.sgall) sOpen.add(x.id); else sOpen.delete(x.id); } return; }
+    if (d.sstpre != null) { srch.st = d.sstpre === 'open' ? OPEN_SETS.actions.slice() : []; rerender(); return; }
+    if (d.cfclr) { const f = colF[d.cfclr]; if (f) delete f[d.cfk]; rerender(); return; }
+    if (d.cfall) { delete colF[d.cfall]; rerender(); return; }
+    if (d.cfpre != null) { const [coll] = d.cfpre.split('|'), f = colF[d.cfpre] || (colF[d.cfpre] = {}); f[d.cfk] = { vals: d.v === 'open' ? OPEN_SETS[coll].slice() : [] }; rerender(); return; }
+    if (d.copy) { copyText(d.copy, `Copied ${d.copy.length > 60 ? d.copy.slice(0, 60) + '…' : d.copy}`); return; }
+    if (d.copyfrom) { const f = document.getElementById(d.copyfrom), v = f ? f.value.trim() : ''; if (v) copyText(v, `Copied ${v.length > 60 ? v.slice(0, 60) + '…' : v}`); else say('Nothing to copy yet.'); return; }
     if (d.drclose) { closeDrawer(); return; }
     if (d.fold) { if (folded.has(d.fold)) folded.delete(d.fold); else folded.add(d.fold); saveFolded(); rerender(); return; }
     if (d.look) { setLook(d.look); rerender(); return; }
@@ -3491,6 +4148,7 @@
     if (el.id === 'au-refresh') { auditCache = null; refreshAudit(); rerender(); return; }
     if (el.id === 'au-csv') {
       loadAudit().then((list) => {
+        if (!isAdmin()) list = list.filter((x) => me && lc(x.user) === lc(me.email)); // only your own entries unless you are an admin
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob(['\ufeff' + C.auditCsv(list)], { type: 'text/csv' }));
         a.download = 'delivery-desk-audit-' + today + '.csv';
@@ -3548,6 +4206,14 @@
     if (el.id === 'at-ok') { confirmHealth(Number(d.pid)); return; }
     if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
     if (d.invclose) { closeInvoice(); return; }
+    if (d.crmclose) { closeCrm(); return; }
+    if (d.crm != null && el.matches('[data-crm]')) { openCrm(d.crm === '' ? null : d.crm); return; }
+    if (el.id === 'crm-copy') { copyCrm(); return; }
+    if (d.chide) { custHidden.add(d.chide); saveCustHidden(); if (drawer) drawer = null; rerender(); return; }
+    if (d.cshow != null && el.matches('[data-cshow]')) {
+      for (const k of [...custHidden]) { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); if (!r || d.cshow === '' || String(r.pid) === d.cshow) custHidden.delete(k); }
+      saveCustHidden(); rerender(); return;
+    }
     if (d.mpclose) { closeMapper(); return; }
     if (d.imclose) { closeImporter(); return; }
     if (el.id === 'im-save') { importerSave(); return; }
@@ -3581,6 +4247,19 @@
         return;
       }
       list.splice(Number(d.rvpdel), 1); save(); audit('Deleted', `RVP ${x.name}`); rerender(); return;
+    }
+    if (el.id === 'rr-reset' && isAdmin()) { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: C.normalizeRules(null) })); save(); audit('Changed', 'Reminder rules reset to the original schedule'); rerender(); return; }
+    if (el.id === 'set-fyreset') {
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, C.DEFAULT_FY));
+      save(); audit('Changed', 'Settings: fiscal quarters reset to the default'); rerender(); return;
+    }
+    if (d.rsetorig) {
+      const r = S.delays.find((x) => x.id === Number(d.rsetorig));
+      if (!r || !C.isDate(r.to) || r.to === r.from) return;
+      if (!confirmed(el, 'Confirm')) { say(`Click Confirm to make ${fmtDate(r.to)} the original forecast. The delay restarts at 0 days; the change is kept in History.`); return; }
+      historyOf(r).push({ at: stamp(), what: 'Original forecast reset', from: r.from, to: r.to, note: 'Revised forecast set as original', by: byName() });
+      audit('Changed', `Delay “${r.item || 'untitled'}”: original forecast ${auditVal(r.from)} → ${auditVal(r.to)} (revised forecast set as original)`, r.pid);
+      r.from = r.to; save(); pendingToast = `Original forecast is now ${fmtDate(r.to)}.`; rerender(); return;
     }
     if (d.ropen) { resetOrig.add(Number(d.ropen)); rerender(); const i = document.getElementById('ro-date-' + d.ropen); if (i) i.focus(); return; }
     if (d.rocancel) { resetOrig.delete(Number(d.rocancel)); rerender(); return; }
@@ -3700,12 +4379,25 @@
       if (gone) audit('Deleted', `${ADD_LABEL[d.del] || d.del} “${rowLabel(d.del, gone)}”`, gone.pid);
       rerender(); return;
     }
+    if (d.trrest) { restoreTrash(d.trrest); rerender(); return; }
+    if (d.trdel) {
+      const x = (S.trash || []).find((t) => trashKey(t) === d.trdel);
+      if (!x || !canPurge(x)) return;
+      if (!confirmed(el, 'Click again to remove it for good')) return;
+      S.trash = S.trash.filter((t) => t !== x); save(); audit('Removed deleted project', x.project.name, x.project.id); rerender(); return;
+    }
+    if (d.invtplclr) { const p = proj(d.invtplclr); if (p) { p.invSubject = ''; p.invBody = ''; save(); audit('Changed', 'Invoice email template: back to the default', p.id); rerender(); } return; }
+    if (d.invtplcopy) { const p = proj(d.invtplcopy); if (p) { p.invSubject = S.settings.invoiceSubject; p.invBody = S.settings.invoiceBody; save(); audit('Changed', 'Invoice email template: own copy for this project', p.id); rerender(); } return; }
     if (d.delp) {
       if (!canDeleteProject(proj(d.delp))) { say('Only the person who created this project, or an admin, can delete it.'); return; }
       if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
-      const id = Number(d.delp);
-      audit('Deleted project', (proj(id) || {}).name || '', id);
+      const id = Number(d.delp), dp = proj(id);
+      audit('Deleted project', (dp || {}).name || '', id);
+      const rows = {};
+      for (const k of C.COLLECTIONS) if (k !== 'projects') rows[k] = S[k].filter((x) => x.pid === id);
+      S.trash = [{ at: new Date().toISOString(), by: byName(), byEmail: me ? me.email : '', project: dp, rows }].concat(S.trash || []);
       for (const k of C.COLLECTIONS) S[k] = S[k].filter((x) => (k === 'projects' ? x.id : x.pid) !== id);
+      pendingToast = `“${dp.name}” moved to Deleted projects. It can be restored for ${plural(S.settings.trashDays, 'day')}.`;
       delete srcErr[id];
       idb('readwrite', (st) => st.delete(handleKey(id))).catch(() => {});
       save(); location.hash = 'portfolio'; return;
@@ -3728,7 +4420,7 @@
       pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
     }
     if (el.id === 'fintpl') {
-      const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
+      const h = 'Billing sheet: Task Number, Event Number, Milestone, Date, Bill Amt, Comments, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
       copyText(h, 'Sheet headers copied.'); return;
     }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users, settings: S.settings }); save(); audit('Loaded sample projects', ''); rerender(); return; }
@@ -3754,7 +4446,7 @@
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; hmodal = null; invm = null; mapper = null; importer = null; dialogBack = null;
+    drawer = null; hmodal = null; invm = null; crm = null; mapper = null; importer = null; dialogBack = null;
     document.body.classList.remove('menu-open'); syncMenuAria();
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });
