@@ -744,3 +744,150 @@ test('a conflicting copy adds only what the current file lacks', () => {
   assert.deepEqual(r.state.actions[0].history.map((h) => h.what), ['c', 'x']);
   assert.ok(r.state.next >= 6);
 });
+
+test('mergeStates preserves child rows on delete-vs-edit project clash, remaps colliding references, keeps blank-email RVPs, and sorts 12h logs', () => {
+  const base = C.normalizeState({
+    projects: [{ id: 1, name: 'Alpha', customer: 'Acme' }],
+    milestones: [{ id: 2, pid: 1, name: 'Go-live', planned: '2026-12-01', forecast: '2026-12-01', status: 'Not started' }],
+    billing: [{ id: 3, pid: 1, name: 'Kickoff', amount: 50000, planned: '2026-12-01', forecast: '2026-12-01', status: 'Not started' }],
+    actions: [{ id: 4, pid: 1, title: 'A1', history: [{ at: '2026-12-01 2:00 PM', what: 'afternoon' }] }],
+    settings: { rvps: [{ name: 'Alice', email: '' }], programs: [], custView: {} },
+    next: 10,
+  });
+
+  // 1) Delete project on one side vs edit project on the other side: revive project AND its unmodified child rows, remove duplicate trash record.
+  const delMine = JSON.parse(JSON.stringify(base)), editTheirs = JSON.parse(JSON.stringify(base));
+  delMine.trash = [{
+    at: '2026-12-02T00:00:00Z', by: 'A', byEmail: 'a@co.com',
+    project: delMine.projects[0],
+    rows: { milestones: delMine.milestones, billing: delMine.billing, actions: delMine.actions },
+  }];
+  delMine.projects = []; delMine.milestones = []; delMine.billing = []; delMine.actions = [];
+  editTheirs.projects[0].name = 'Alpha Renamed';
+  const revived = C.mergeStates(base, delMine, editTheirs);
+  assert.equal(revived.state.projects.length, 1);
+  assert.equal(revived.state.projects[0].name, 'Alpha Renamed');
+  assert.equal(revived.state.milestones.length, 1);
+  assert.equal(revived.state.billing.length, 1);
+  assert.equal(revived.state.actions.length, 1);
+  assert.equal(revived.state.trash.length, 0);
+
+  // 2) Colliding new project IDs, billing->delay srcId, program IDs, custView.off, blank-email RVPs, and 12h log order.
+  const m = JSON.parse(JSON.stringify(base)), t = JSON.parse(JSON.stringify(base));
+  m.projects.push({ id: 10, name: 'MineProj', customer: 'Acme' });
+  m.billing.push({ id: 11, pid: 10, name: 'M-Bill', amount: 100 });
+  m.delays.push({ id: 12, pid: 10, kind: 'Billing', srcId: 11, item: 'M-Bill' });
+  m.settings.programs = [{ id: 1, name: 'MineProg', owner: '', notes: '', pids: [10], health: 'Green', healthLog: [] }];
+  m.settings.custView = { Acme: { runway: true, invoicing: false, risks: true, callout: true, delays: true, off: [10] } };
+  m.settings.rvps.push({ name: 'Bob', email: '' });
+  m.actions[0].history.push({ at: '2026-12-01 9:05 AM', what: 'morning' });
+
+  t.projects.push({ id: 10, name: 'TheirProj', customer: 'Beta' });
+  t.billing.push({ id: 11, pid: 10, name: 'T-Bill', amount: 200 });
+  t.delays.push({ id: 12, pid: 10, kind: 'Billing', srcId: 11, item: 'T-Bill' });
+  t.settings.programs = [{ id: 1, name: 'TheirProg', owner: '', notes: '', pids: [10], health: 'Green', healthLog: [] }];
+  t.settings.rvps.push({ name: 'Carol', email: '' });
+  t.actions[0].history.push({ at: '2026-12-01 10:05 AM', what: 'midmorning' });
+
+  const merged = C.mergeStates(base, m, t);
+  const mineProj = merged.state.projects.find((p) => p.name === 'MineProj');
+  const theirProj = merged.state.projects.find((p) => p.name === 'TheirProj');
+  assert.ok(mineProj && theirProj && mineProj.id !== theirProj.id);
+  const mineBill = merged.state.billing.find((b) => b.name === 'M-Bill');
+  const mineDelay = merged.state.delays.find((d) => d.item === 'M-Bill');
+  assert.equal(mineBill.pid, mineProj.id);
+  assert.equal(mineDelay.pid, mineProj.id);
+  assert.equal(mineDelay.srcId, mineBill.id);
+  assert.equal(merged.state.settings.programs.length, 2);
+  const mineProg = merged.state.settings.programs.find((g) => g.name === 'MineProg');
+  assert.deepEqual(mineProg.pids, [mineProj.id]);
+  assert.deepEqual(merged.state.settings.custView.Acme.off, [mineProj.id]);
+  assert.deepEqual(merged.state.settings.rvps.map((r) => r.name).sort(), ['Alice', 'Bob', 'Carol']);
+  assert.deepEqual(merged.state.actions[0].history.map((h) => h.what), ['morning', 'midmorning', 'afternoon']);
+});
+
+test('mergeCopy renumbers colliding offline rows, respects trash IDs, merges subtasks, and atPath supports trash', () => {
+  const cur = C.normalizeState({
+    projects: [{ id: 1, name: 'P1' }],
+    actions: [{ id: 10, pid: 1, title: 'Main action', subs: [{ id: 1, title: 'S1', comments: [{ at: '2026-12-01T10:00:00Z', by: 'A', text: 'first' }] }] }],
+    trash: [{ at: '2026-12-01T00:00:00Z', by: 'A', project: { id: 20, name: 'Trashed' }, rows: { actions: [{ id: 21, pid: 20, title: 'Old' }] } }],
+    next: 22,
+  });
+  const copy = C.normalizeState({
+    projects: [{ id: 1, name: 'P1' }],
+    actions: [
+      { id: 10, pid: 1, title: 'Main action', subs: [{ id: 1, title: 'S1', comments: [{ at: '2026-12-01T11:00:00Z', by: 'B', text: 'second' }] }, { id: 2, title: 'S2', comments: [] }] },
+      { id: 21, pid: 1, title: 'Collides with trash row ID' },
+    ],
+    risks: [{ id: 10, pid: 1, title: 'Cross-collection ID collision' }],
+    next: 22,
+  });
+  const res = C.mergeCopy(cur, copy);
+  assert.equal(res.added, 2);
+  assert.equal(res.joined, 2); // 1 new subtask + 1 new subtask comment
+  assert.equal(res.state.actions.length, 2);
+  assert.equal(res.state.risks.length, 1);
+  const trashedColl = res.state.actions.find((a) => a.title === 'Collides with trash row ID');
+  assert.ok(trashedColl && trashedColl.id >= 22);
+  assert.ok(res.state.risks[0].id >= 22);
+  assert.equal(res.state.actions[0].subs.length, 2);
+  assert.equal(res.state.actions[0].subs[0].comments.length, 2);
+
+  // atPath reads, updates, and deletes trash entries by project.id
+  assert.equal(C.atPath(res.state, ['trash', { key: '20' }]).project.name, 'Trashed');
+  C.atPath(res.state, ['trash', { key: '20' }], null);
+  assert.equal(res.state.trash.length, 0);
+});
+
+test('billingDelays emits billAmt, Oracle Billed=* with blank date counts as Invoiced, and mergeBilling preserves manual statuses', () => {
+  const old = [
+    { id: 1, name: 'M1', task: '1', event: '1', amount: 15000, forecast: '2026-12-01', actual: '', status: 'Ready to bill' },
+    { id: 2, name: 'M2', task: '1', event: '2', amount: 25000, forecast: '2026-12-01', actual: '2026-11-20', status: 'Paid' },
+  ];
+  const parsed = C.parseFinancials({
+    billing: [
+      { 'Task Number': '1', 'Event Number': '1', Date: '2026-12-15', 'Bill Amt': 15000, Billed: '' },
+      { 'Task Number': '1', 'Event Number': '2', Date: '', 'Bill Amt': 25000, Billed: '*' },
+    ],
+    revenue: null,
+  }).billing;
+  assert.equal(parsed[1].status, 'Invoiced');
+  const delays = C.billingDelays(old, parsed);
+  assert.equal(delays.length, 1);
+  assert.equal(delays[0].billAmt, 15000);
+  assert.equal(delays[0].revAmt, 0);
+  assert.equal('impact' in delays[0], false);
+
+  const merged = C.mergeBilling(old, parsed, ['task', 'event', 'planned', 'forecast', 'amount', 'billed']);
+  const m0 = Object.assign({}, merged[0].prev, merged[0].row);
+  const m1 = Object.assign({}, merged[1].prev, merged[1].row);
+  assert.equal(m0.status, 'Ready to bill');
+  assert.equal(m1.status, 'Paid');
+  assert.equal(m1.actual, '2026-11-20');
+});
+
+test('settings, users, custViewOf and periodColumns handle security and overlapping period edge cases', () => {
+  const s = C.normalizeSettings(JSON.parse('{"exportDir":"CON.","spSub":{"actions":"AUX","risks":"..Risks.."},"custView":{"__proto__":{"invoicing":true},"Acme":{"invoicing":true}},"finSrc":{"path":"javascript:alert(1)","rel":"../secret/a.xlsx","file":"a.xlsx"}}'));
+  assert.equal(s.exportDir, 'Exports');
+  assert.equal(s.spSub.actions, undefined);
+  assert.equal(s.spSub.risks, 'Risks');
+  assert.equal(({}).invoicing, undefined);
+  assert.equal(s.finSrc.path, '');
+  assert.equal(s.finSrc.rel, 'secret/a.xlsx');
+  assert.deepEqual(C.custViewOf(s, 'toString'), Object.assign({ off: [] }, C.CUST_VIEW_DEFAULT));
+
+  const salt = '0123456789abcdef0123456789abcdef';
+  const hash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const users = C.normalizeUsers([
+    { email: 'a@co.com', name: 'A', salt, hash, reset: { salt, hash, until: 'not-a-date', tries: 2 } },
+    { email: 'b@co.com', name: 'B', salt, hash, reset: { salt, hash, until: '2099-01-01T00:00:00Z', tries: 3 } },
+  ]);
+  assert.equal(users[0].reset, undefined);
+  assert.equal(users[1].reset.tries, 3);
+
+  // Overlapping month + quarter forecast columns on the same period (2027-01): only month defaults to forecast
+  const st = { fyStart: 2, fyName: 'end' };
+  const cols = C.periodColumns({ headers: ['Project#', "Jan'27", "Q4'26"] }, st);
+  assert.deepEqual(cols.map((c) => [c.h, c.role]), [["Jan'27", 'f'], ["Q4'26", '']]);
+});
+

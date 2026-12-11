@@ -627,13 +627,17 @@
     const skip = /hour|hrs|backlog|budget|%|variance|\bitd\b|poc|qty|quantity|count/i;
     const hasRev = cols.some((x) => /revenue|\brev\b/i.test(x.h) && !skip.test(x.h.replace(/poc/ig, '')));
     const hasUsd = cols.some((x) => /revenue/i.test(x.h) && /usd/i.test(x.h));
-    return cols.map(({ h, p }) => {
+    const out = cols.map(({ h, p }) => {
       let role = /\bact|actual/i.test(h) ? 'a' : 'f';
       if (skip.test(h)) role = '';
       if (hasRev && !/revenue|\brev\b/i.test(h)) role = '';
       if (hasUsd && /po\s*currency/i.test(h)) role = '';
       return Object.assign({ h, role }, p);
     });
+    // Avoid double-counting when a sheet has both monthly columns and a quarter total for the same period & role.
+    const monthRoles = new Set(out.filter((c) => c.kind === 'm' && c.role).map((c) => c.period + '|' + c.role));
+    for (const c of out) if (c.kind === 'q' && c.role && monthRoles.has(c.period + '|' + c.role)) c.role = '';
+    return out;
   }
   /**
    * Read billing and revenue for one project through a mapping:
@@ -729,7 +733,7 @@
             actual,
             owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
             ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
-            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
+            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : (actual || billed) ? 'Invoiced' : 'Not started',
           };
         });
       result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
@@ -1056,7 +1060,7 @@
       if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
       if (daysBetween(prev.forecast, r.forecast) > 0) {
         out.push({ kind: 'Billing', item: r.name, from: prev.forecast, to: r.forecast, reason: 'Not set',
-          detail: info && info.file ? 'Forecast moved in ' + info.file : '', impact: r.amount || 0, owner: r.owner || '', recovery: '' });
+          detail: info && info.file ? 'Forecast moved in ' + info.file : '', revAmt: 0, billAmt: r.amount || 0, owner: r.owner || '', recovery: '' });
       }
     }
     return out;
@@ -1070,8 +1074,7 @@
    */
   function mergeBilling(oldRows, newRows, fields) {
     const has = new Set(fields || []);
-    if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
-    if (has.has('billed')) { has.add('status'); has.add('actual'); } // and from the Billed flag
+    const explicitStatus = has.has('status'), explicitActual = has.has('actual'), fromBilled = has.has('billed');
     if (has.has('notes')) has.add('rag'); // RAG comes from the comment
     if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
     const match = billingMatcher(oldRows);
@@ -1080,6 +1083,9 @@
       if (!prev) return { prev: null, row: r };
       const row = {};
       for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
+      // Without a Status column, promote open rows to Invoiced when billed/invoiced, without clobbering Paid / Ready to bill / At risk.
+      if (!explicitStatus && (explicitActual || fromBilled) && r.status === 'Invoiced' && prev.status !== 'Paid') row.status = 'Invoiced';
+      if (!explicitActual && fromBilled && r.actual && !prev.actual) row.actual = r.actual;
       return { prev, row };
     });
   }
@@ -1230,7 +1236,10 @@
       };
     });
   }
-  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
+  const custViewOf = (settings, name) => {
+    const cv = (settings && settings.custView) || {}, k = String(name || '').trim();
+    return Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, hasOwn(cv, k) ? cv[k] : {});
+  };
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
@@ -1242,14 +1251,19 @@
     return out;
   }
 
+  function safeFolderName(v) {
+    const n = String(v == null ? '' : v).trim().slice(0, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+|\.+$/g, '').trim();
+    return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(n) ? '' : n;
+  }
+
   function normalizeSettings(raw) {
     const s = blankSettings();
     if (raw && typeof raw === 'object') {
       const t = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
       s.orgName = t(raw.orgName, 80) || DEFAULT_ORG;
       s.spUrl = safeUrl(raw.spUrl);
-      // A plain folder name inside the workspace: no slashes or dots that could leave it.
-      s.exportDir = t(raw.exportDir, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim() || 'Exports';
+      // A plain folder name inside the workspace: no slashes, trailing/leading dots, or Windows device names.
+      s.exportDir = safeFolderName(raw.exportDir) || 'Exports';
       // Invoice email template: who it goes to, and the subject and body with {placeholders}.
       const mails = (v) => String(v == null ? '' : v).split(/[;,\s]+/).map(emailOrBlank).filter(Boolean).join('; ');
       s.invoiceTo = mails(raw.invoiceTo);
@@ -1267,11 +1281,12 @@
       if (raw.custView && typeof raw.custView === 'object') {
         for (const [n, o] of Object.entries(raw.custView).slice(0, 300)) {
           const name = t(n, 120);
-          if (!name || !o || typeof o !== 'object') continue;
-          s.custView[name] = {};
-          for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+          if (!name || UNSAFE_KEYS.has(name) || !o || typeof o !== 'object') continue;
+          const entry = {};
+          for (const k of Object.keys(CUST_VIEW_DEFAULT)) entry[k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
           // Projects left out of this customer's view (all of the customer's projects show by default).
-          s.custView[name].off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+          entry.off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+          setProp(s.custView, name, entry);
         }
       }
       s.programs = normalizePrograms(raw.programs);
@@ -1280,14 +1295,17 @@
       if (td >= 1 && td <= 3650) s.trashDays = td;
       if (raw.spSplit != null) s.spSplit = !!raw.spSplit;
       if (raw.spSub && typeof raw.spSub === 'object') for (const [k, v] of Object.entries(raw.spSub)) {
-        const n = t(v, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim();
+        const n = safeFolderName(v);
         if (COLLECTIONS.includes(k) && n) s.spSub[k] = n;
       }
       const fs = parseInt(raw.fyStart, 10);
       if (fs >= 1 && fs <= 12) s.fyStart = fs;
       if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
       // The default finance workbook: a path in the shared folder (rel), a file outside it (local, chosen once per laptop), or a link (path).
-      if (raw.finSrc && typeof raw.finSrc === 'object') s.finSrc = { rel: t(raw.finSrc.rel, 400), file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: t(raw.finSrc.path, 1000) };
+      if (raw.finSrc && typeof raw.finSrc === 'object') {
+        const rel = t(raw.finSrc.rel, 400).split(/[\\/]+/).filter((seg) => seg && seg !== '.' && seg !== '..').join('/');
+        s.finSrc = { rel, file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: safeSharePointUrl(raw.finSrc.path) };
+      }
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1425,9 +1443,11 @@
       seen.add(email);
       out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
         iter: Number.isInteger(u.iter) && u.iter >= 10000 && u.iter <= 1000000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
-      // A PIN reset an admin started: a one-time code (hashed like a PIN) and when it expires.
+      // A PIN reset an admin started: a one-time code (hashed like a PIN), expiry, and failed-attempt count.
       const r = u.reset;
-      if (r && /^[0-9a-f]{32,128}$/.test(String(r.hash)) && /^[0-9a-f]{16,64}$/.test(String(r.salt)) && typeof r.until === 'string') out[out.length - 1].reset = { salt: r.salt, hash: r.hash, until: r.until, by: String(r.by || '').slice(0, 80) };
+      if (r && /^[0-9a-f]{32,128}$/.test(String(r.hash)) && /^[0-9a-f]{16,64}$/.test(String(r.salt)) && typeof r.until === 'string' && Number.isFinite(Date.parse(r.until))) {
+        out[out.length - 1].reset = { salt: r.salt, hash: r.hash, until: r.until, by: String(r.by || '').slice(0, 80), tries: Number.isInteger(r.tries) && r.tries >= 0 ? Math.min(r.tries, 100) : 0 };
+      }
     }
     // There is always at least one admin: if none is marked, the earliest account is.
     if (out.length && !out.some((u) => u.admin)) {
@@ -1531,6 +1551,22 @@
    */
   const jeq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  function logTime(at) {
+    const s = String(at || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?$/i.exec(s);
+    if (m) {
+      let h = Number(m[4]);
+      if (m[6]) { const pm = m[6].toUpperCase() === 'PM'; if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12; }
+      return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), h, Number(m[5]));
+    }
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : NaN;
+  }
+  const cmpLogAt = (a, b) => {
+    const ta = logTime(a && a.at), tb = logTime(b && b.at);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    return String((a && a.at) || '').localeCompare(String((b && b.at) || ''));
+  };
   function mergeValue(base, mine, theirs, path, clashes) {
     if (jeq(mine, theirs)) return mine;
     if (jeq(mine, base)) return theirs;
@@ -1550,13 +1586,14 @@
       const all = mine.concat(theirs, Array.isArray(base) ? base : []);
       const objs = all.length && all.every(isObj);
       if (objs && all.every((x) => x.id != null)) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => String(x.id));
-      if (objs && all.every((x) => typeof x.email === 'string')) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => typeof x.email === 'string' && x.email.trim())) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => typeof x.name === 'string' && x.name.trim())) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => norm(x.name));
       if (objs && all.every((x) => x.at != null)) {
         // Logs (history, comments, health updates): everything from both sides, in time order, without repeats.
         const seen = new Set(), out = [];
         const gone = new Set((Array.isArray(base) ? base : []).map((x) => JSON.stringify(x)).filter((k) => !mine.some((x) => JSON.stringify(x) === k) || !theirs.some((x) => JSON.stringify(x) === k)));
         for (const x of theirs.concat(mine)) { const k = JSON.stringify(x); if (!seen.has(k) && !gone.has(k)) { seen.add(k); out.push(x); } }
-        return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        return out.sort(cmpLogAt);
       }
       if (all.every((x) => typeof x !== 'object')) {
         // Plain lists (groups, project ids): keep additions from both sides, drop what either side removed.
@@ -1584,63 +1621,134 @@
   function mergeStates(base, mine, theirs) {
     base = base || blankState(); mine = JSON.parse(JSON.stringify(mine)); theirs = theirs || blankState();
     const clashes = [];
-    // New rows on both sides with the same id: renumber mine (and, for new projects, the rows that point to them).
+    // New rows on both sides with the same id: renumber mine (and update child pids, delay srcIds, programs, custView).
     let next = Math.max(Number(mine.next) || 1, Number(theirs.next) || 1);
     for (const k of MERGE_LISTS) for (const r of [...(mine[k] || []), ...(theirs[k] || [])]) if (Number(r.id) >= next) next = Number(r.id) + 1;
-    const remapP = new Map();
+    for (const tr of [...(mine.trash || []), ...(theirs.trash || [])]) {
+      if (tr && tr.project && Number(tr.project.id) >= next) next = Number(tr.project.id) + 1;
+      for (const rows of Object.values((tr && tr.rows) || {})) for (const r of Array.isArray(rows) ? rows : []) if (Number(r.id) >= next) next = Number(r.id) + 1;
+    }
+    const remapP = new Map(), remapRow = new Map();
     for (const k of MERGE_LISTS) {
       const inB = new Set((base[k] || []).map((r) => r.id)), inT = new Map((theirs[k] || []).map((r) => [r.id, r]));
       for (const r of mine[k] || []) {
         if (inB.has(r.id) || !inT.has(r.id) || jeq(inT.get(r.id), r)) continue;
-        const nid = next++;
-        if (k === 'projects') remapP.set(r.id, nid);
+        const oldId = r.id, nid = next++;
+        if (k === 'projects') remapP.set(oldId, nid);
+        else remapRow.set(k + ':' + oldId, nid);
         r.id = nid;
       }
     }
-    if (remapP.size) for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+    if (remapP.size) {
+      for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+      for (const g of (mine.settings && mine.settings.programs) || []) if (Array.isArray(g.pids)) g.pids = g.pids.map((pid) => (remapP.has(pid) ? remapP.get(pid) : pid));
+      for (const cv of Object.values((mine.settings && mine.settings.custView) || {})) if (cv && Array.isArray(cv.off)) cv.off = cv.off.map((pid) => (remapP.has(pid) ? remapP.get(pid) : pid));
+    }
+    if (remapRow.size) {
+      for (const d of mine.delays || []) {
+        if (d.srcId == null) continue;
+        const rk = (d.kind === 'Billing' ? 'billing:' : 'milestones:') + d.srcId;
+        if (remapRow.has(rk)) d.srcId = remapRow.get(rk);
+      }
+    }
+    // Remap colliding new program IDs added concurrently on both sides.
+    const bProgs = new Set(((base.settings && base.settings.programs) || []).map((g) => g.id));
+    const tProgs = new Map(((theirs.settings && theirs.settings.programs) || []).map((g) => [g.id, g]));
+    if (mine.settings && Array.isArray(mine.settings.programs)) {
+      let nextProg = 1;
+      for (const g of [...mine.settings.programs, ...tProgs.values()]) if (Number(g.id) >= nextProg) nextProg = Number(g.id) + 1;
+      for (const g of mine.settings.programs) {
+        if (bProgs.has(g.id) || !tProgs.has(g.id) || jeq(tProgs.get(g.id), g)) continue;
+        g.id = nextProg++;
+      }
+    }
     const out = {};
     for (const k of MERGE_LISTS) out[k] = mergeRows(base[k] || [], mine[k] || [], theirs[k] || [], [k], clashes, (x) => String(x.id));
     out.users = mergeRows(base.users || [], mine.users || [], theirs.users || [], ['users'], clashes, (x) => String(x.email || '').toLowerCase());
     out.trash = mergeRows(base.trash || [], mine.trash || [], theirs.trash || [], ['trash'], clashes, (x) => String((x.project && x.project.id) || x.id || JSON.stringify(x).slice(0, 80)));
+    // If one side deleted a project into trash while the other edited it (reviving the project in out.projects),
+    // restore its unmodified child rows from the trash entry and remove the duplicate trash record.
+    const activePids = new Set(out.projects.map((p) => p.id));
+    const revived = out.trash.filter((tr) => tr && tr.project && activePids.has(tr.project.id));
+    if (revived.length) {
+      for (const tr of revived) {
+        const pid = tr.project.id;
+        for (const k of MERGE_LISTS) {
+          if (k === 'projects') continue;
+          const have = new Set(out[k].map((r) => r.id));
+          for (const r of (tr.rows && tr.rows[k]) || []) {
+            if (!have.has(r.id)) { out[k].push(Object.assign({}, r, { pid })); have.add(r.id); }
+          }
+        }
+      }
+      out.trash = out.trash.filter((tr) => !(tr && tr.project && activePids.has(tr.project.id)));
+      for (let i = clashes.length - 1; i >= 0; i--) {
+        const c = clashes[i];
+        if (c.path[0] === 'trash' && c.path[1] && activePids.has(Number(c.path[1].key))) clashes.splice(i, 1);
+      }
+    }
     out.settings = mergeValue(base.settings || {}, mine.settings || {}, theirs.settings || {}, ['settings'], clashes);
     out.wsId = theirs.wsId || mine.wsId;
     out.rev = Number(theirs.rev) || 0;
     out.next = next;
     return { state: normalizeState(out), clashes };
   }
-/**
+  /**
    * Bring in a conflicting copy (for example the one OneDrive keeps when two laptops saved at once). Its values are
    * older than the current file, so only what the current file lacks is taken: rows it does not have (for projects
    * that still exist) and comments or history entries missing from rows it does have.
    */
   function mergeCopy(current, copy) {
     const out = JSON.parse(JSON.stringify(current));
+    const src = copy ? JSON.parse(JSON.stringify(copy)) : {};
     let added = 0, joined = 0;
     const trashIds = new Set((out.trash || []).map((t) => t.project && t.project.id));
     const pids = new Set(out.projects.map((p) => p.id));
     const allIds = new Set(MERGE_LISTS.flatMap((k) => out[k].map((r) => r.id)));
+    for (const tr of out.trash || []) {
+      if (tr && tr.project) allIds.add(tr.project.id);
+      for (const rows of Object.values((tr && tr.rows) || {})) for (const r of Array.isArray(rows) ? rows : []) allIds.add(r.id);
+    }
+    let next = Math.max(Number(out.next) || 1, Number(src.next) || 1);
+    for (const id of allIds) if (Number(id) >= next) next = Number(id) + 1;
     const logs = (a, b) => {
       let n = 0;
       for (const k of Object.keys(b)) {
         if (!Array.isArray(b[k]) || !b[k].length || !b[k].every((x) => isObj(x) && x.at != null)) continue;
         const have = new Set((Array.isArray(a[k]) ? a[k] : []).map((x) => JSON.stringify(x)));
         const extra = b[k].filter((x) => !have.has(JSON.stringify(x)));
-        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort((x, y) => String(x.at).localeCompare(String(y.at))); n += extra.length; }
+        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort(cmpLogAt); n += extra.length; }
+      }
+      if (Array.isArray(b.subs) && b.subs.length) {
+        a.subs = Array.isArray(a.subs) ? a.subs : [];
+        const bySid = new Map(a.subs.map((s) => [s.id, s]));
+        for (const s of b.subs) {
+          const ms = bySid.get(s.id);
+          if (ms) { n += logs(ms, s); continue; }
+          const copySub = Object.assign({}, s, { id: nextSubId(a.subs) });
+          a.subs.push(copySub); bySid.set(copySub.id, copySub); n++;
+        }
       }
       return n;
     };
+    const remapP = new Map();
     for (const k of MERGE_LISTS) {
       const by = new Map(out[k].map((r) => [r.id, r]));
-      for (const r of (copy && copy[k]) || []) {
+      for (const r of src[k] || []) {
+        if (k !== 'projects' && remapP.has(r.pid)) r.pid = remapP.get(r.pid);
         const mine = by.get(r.id);
-        if (mine) { joined += logs(mine, r); continue; }
+        if (mine && (k === 'projects' || mine.pid === r.pid)) { joined += logs(mine, r); continue; }
         if (k === 'projects' ? trashIds.has(r.id) : !pids.has(r.pid)) continue;
-        if (allIds.has(r.id)) continue; // the id now belongs to something else
-        out[k].push(r); allIds.add(r.id); added++;
+        if (allIds.has(r.id)) {
+          const oldId = r.id;
+          r.id = next++;
+          if (k === 'projects') remapP.set(oldId, r.id);
+        }
+        out[k].push(r); allIds.add(r.id); by.set(r.id, r); added++;
         if (k === 'projects') pids.add(r.id);
       }
     }
-    out.next = Math.max(Number(out.next) || 1, Number(copy && copy.next) || 1);
+    out.next = Math.max(next, Number(out.next) || 1, Number(src.next) || 1);
     return { state: normalizeState(out), added, joined };
   }
   /** Read or replace the value at a merge clash path (keys and {key: id} row steps). */
@@ -1650,7 +1758,10 @@
       const step = path[i], last = i === path.length - 1;
       if (isObj(step)) {
         if (!Array.isArray(cur)) return undefined;
-        const idx = cur.findIndex((x) => String(x.id != null ? x.id : String(x.email || '').toLowerCase()) === step.key);
+        const idx = cur.findIndex((x) => {
+          const k = x && x.id != null ? x.id : x && x.project && x.project.id != null ? x.project.id : String((x && x.email) || '').toLowerCase();
+          return String(k) === step.key;
+        });
         if (idx < 0) return undefined;
         if (last && arguments.length > 2) { if (value == null) cur.splice(idx, 1); else cur[idx] = value; return value; }
         cur = cur[idx];
