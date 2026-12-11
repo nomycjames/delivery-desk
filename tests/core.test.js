@@ -69,7 +69,7 @@ test('parseFinancials parses both sheets before changing anything, and rejects b
     billing: [{ Milestone: 'A', Amount: '$1,000', 'Planned date': 46343, 'Forecast date': '2026-12-01', 'Invoiced on': '', Status: '' }],
     revenue: [{ Month: '2026-11', Planned: 100, Forecast: 80, Actual: '' }, { Month: 46343, Planned: 50, Forecast: 50, Actual: 50 }],
   });
-  assert.deepEqual(res.billing[0], { name: 'A', task: '', event: '', notes: '', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
+  assert.deepEqual(res.billing[0], { name: 'A', task: '', event: '', notes: '', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started', rag: 'Green' });
   assert.equal(res.revenue[0].period, '2026-11');
   assert.equal(res.revenue[0].status, 'At risk');
   assert.equal(res.revenue[1].status, 'Recognized');
@@ -603,8 +603,11 @@ test('owner organization can be both the internal organization and the customer'
 test('customer view options default per customer and survive normalizing', () => {
   const s = C.normalizeSettings({ custView: { 'Acme': { invoicing: 1, delays: false, junk: true }, '': { runway: false } } });
   assert.deepEqual(Object.keys(s.custView), ['Acme']);
-  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false });
-  assert.deepEqual(C.custViewOf(s, 'Other'), C.CUST_VIEW_DEFAULT);
+  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false, off: [] });
+  assert.deepEqual(C.custViewOf(s, 'Other'), Object.assign({ off: [] }, C.CUST_VIEW_DEFAULT));
+  assert.deepEqual(C.custViewOf(C.normalizeSettings({ custView: { Acme: { off: [3, 'x', 3.5, 7] } } }), 'Acme').off, [3, 7]);
+  const pg = C.normalizePrograms([{ id: 2, name: ' Prog ', pids: [1, 1, '2', 'z'], health: 'Purple' }, { id: 2, name: '' }]);
+  assert.deepEqual(pg.map((g) => [g.id, g.name, g.pids, g.health]), [[2, 'Prog', [1, 2], 'Green'], [1, 'Program 1', [], 'Green']]);
   const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], contacts: [{ id: 2, pid: 1, name: 'A', report: 'bcc' }, { id: 3, pid: 1, name: 'B', report: 'CC' }] });
   assert.deepEqual(st.contacts.map((c) => c.report), ['Not included', 'CC']);
 });
@@ -665,4 +668,79 @@ test('deleted projects keep their ids reserved and expire after the retention da
   assert.equal(C.keptTrash(st.trash, '2027-01-05T00:00:00Z', 30).length, 0);
   const h = C.normalizeState({ projects: [{ id: 1, name: 'A' }], handover: [{ id: 2, pid: 1, status: 'Not applicable', links: 'https://x.sharepoint.com/a javascript:alert(1)' }] }).handover[0];
   assert.equal(h.status, 'Complete'); assert.match(h.notes, /Not applicable/); assert.equal(h.links, 'https://x.sharepoint.com/a');
+});
+
+test('Oracle billing event export: columns guessed, comment RAG, billed mark; Bill Hold Flag ignored', () => {
+  const headers = ['Project Number', 'Project Name', 'Task Number', 'Task Name', 'Trans ID', 'Event Num', 'Event Type', 'Date', 'Currency', 'Bill Amt', 'Revenue Amt', 'Description', 'Organization', 'Event Type (2)', 'Reference1', 'Bill Hold Flag', 'Billed', 'Revenue Hold', 'Bill', '[ ]'];
+  const cols = C.guessColumns('billing', headers);
+  assert.equal(cols.task, 'Task Number'); assert.equal(cols.event, 'Event Num'); assert.equal(cols.amount, 'Bill Amt');
+  assert.equal(cols.planned, 'Date'); assert.equal(cols.name, 'Description'); assert.equal(cols.notes, '[ ]');
+  assert.equal(cols.billed, 'Billed'); assert.ok(!Object.values(cols).includes('Bill Hold Flag'));
+  const row = (o) => Object.assign({ 'Task Number': 1, 'Event Num': 1, Date: '03/15/2027', 'Bill Amt': 500, Description: 'Sample', 'Bill Hold Flag': 'No', Billed: '', '[ ]': '' }, o);
+  const table = { headers, rows: [row({ 'Event Num': 1, Billed: '*', '[ ]': 'Type.Site, City.G.note' }), row({ 'Event Num': 2, 'Bill Hold Flag': 'Yes', '[ ]': '..R.waiting' }), row({ 'Event Num': 3, Billed: 'Yes', '[ ]': 'A - check' }), row({ 'Event Num': 4, '[ ]': 'General note' })] };
+  const a = C.applyColumns('billing', table, cols);
+  const b = C.parseFinancials({ billing: a.rows, revenue: null }).billing;
+  assert.deepEqual(b.map((x) => [x.status, x.rag, x.actual]), [['Invoiced', 'Green', '2027-03-15'], ['Not started', 'Red', ''], ['Not started', 'Amber', ''], ['Not started', 'Green', '']]);
+  assert.equal(C.ragFromComment(''), 'Green');
+  assert.equal(C.ragFromComment('Remote Services.Site.A.Negotiating'), 'Amber');
+  assert.equal(C.ragFromComment('Germany shipment'), 'Green');
+  assert.equal(C.ragFromComment('A delay in software'), 'Green');
+  assert.equal(C.ragFromComment('R: blocked'), 'Red');
+});
+
+test('finance revenue sheets: quarter and month columns, one row per project, summed', () => {
+  const st = { fyStart: 2, fyName: 'end' };
+  assert.deepEqual(C.periodOfHeader("Q4'26", st), { period: '2027-01', kind: 'q', from: '2026-11', to: '2027-01' });
+  assert.equal(C.periodOfHeader("Nov'26 Act'l", st).period, '2026-11');
+  assert.equal(C.periodOfHeader('Q1 FY27', st).from, '2026-02');
+  assert.equal(C.periodOfHeader('2030+', st), null);
+  const aoa = [['Project#', "Q3'26 Ending Backlog", "Nov'26 Act'l", "Q4'26", "Q1'27", '2030+'], ['P1', 9, 1, 3, 2, 7], ['P1', 9, 1, 3, '', 7], ['P2', 9, 9, 9, 9, 9]];
+  const r = C.readMapped(aoa, C.normalizeFinMap({ layout: 'periods', projCol: 'Project#', projVal: 'P1' }), { fy: st });
+  assert.deepEqual(r.revenue, [{ period: '2026-11', forecast: 2, actual: 2 }, { period: '2027-01', forecast: 6, actual: '' }, { period: '2027-04', forecast: 2, actual: '' }]);
+  assert.deepEqual(C.finReads(C.normalizeFinMap({ layout: 'periods' })), { billing: false, revenue: true });
+  const poc = { headers: ['Project #', "Q4'26 Budget Labor hours", "Nov'26", "Q4'26 Actual Revenue PO Currency", "Q4'26 Actual Revenue (USD)", "Q4'26 Forecasted Revenue (USD)", "Q4'26 ITD Actual Revenue PO Currency", "Q1'27"] };
+  assert.deepEqual(C.periodColumns(poc, st).filter((c) => c.role).map((c) => c.h + ':' + c.role), ["Q4'26 Actual Revenue (USD):a", "Q4'26 Forecasted Revenue (USD):f"]);
+});
+
+test('change log: changed fields, added and removed rows', () => {
+  const d = C.diffRows('revenue', [{ period: '2027-01', forecast: 5, actual: '' }, { period: '2027-02', forecast: 1 }], [{ period: '2027-01', forecast: 6, actual: '' }, { period: '2027-03', forecast: 2 }]);
+  assert.deepEqual(d.map((x) => [x.item, x.what, x.field, x.from, x.to]), [['2027-01', 'Changed', 'forecast', 5, 6], ['2027-03', 'Added', '', '', ''], ['2027-02', 'Removed', '', '', '']]);
+  assert.match(C.changeLogCsv([{ at: 'x', by: 'y', file: 'f', coll: 'Revenue', item: '=bad', what: 'Changed', field: 'forecast', from: 1, to: 2 }], 'P'), /'=bad/);
+});
+
+test('merging two saves: different fields both kept, same field clashes keep mine, new rows renumbered, logs joined', () => {
+  const base = C.normalizeState({ projects: [{ id: 1, name: 'P' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'New', owner: 'X', history: [{ at: '2026-01-01', what: 'c1' }] }], next: 3 });
+  const mine = JSON.parse(JSON.stringify(base)), theirs = JSON.parse(JSON.stringify(base));
+  mine.actions[0].status = 'Closed'; theirs.actions[0].owner = 'Y';
+  mine.actions[0].history.push({ at: '2026-01-03', what: 'mine' }); theirs.actions[0].history.push({ at: '2026-01-02', what: 'theirs' });
+  mine.actions.push({ id: 3, pid: 1, title: 'Mine new' }); theirs.actions.push({ id: 3, pid: 1, title: 'Their new' });
+  mine.projects[0].name = 'Mine name'; theirs.projects[0].name = 'Their name';
+  theirs.rev = 5;
+  const { state, clashes } = C.mergeStates(base, mine, theirs);
+  const a = state.actions.find((x) => x.id === 2);
+  assert.equal(a.status, 'Closed'); assert.equal(a.owner, 'Y');
+  assert.deepEqual(a.history.map((h) => h.what), ['c1', 'theirs', 'mine']);
+  assert.deepEqual(state.actions.map((x) => x.title).sort(), ['A', 'Mine new', 'Their new']);
+  assert.equal(new Set(state.actions.map((x) => x.id)).size, 3);
+  assert.equal(state.projects[0].name, 'Mine name');
+  assert.equal(clashes.length, 1); assert.equal(clashes[0].theirs, 'Their name');
+  assert.equal(C.atPath(state, clashes[0].path), 'Mine name');
+  C.atPath(state, clashes[0].path, 'Their name'); assert.equal(state.projects[0].name, 'Their name');
+  assert.equal(state.rev, 5);
+  // a row I deleted that they did not change stays deleted; one they deleted that I changed is kept and reported
+  const m2 = JSON.parse(JSON.stringify(base)), t2 = JSON.parse(JSON.stringify(base));
+  m2.actions = []; const r2 = C.mergeStates(base, m2, t2); assert.equal(r2.state.actions.length, 0);
+  const m3 = JSON.parse(JSON.stringify(base)), t3 = JSON.parse(JSON.stringify(base));
+  m3.actions[0].status = 'Closed'; t3.actions = []; const r3 = C.mergeStates(base, m3, t3);
+  assert.equal(r3.state.actions.length, 1); assert.equal(r3.clashes[0].deleted, 'theirs');
+});
+
+test('a conflicting copy adds only what the current file lacks', () => {
+  const cur = C.normalizeState({ projects: [{ id: 1, name: 'P' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'Closed', history: [{ at: '2026-01-02', what: 'x' }] }], next: 3 });
+  const copy = C.normalizeState({ projects: [{ id: 1, name: 'Old' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'New', history: [{ at: '2026-01-01', what: 'c' }] }, { id: 5, pid: 1, title: 'Only in copy' }], next: 6 });
+  const r = C.mergeCopy(cur, copy);
+  assert.equal(r.added, 1); assert.equal(r.joined, 1);
+  assert.equal(r.state.projects[0].name, 'P'); assert.equal(r.state.actions[0].status, 'Closed');
+  assert.deepEqual(r.state.actions[0].history.map((h) => h.what), ['c', 'x']);
+  assert.ok(r.state.next >= 6);
 });

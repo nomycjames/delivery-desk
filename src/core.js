@@ -316,8 +316,22 @@
     status: ['status', 'state'],
     owner: ['owner', 'billingowner'],
     ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
-    notes: ['comments', 'comment', 'notes', 'remarks'],
+    notes: ['comments', 'comment', 'notes', 'remarks', 'note', 'billingcomments'],
+    // Oracle Projects billing event exports: Billed holds * once the event has been billed; anything else is not billed yet.
+    billed: ['billed', 'billedflag'],
   };
+  /**
+   * Green, Amber or Red from a billing comment. Oracle event comments read like "Software.Site, City.G.note" or
+   * "..R.note": the G, A or R is the dot-separated part that is a single letter, or the comment's first letter
+   * when it is followed by a separator ("A - waiting on PO"). No letter means Green.
+   */
+  function ragFromComment(v) {
+    const s = String(v == null ? '' : v).trim();
+    const m = /^([GAR])\s*(?:[.:;,\-]|$)/i.exec(s); // "A - waiting", not "A delay"
+    const seg = m ? m[1] : (s.split('.').map((x) => x.trim()).find((x) => /^[GAR]$/i.test(x)) || '');
+    return { G: 'Green', A: 'Amber', R: 'Red' }[seg.toUpperCase()] || 'Green';
+  }
+  const isBilledMark = (v) => String(v == null ? '' : v).trim() === '*';
   /** A billing line's name: its milestone name, or built from its Oracle task and event numbers. */
   function billingName(o) {
     const n = String(o.name == null ? '' : o.name).trim();
@@ -555,9 +569,71 @@
   /** A saved column mapping, kept to plain short strings; null when there is none. */
   function normalizeFinMap(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const m = { headerRow: Math.max(0, Math.min(200, parseInt(raw.headerRow, 10) || 0)), layout: raw.layout === 'columns' ? 'columns' : 'rows' };
+    const m = { headerRow: Math.max(0, Math.min(200, parseInt(raw.headerRow, 10) || 0)), layout: ['columns', 'periods'].includes(raw.layout) ? raw.layout : 'rows' };
     for (const k of FINMAP_KEYS) m[k] = String(raw[k] == null ? '' : raw[k]).slice(0, 200);
+    // Periods across the columns: which column is a forecast ('f'), an actual ('a') or not read (''). null = the suggested choice.
+    m.qCols = null;
+    if (raw.qCols && typeof raw.qCols === 'object') {
+      m.qCols = {};
+      for (const [h, v] of Object.entries(raw.qCols).slice(0, 400)) if (!UNSAFE_KEYS.has(h) && h.length <= 200) m.qCols[h] = v === 'f' || v === 'a' ? v : '';
+    }
     return m;
+  }
+  /** Whether a mapping reads billing and/or revenue. */
+  function finReads(map) {
+    if (!map) return { billing: true, revenue: true };
+    return {
+      billing: map.layout === 'periods' ? false : map.layout === 'columns' ? !!(map.labelCol && map.billLabel) : !!(map.billF || map.billA),
+      revenue: map.layout === 'periods' ? true : map.layout === 'columns' ? !map.labelCol || !!map.revLabel : !!(map.revF || map.revA),
+    };
+  }
+
+  /**
+   * The period a column header names: a month ("Nov'26", "Nov'26 Act'l", "Dec 2026") or a quarter ("Q4'26",
+   * "Q4'26 Forecasted Revenue (USD)", "Q1 FY27"). A quarter written Qn'YY is read the way finance sheets write it:
+   * YY is the calendar year the quarter starts in (with Q1 starting in February, Q4'26 is Nov 2026 to Jan 2027).
+   * "Qn FYyy" follows the fiscal year naming in Settings. Quarter amounts belong to the quarter's last month.
+   * Returns {period: 'YYYY-MM', kind: 'm'|'q', from, to} or null.
+   */
+  function periodOfHeader(h, settings) {
+    const s = String(h == null ? '' : h).replace(/\s*\(\d+\)$/, '').toLowerCase();
+    const st = settings || DEFAULT_FY, start = st.fyStart >= 1 && st.fyStart <= 12 ? st.fyStart : DEFAULT_FY.fyStart;
+    let m = /\bq([1-4])\s*(?:['’`]\s*|\s+)?(fy\s*)?['’`]?\s*(\d{4}|\d{2})\b/.exec(s);
+    if (m) {
+      const q = +m[1], yy = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+      const mi = (start - 1) + (q - 1) * 3; // month index of the quarter's first month, counted from January of the fiscal start year
+      let first;
+      if (m[2]) {
+        // "Q1 FY27": the fiscal year's name follows Settings (named by the year it ends, unless set to the year it starts).
+        const fyStartYear = st.fyName === 'start' || start === 1 ? yy : yy - 1;
+        first = new Date(fyStartYear, mi, 1);
+      } else first = new Date(yy, mi % 12, 1); // "Q4'26": the quarter starts in 2026
+      const last = new Date(first.getFullYear(), first.getMonth() + 2, 1);
+      const per = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1);
+      return { period: per(last), kind: 'q', from: per(first), to: per(last) };
+    }
+    m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*['’`\-\/ ]?\s*(\d{4}|\d{2})\b/.exec(s);
+    if (m) { const per = (m[2].length === 2 ? '20' + m[2] : m[2]) + '-' + pad(MONTHS.indexOf(m[1]) + 1); return { period: per, kind: 'm', from: per, to: per }; }
+    return null;
+  }
+  /**
+   * Columns of a one-row-per-project sheet that hold amounts by period, with a suggested role: forecast ('f'),
+   * actual ('a', the header says actual) or not read (''). Hours, backlog, budget, percent, variance and
+   * inception-to-date columns are not read by default. When some period columns say Revenue, only those are read,
+   * in USD when both USD and PO currency columns exist.
+   */
+  function periodColumns(table, settings) {
+    const cols = table.headers.map((h) => ({ h, p: periodOfHeader(h, settings) })).filter((x) => x.p);
+    const skip = /hour|hrs|backlog|budget|%|variance|\bitd\b|poc|qty|quantity|count/i;
+    const hasRev = cols.some((x) => /revenue|\brev\b/i.test(x.h) && !skip.test(x.h.replace(/poc/ig, '')));
+    const hasUsd = cols.some((x) => /revenue/i.test(x.h) && /usd/i.test(x.h));
+    return cols.map(({ h, p }) => {
+      let role = /\bact|actual/i.test(h) ? 'a' : 'f';
+      if (skip.test(h)) role = '';
+      if (hasRev && !/revenue|\brev\b/i.test(h)) role = '';
+      if (hasUsd && /po\s*currency/i.test(h)) role = '';
+      return Object.assign({ h, role }, p);
+    });
   }
   /**
    * Read billing and revenue for one project through a mapping:
@@ -579,7 +655,15 @@
       if (a != null) x.a = (x.a || 0) + a;
       m.set(key, x);
     };
-    if (map.layout === 'columns') {
+    if (map.layout === 'periods') {
+      const cols = periodColumns(t, opts.fy).map((c) => Object.assign(c, { role: map.qCols && hasOwn(map.qCols, c.h) ? map.qCols[c.h] : c.role })).filter((c) => c.role);
+      if (!cols.length) throw new Error('Choose at least one column to read as a forecast or an actual');
+      for (const r of mine) for (const c of cols) {
+        const v = num(r[c.h]);
+        if (v == null) continue;
+        addTo(rev, c.period, c.period, '', c.role === 'f' ? v : null, c.role === 'a' ? v : null);
+      }
+    } else if (map.layout === 'columns') {
       const months = monthColumns(t, opts);
       if (!months.length) throw new Error('No month columns were found in the header row');
       for (const r of mine) {
@@ -630,12 +714,15 @@
         .filter((o) => billingName(o))
         .map((o) => {
           const planned = toISODate(o.planned, dateOpts);
-          const actual = toISODate(o.actual, dateOpts);
+          const billed = isBilledMark(o.billed);
+          // A billed event counts as invoiced on its event date when the sheet has no invoice date.
+          const actual = toISODate(o.actual, dateOpts) || (billed && isBlank(o.status) ? planned : '');
           return {
             name: billingName(o),
             task: String(o.task == null ? '' : o.task).trim(),
             event: String(o.event == null ? '' : o.event).trim(),
             notes: String(o.notes == null ? '' : o.notes).trim(),
+            rag: ragFromComment(o.notes),
             amount: parseNumber(o.amount),
             planned,
             forecast: toISODate(o.forecast, dateOpts) || planned,
@@ -766,6 +853,7 @@
       { k: 'planned', l: 'Date', t: 'date' }, { k: 'amount', l: 'Bill Amt', t: 'num' }, { k: 'notes', l: 'Comments' },
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
+      { k: 'billed', l: 'Billed flag', tpl: false },
     ],
     // A project plan (Microsoft Project export or the plan template). Labels are what parsePlan reads.
     milestones: [
@@ -799,6 +887,8 @@
       const names = [norm(f.l)].concat(aliases[f.k] || []).filter((n) => n.length >= 5);
       for (const n of names) if (take(f.k, hs.find((h) => !used.has(h) && norm(h).includes(n)))) break;
     }
+    // Oracle billing exports title the comments column with symbols only, such as "[ ]": use the last such column.
+    if (coll === 'billing' && !out.notes) take('notes', hs.filter((h) => !used.has(h) && h.trim() && !norm(h)).pop());
     return out;
   }
 
@@ -981,6 +1071,8 @@
   function mergeBilling(oldRows, newRows, fields) {
     const has = new Set(fields || []);
     if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
+    if (has.has('billed')) { has.add('status'); has.add('actual'); } // and from the Billed flag
+    if (has.has('notes')) has.add('rag'); // RAG comes from the comment
     if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
     const match = billingMatcher(oldRows);
     return newRows.map((r) => {
@@ -1120,10 +1212,25 @@
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null, programs: [] });
   /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
   const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
-  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
+  /** Programs: named groups of projects with their own health (updated with a comment, like a project's). */
+  function normalizePrograms(v) {
+    const t = (x, n) => String(x == null ? '' : x).trim().slice(0, n);
+    const seen = new Set();
+    return (Array.isArray(v) ? v : []).filter((g) => g && typeof g === 'object').slice(0, 200).map((g) => {
+      let id = parseInt(g.id, 10); if (!(id > 0) || seen.has(id)) { id = 1; while (seen.has(id)) id++; } seen.add(id);
+      return {
+        id, name: t(g.name, 120) || 'Program ' + id, owner: t(g.owner, 120), notes: t(g.notes, 2000),
+        pids: [...new Set((Array.isArray(g.pids) ? g.pids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 500),
+        health: OPTIONS.health.includes(g.health) ? g.health : 'Green',
+        healthLog: (Array.isArray(g.healthLog) ? g.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string').slice(-300)
+          .map((h) => ({ at: h.at, health: OPTIONS.health.includes(h.health) ? h.health : 'Green', from: t(h.from, 10), note: t(h.note, 2000), by: t(h.by, 120) })),
+      };
+    });
+  }
+  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
@@ -1163,8 +1270,11 @@
           if (!name || !o || typeof o !== 'object') continue;
           s.custView[name] = {};
           for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+          // Projects left out of this customer's view (all of the customer's projects show by default).
+          s.custView[name].off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
         }
       }
+      s.programs = normalizePrograms(raw.programs);
       s.remRules = normalizeRules(raw.remRules);
       const td = parseInt(raw.trashDays, 10);
       if (td >= 1 && td <= 3650) s.trashDays = td;
@@ -1176,6 +1286,8 @@
       const fs = parseInt(raw.fyStart, 10);
       if (fs >= 1 && fs <= 12) s.fyStart = fs;
       if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
+      // The default finance workbook: a path in the shared folder (rel), a file outside it (local, chosen once per laptop), or a link (path).
+      if (raw.finSrc && typeof raw.finSrc === 'object') s.finSrc = { rel: t(raw.finSrc.rel, 400), file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: t(raw.finSrc.path, 1000) };
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1243,6 +1355,8 @@
       for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
       p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
+      p.srcDefault = !!p.srcDefault;
+      p.chgLog = normalizeChangeLog(p.chgLog);
       p.layouts = normalizeLayouts(p.layouts);
       // Project plan import choices, kept so an updated plan re-syncs the same way.
       if (p.planOpts && typeof p.planOpts === 'object') {
@@ -1276,6 +1390,7 @@
     }
     for (const k of ['actions', 'risks']) for (const r of s[k]) { if (r.closed == null || (r.closed && !isDate(r.closed))) r.closed = ''; if (r.created == null) r.created = ''; }
     for (const k of ['actions', 'risks', 'billing']) for (const r of s[k]) if ('xc' in r) { const x = normalizeExtras(r.xc); if (x) r.xc = x; else delete r.xc; }
+    for (const b of s.billing) if (!OPTIONS.health.includes(b.rag)) b.rag = 'Green';
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (h.completed == null) h.completed = '';
@@ -1341,6 +1456,45 @@
   }
 
   /** Audit entries as CSV, with formula-looking cells defused for Excel. */
+  /**
+   * What an import or refresh changed in a project's billing or revenue rows: one entry per changed field, plus
+   * added and removed rows. Billing rows match by task and event number (else name and position), revenue by month.
+   */
+  const CHANGE_FIELDS = { billing: ['name', 'amount', 'planned', 'forecast', 'actual', 'status', 'rag', 'notes'], revenue: ['planned', 'forecast', 'actual', 'status'] };
+  function diffRows(coll, oldRows, newRows) {
+    const fields = CHANGE_FIELDS[coll] || [], out = [];
+    const label = (r) => (coll === 'revenue' ? String(r.period || '') : String(r.name || billingName(r) || ''));
+    const num = (v) => v !== '' && v != null && !isNaN(v);
+    const same = (a, b) => String(a == null ? '' : a) === String(b == null ? '' : b) || (num(a) && num(b) && Number(a) === Number(b));
+    let match;
+    if (coll === 'revenue') { const by = new Map(oldRows.map((r) => [r.period, r])); match = (r) => by.get(r.period); } else match = billingMatcher(oldRows);
+    const used = new Set();
+    for (const r of newRows) {
+      const o = match(r);
+      if (!o) { out.push({ item: label(r), field: '', from: '', to: '', what: 'Added' }); continue; }
+      used.add(o);
+      for (const f of fields) if (f in r && !same(o[f], r[f])) out.push({ item: label(r), field: f, from: o[f] == null ? '' : o[f], to: r[f], what: 'Changed' });
+    }
+    for (const o of oldRows) if (!used.has(o)) out.push({ item: label(o), field: '', from: '', to: '', what: 'Removed' });
+    return out;
+  }
+  /** The change log as CSV (formula-safe), newest first. */
+  function changeLogCsv(entries, projectName) {
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[\t\r\n ]*[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = [['When (UTC)', 'By', 'Project', 'Source file', 'Area', 'Item', 'Change', 'Field', 'Old value', 'New value']]
+      .concat(entries.slice().reverse().map((e) => [e.at, e.by, projectName || '', e.file, e.coll, e.item, e.what, e.field, e.from, e.to]));
+    return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  }
+  /** A project's change log: plain entries, newest last, at most 3000. */
+  function normalizeChangeLog(v) {
+    const t = (x, n) => String(x == null ? '' : x).slice(0, n);
+    return (Array.isArray(v) ? v : []).filter((e) => e && typeof e === 'object').slice(-3000)
+      .map((e) => ({ at: t(e.at, 40), by: t(e.by, 120), file: t(e.file, 200), coll: t(e.coll, 20), item: t(e.item, 300), what: t(e.what, 20), field: t(e.field, 40), from: t(e.from, 500), to: t(e.to, 500) }));
+  }
   function auditCsv(entries) {
     const cell = (v) => {
       let s = String(v == null ? '' : v);
@@ -1367,6 +1521,147 @@
   }
   /** Deleted projects still inside the retention period (days) at `nowIso`. */
   const keptTrash = (trash, nowIso, days) => (trash || []).filter((t) => (Date.parse(nowIso) - Date.parse(t.at)) / 86400000 < days);
+
+/* ---------- merging two people's saves ----------
+   * Three-way merge of the shared data file: base is the version this browser last read or wrote, mine is this
+   * browser's copy, theirs is the file as someone else saved it since. A field changed on one side only takes that
+   * side; a field both changed differently keeps mine (the newer save) and is reported as a clash, with their value,
+   * so the person can switch to it. Rows are matched by id (accounts by email); new rows from both sides are kept,
+   * renumbered when both picked the same id. Comments and history entries from both sides are kept.
+   */
+  const jeq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  function mergeValue(base, mine, theirs, path, clashes) {
+    if (jeq(mine, theirs)) return mine;
+    if (jeq(mine, base)) return theirs;
+    if (jeq(theirs, base)) return mine;
+    if (isObj(mine) && isObj(theirs)) {
+      const b = isObj(base) ? base : {}, out = {};
+      for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+        if (UNSAFE_KEYS.has(k)) continue;
+        const inM = hasOwn(mine, k), inT = hasOwn(theirs, k), inB = hasOwn(b, k);
+        if (inM && inT) out[k] = mergeValue(b[k], mine[k], theirs[k], path.concat(k), clashes);
+        else if (inM) { if (!inB || !jeq(b[k], mine[k])) out[k] = mine[k]; } // they removed a key I did not change: drop it
+        else if (!inB || !jeq(b[k], theirs[k])) out[k] = theirs[k];
+      }
+      return out;
+    }
+    if (Array.isArray(mine) && Array.isArray(theirs)) {
+      const all = mine.concat(theirs, Array.isArray(base) ? base : []);
+      const objs = all.length && all.every(isObj);
+      if (objs && all.every((x) => x.id != null)) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => String(x.id));
+      if (objs && all.every((x) => typeof x.email === 'string')) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => x.at != null)) {
+        // Logs (history, comments, health updates): everything from both sides, in time order, without repeats.
+        const seen = new Set(), out = [];
+        const gone = new Set((Array.isArray(base) ? base : []).map((x) => JSON.stringify(x)).filter((k) => !mine.some((x) => JSON.stringify(x) === k) || !theirs.some((x) => JSON.stringify(x) === k)));
+        for (const x of theirs.concat(mine)) { const k = JSON.stringify(x); if (!seen.has(k) && !gone.has(k)) { seen.add(k); out.push(x); } }
+        return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      }
+      if (all.every((x) => typeof x !== 'object')) {
+        // Plain lists (groups, project ids): keep additions from both sides, drop what either side removed.
+        const b = new Set(Array.isArray(base) ? base : []), out = [];
+        for (const x of mine.concat(theirs)) if (!out.includes(x) && !(b.has(x) && (!mine.includes(x) || !theirs.includes(x)))) out.push(x);
+        return out;
+      }
+    }
+    clashes.push({ path, mine, theirs });
+    return mine;
+  }
+  function mergeRows(base, mine, theirs, path, clashes, key) {
+    const B = new Map(base.map((x) => [key(x), x])), M = new Map(mine.map((x) => [key(x), x])), T = new Map(theirs.map((x) => [key(x), x]));
+    const out = [];
+    const order = [...theirs.map(key), ...mine.map(key).filter((k) => !T.has(k))];
+    for (const k of order) {
+      const b = B.get(k), m = M.get(k), t = T.get(k);
+      if (m && t) out.push(mergeValue(b, m, t, path.concat({ key: k }), clashes));
+      else if (t) { if (!b) out.push(t); else if (!jeq(b, t)) { out.push(t); clashes.push({ path: path.concat({ key: k }), mine: null, theirs: t, deleted: 'mine' }); } } // I deleted it; they changed it: keep theirs
+      else if (m) { if (!b) out.push(m); else if (!jeq(b, m)) { out.push(m); clashes.push({ path: path.concat({ key: k }), mine: m, theirs: null, deleted: 'theirs' }); } }
+    }
+    return out;
+  }
+  const MERGE_LISTS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
+  function mergeStates(base, mine, theirs) {
+    base = base || blankState(); mine = JSON.parse(JSON.stringify(mine)); theirs = theirs || blankState();
+    const clashes = [];
+    // New rows on both sides with the same id: renumber mine (and, for new projects, the rows that point to them).
+    let next = Math.max(Number(mine.next) || 1, Number(theirs.next) || 1);
+    for (const k of MERGE_LISTS) for (const r of [...(mine[k] || []), ...(theirs[k] || [])]) if (Number(r.id) >= next) next = Number(r.id) + 1;
+    const remapP = new Map();
+    for (const k of MERGE_LISTS) {
+      const inB = new Set((base[k] || []).map((r) => r.id)), inT = new Map((theirs[k] || []).map((r) => [r.id, r]));
+      for (const r of mine[k] || []) {
+        if (inB.has(r.id) || !inT.has(r.id) || jeq(inT.get(r.id), r)) continue;
+        const nid = next++;
+        if (k === 'projects') remapP.set(r.id, nid);
+        r.id = nid;
+      }
+    }
+    if (remapP.size) for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+    const out = {};
+    for (const k of MERGE_LISTS) out[k] = mergeRows(base[k] || [], mine[k] || [], theirs[k] || [], [k], clashes, (x) => String(x.id));
+    out.users = mergeRows(base.users || [], mine.users || [], theirs.users || [], ['users'], clashes, (x) => String(x.email || '').toLowerCase());
+    out.trash = mergeRows(base.trash || [], mine.trash || [], theirs.trash || [], ['trash'], clashes, (x) => String((x.project && x.project.id) || x.id || JSON.stringify(x).slice(0, 80)));
+    out.settings = mergeValue(base.settings || {}, mine.settings || {}, theirs.settings || {}, ['settings'], clashes);
+    out.wsId = theirs.wsId || mine.wsId;
+    out.rev = Number(theirs.rev) || 0;
+    out.next = next;
+    return { state: normalizeState(out), clashes };
+  }
+/**
+   * Bring in a conflicting copy (for example the one OneDrive keeps when two laptops saved at once). Its values are
+   * older than the current file, so only what the current file lacks is taken: rows it does not have (for projects
+   * that still exist) and comments or history entries missing from rows it does have.
+   */
+  function mergeCopy(current, copy) {
+    const out = JSON.parse(JSON.stringify(current));
+    let added = 0, joined = 0;
+    const trashIds = new Set((out.trash || []).map((t) => t.project && t.project.id));
+    const pids = new Set(out.projects.map((p) => p.id));
+    const allIds = new Set(MERGE_LISTS.flatMap((k) => out[k].map((r) => r.id)));
+    const logs = (a, b) => {
+      let n = 0;
+      for (const k of Object.keys(b)) {
+        if (!Array.isArray(b[k]) || !b[k].length || !b[k].every((x) => isObj(x) && x.at != null)) continue;
+        const have = new Set((Array.isArray(a[k]) ? a[k] : []).map((x) => JSON.stringify(x)));
+        const extra = b[k].filter((x) => !have.has(JSON.stringify(x)));
+        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort((x, y) => String(x.at).localeCompare(String(y.at))); n += extra.length; }
+      }
+      return n;
+    };
+    for (const k of MERGE_LISTS) {
+      const by = new Map(out[k].map((r) => [r.id, r]));
+      for (const r of (copy && copy[k]) || []) {
+        const mine = by.get(r.id);
+        if (mine) { joined += logs(mine, r); continue; }
+        if (k === 'projects' ? trashIds.has(r.id) : !pids.has(r.pid)) continue;
+        if (allIds.has(r.id)) continue; // the id now belongs to something else
+        out[k].push(r); allIds.add(r.id); added++;
+        if (k === 'projects') pids.add(r.id);
+      }
+    }
+    out.next = Math.max(Number(out.next) || 1, Number(copy && copy.next) || 1);
+    return { state: normalizeState(out), added, joined };
+  }
+  /** Read or replace the value at a merge clash path (keys and {key: id} row steps). */
+  function atPath(state, path, value) {
+    let cur = state;
+    for (let i = 0; i < path.length; i++) {
+      const step = path[i], last = i === path.length - 1;
+      if (isObj(step)) {
+        if (!Array.isArray(cur)) return undefined;
+        const idx = cur.findIndex((x) => String(x.id != null ? x.id : String(x.email || '').toLowerCase()) === step.key);
+        if (idx < 0) return undefined;
+        if (last && arguments.length > 2) { if (value == null) cur.splice(idx, 1); else cur[idx] = value; return value; }
+        cur = cur[idx];
+      } else {
+        if (!cur || typeof cur !== 'object' || UNSAFE_KEYS.has(step)) return undefined;
+        if (last && arguments.length > 2) { cur[step] = value; return value; }
+        cur = cur[step];
+      }
+    }
+    return cur;
+  }
 
   function normalizeState(raw) {
     const s = blankState();
@@ -1404,12 +1699,12 @@
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
-    IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
+    ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizePrograms, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv, mergeStates, mergeCopy, atPath, diffRows, changeLogCsv, normalizeChangeLog,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
-    monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
+    monthOf, normalizeFinMap, finReads, periodOfHeader, periodColumns, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
     emailList, ownerList, billingName, billingKey, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });

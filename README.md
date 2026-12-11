@@ -13,7 +13,17 @@ Firefox and Safari can't open local folders, so they run in sample mode only.
 
 ### When two people save at once
 
-The data file carries a revision number. If someone else saved after you last loaded it, **the first save wins**. Your copy reloads with their changes, and you're asked to redo your last edit. Edits are written 0.4 seconds after you make them, and the browser warns you if you try to close the tab before that write finishes.
+The data file carries a revision number. If someone else saved after you last loaded it, the tool **merges both sets of changes field by field** before writing, using the version you last loaded to see who changed what:
+
+- Different fields, different rows or new rows from both people: everything is kept.
+- Comments, health updates and history entries from both people are all kept, in time order.
+- The same field changed by both people: your change (the latest) is kept, and a bar at the top lists each one with your value and theirs. **Use their value** switches that field; **Keep mine for all** closes the bar.
+- A row one person deleted while the other changed it is kept, and the bar offers **Delete it**.
+- Two new rows that got the same number are renumbered, so neither is lost.
+
+**OneDrive conflict copies:** if two laptops saved before OneDrive synced, OneDrive keeps a second file such as `delivery-desk-data-LAPTOP-12.json`. The tool notices it within 20 seconds and offers **Merge it in** (adds the items, comments and history entries the main file lacks; values in the main file are not changed) or **Ignore**. The copy is left in the folder; delete it in File Explorer once merged.
+
+Edits are written 0.4 seconds after you make them, and the browser warns you if you try to close the tab before that write finishes.
 
 ## Billing and revenue from Excel
 
@@ -60,6 +70,39 @@ Customer view never shows your extra columns or title rows: an export in your fo
 **Download template** (next to each import) gives a ready-to-fill workbook with the standard headers, a Subtasks sheet for action items and risks, and an *Allowed values* sheet listing each list column's values, including the project's organizations and responsible groups. Once a project keeps its own format, **Template in my format** gives an empty copy of your layout, and **Standard template** the standard one.
 
 Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes. To import subtasks too, add a second sheet named **Subtasks** with the columns Action (or Risk), Subtask, Owner, Due date, Status and Customer view: each row is added under the item with that title, from the same file or already on the project. Rows naming an item that doesn't exist are skipped and counted in the message.
+
+### Finance revenue workbook (many projects, months or quarters across the columns)
+
+For a finance team's revenue file (one or more rows per project, with columns such as `Nov'26 Act'l`, `Q4'26`, `Q1'27`… or, on a POC sheet, `Q4'26 Actual Revenue (USD)` and `Q4'26 Forecasted Revenue (USD)`), choose **One row per project, months or quarters across the columns** in the column window (it is picked automatically when the sheet has quarter columns):
+
+- Pick the project column; the project's Oracle number is suggested. Several rows for the same project are added up.
+- Each month or quarter column is read as **Forecast**, **Actual** or **Don't read**. A header with "Act" is an actual. Hours, backlog, budget, POC %, variance and inception-to-date columns are not read by default; when some columns say Revenue, only those are read (USD over PO currency).
+- `Q4'26` means the quarter that starts in 2026, using the fiscal quarters in Settings (by default Nov 2026–Jan 2027, which Delivery Desk calls Q4 FY27). A quarter's amount goes on its last month. Columns without a single period (`2030+`, `Unforecasted`) are not read.
+- This layout reads revenue only, so billing stays editable and can still be uploaded from the Oracle export.
+
+**Upload or link:** on the Financials tab, **Upload a file** reads a downloaded copy once. **Choose Excel file** links the file in the synced folder; it is re-read whenever it changes, and **Refresh now** reads it on demand.
+
+**Default finance workbook:** the first workbook a project links becomes the default (Settings → Finance workbook). Other projects then offer **Use the finance workbook**. In Settings, **Change file location** moves every project that uses it to the new file and reads it; **Refresh all projects now** reads it again for all of them; **Upload a copy for all projects** reads a downloaded copy for every project whose columns are mapped. In sample mode the default is a saved link, and uploading the file refreshes all projects.
+
+**Change log:** whenever an upload or refresh changes existing billing or revenue values, each change is kept with the time, who, the file, the old value and the new value. **Download the change log** on the Financials tab saves it as a CSV file.
+
+### Oracle billing event export (.xls)
+
+**Upload from Excel** on the Financials tab reads the Oracle Projects billing event export as it comes (`.xls`, including the web-page and tab-separated files Oracle saves with an `.xls` name), with no editing:
+
+- Task Number, Event Num, Date (planned and forecast date), Bill Amt and Description (milestone name) are picked automatically; rows are matched to existing ones by task and event number.
+- The comments column (titled with symbols only, such as `[ ]`) becomes Comments. A **G**, **A** or **R** in it, either as its own dot-separated part (`Software.Site, City.R.note`, `..G.note`) or as the first letter followed by a separator (`A - note`), sets the row's **RAG** to Green, Amber or Red; no letter means Green. RAG is internal and never shows in customer view.
+- **Billed** = `*` marks the event Invoiced on its event date; anything else in Billed means not billed yet. Bill Hold Flag is not used.
+- Other columns (Revenue Amt, Organization, References…) are kept only when you choose "Keep my sheet's headers and layout".
+
+## Programs
+
+**Programs** (sidebar) group several projects. **+ New program** creates one; name it, then tick its projects under **Choose projects** (a project can be in several programs). A program has its own health, changed only with a comment and kept in its history, like a project's. Its page shows the four headline figures and the at-a-glance pies for its projects, and the project list. **Program status** opens the Summary for the program: program health and latest comment, a roll-up line (projects by health, billing slipped and overdue, overdue action items, high risks, late milestones), then each project's sections, ready to copy into an email or print. The Summary's project picker also lists programs.
+
+## Pies, lists and widgets
+
+- Summaries show as **pie charts** by default: the portfolio's and each program's **At a glance** (project health, open action items by status, billing by status by amount), the **Open items** breakdown on a project (by priority, severity and owner; select a slice's name to filter the register), the delay root causes, and the customer home. **Pie | List** next to each switches every chart at once; the choice is remembered in this browser.
+- **List | Widgets** on the Portfolio, Programs and the customer home shows one card per project or program with a quick summary; select a card to open it. The project page has its own Tabs | Widgets switch.
 
 ## Projects, people and health
 
@@ -125,6 +168,8 @@ When an open billing milestone is due within the reminder window (7 days by defa
 The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. Each item has an owner, a due date, a status (Not started, In progress, Complete), a **Date closed** (filled in with today when set to Complete, and editable), comments, and **links to artifacts** (https links, one per line, such as the SOW in SharePoint). The tab header shows the handover status as a whole: Not started, In progress, or Complete once every item is complete. Older Done items become Complete; Not applicable becomes Complete with a note. The checklist can be exported to Excel.
 
 ## Customer view
+
+The customer home shows all of that customer's projects together, as widgets (or a list) with an open-actions pie. Untick a project under **Projects in the view** on the customer's card (or on the customer home) to leave it out; at least one stays. The choice is saved per customer.
 
 For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**, with only their shared subtasks. Financials (unless Invoicing details is on), health, internal IDs, revenue and billing amounts on delays, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
 
@@ -233,7 +278,7 @@ The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`
 
 - Reminder emails are previewed in the app but sent by a Power Automate flow that reads `delivery-desk-data.json`. Its action filter must use the statuses New and Work in progress.
 - Exports reach SharePoint through OneDrive sync, not a direct upload.
-- Edits are not merged: when two people save at the same moment, the second person redoes their edit.
+- When two people change the same field at the same moment, the latest change is kept and the other person's value is offered in a bar; it is not a live co-editing session.
 - Copilot is not used. Copilot in Excel can help tidy a sheet, but it cannot be called from this page, and the column mapping and plan import already read the files locally without sending them anywhere.
 
 SheetJS Community Edition is used under the Apache 2.0 licence.
