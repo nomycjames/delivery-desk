@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-9RvQbYtvom1JislQdTVT977Q6VBFqbC3FcoFUtB5r64=' 'sha256-K5mnJUEXJ9gw1TnXyZgT0KzJyZljGYqkWZ+qJjp/88k='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-BwfR8M7eQlf0wr9s9kdUrt81Ft0pOMz+NzRKNUjmFqI=' 'sha256-Rjr/evAssGVwbSft9cK5o1fZ9xwPKqyQCq0TnTQGG7s='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Delivery Desk</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b6d96'/%3E%3Cpath d='M8 9h7a6 6 0 0 1 0 12H8zm4 3.2v5.6h3a2.8 2.8 0 0 0 0-5.6z' fill='%23fff'/%3E%3Ccircle cx='23.5' cy='21.5' r='2.5' fill='%2386efac'/%3E%3C/svg%3E">
 <style>
@@ -748,7 +748,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     share: ['Internal only', 'Shared with customer'],
     report: ['Not included', 'To', 'CC'],
     side: ['Internal', 'Customer'],
-    billingStatus: ['Not started', 'Ready to bill', 'On hold', 'Invoiced', 'Paid', 'At risk'],
+    billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
     revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
     milestoneStatus: ['Not started', 'In progress', 'Complete', 'Delayed'],
     riskArea: ['Revenue', 'Billing', 'Schedule', 'Scope', 'Quality', 'Resourcing'],
@@ -856,9 +856,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     owner: ['owner', 'billingowner'],
     ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
     notes: ['comments', 'comment', 'notes', 'remarks', 'note', 'billingcomments'],
-    // Oracle Projects billing event exports: Bill Hold Flag (Yes/No) and Billed (* when the event has been billed).
-    hold: ['billholdflag', 'billhold', 'billholdfl', 'onhold', 'hold'],
-    billed: ['billedflag', 'billed', 'invoicedflag'],
+    // Oracle Projects billing event exports: Billed holds * once the event has been billed; anything else is not billed yet.
+    billed: ['billed', 'billedflag'],
   };
   /**
    * Green, Amber or Red from a billing comment. Oracle event comments read like "Software.Site, City.G.note" or
@@ -871,8 +870,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const seg = m ? m[1] : (s.split('.').map((x) => x.trim()).find((x) => /^[GAR]$/i.test(x)) || '');
     return { G: 'Green', A: 'Amber', R: 'Red' }[seg.toUpperCase()] || 'Green';
   }
-  /** A Yes-style flag cell: Yes, Y, *, X, True, 1 or a tick. */
-  const flagOn = (v) => /^(y|yes|\*|x|true|1|✓|✔)$/i.test(String(v == null ? '' : v).trim());
+  const isBilledMark = (v) => String(v == null ? '' : v).trim() === '*';
   /** A billing line's name: its milestone name, or built from its Oracle task and event numbers. */
   function billingName(o) {
     const n = String(o.name == null ? '' : o.name).trim();
@@ -1185,7 +1183,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         .filter((o) => billingName(o))
         .map((o) => {
           const planned = toISODate(o.planned, dateOpts);
-          const billed = flagOn(o.billed), hold = flagOn(o.hold);
+          const billed = isBilledMark(o.billed);
           // A billed event counts as invoiced on its event date when the sheet has no invoice date.
           const actual = toISODate(o.actual, dateOpts) || (billed && isBlank(o.status) ? planned : '');
           return {
@@ -1200,7 +1198,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
             actual,
             owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
             ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
-            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : hold ? 'On hold' : 'Not started',
+            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
           };
         });
       result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
@@ -1324,7 +1322,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       { k: 'planned', l: 'Date', t: 'date' }, { k: 'amount', l: 'Bill Amt', t: 'num' }, { k: 'notes', l: 'Comments' },
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
-      { k: 'hold', l: 'Bill hold flag', tpl: false }, { k: 'billed', l: 'Billed flag', tpl: false },
+      { k: 'billed', l: 'Billed flag', tpl: false },
     ],
     // A project plan (Microsoft Project export or the plan template). Labels are what parsePlan reads.
     milestones: [
@@ -1543,7 +1541,6 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const has = new Set(fields || []);
     if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
     if (has.has('billed')) { has.add('status'); has.add('actual'); } // and from the Billed flag
-    if (has.has('hold')) has.add('status'); // and from the Bill Hold Flag
     if (has.has('notes')) has.add('rag'); // RAG comes from the comment
     if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
     const match = billingMatcher(oldRows);
@@ -2307,7 +2304,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
   /** Quick choices for status filters. */
   const OPEN_SETS = { actions: O.actionStatus.filter((s) => C.isOpenAction({ status: s })), risks: ['Open', 'Mitigating'], milestones: ['Not started', 'In progress', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
   /** A drop-down of tick boxes, used by the column filters and the search page. */
   function msel(id, label, opts, picked, attrs, extra) {
     const on = opts.filter(([v]) => picked.includes(v));
@@ -2746,7 +2743,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const isClosedRow = (e, r) => !!(CLOSED[e] && CLOSED[e](r));
   /** Statuses a closed item can go back to, the first one suggested. */
   const REOPEN_TO = { actions: ['Work in progress', 'New', 'On hold'], risks: ['Open', 'Mitigating'], milestones: ['In progress', 'Not started', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
   const reopenDraft = {};   // 'coll|id' -> { status, note }
   const cmDraft = {};       // 'coll|id' -> comment typed but not added yet
   const addHist = (r, h) => { historyOf(r).push(Object.assign({ at: new Date().toISOString(), by: byName() }, h)); };

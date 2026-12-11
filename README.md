@@ -67,7 +67,7 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 
 - Task Number, Event Num, Date (planned and forecast date), Bill Amt and Description (milestone name) are picked automatically; rows are matched to existing ones by task and event number.
 - The comments column (titled with symbols only, such as `[ ]`) becomes Comments. A **G**, **A** or **R** in it, either as its own dot-separated part (`Software.Site, City.R.note`, `..G.note`) or as the first letter followed by a separator (`A - note`), sets the row's **RAG** to Green, Amber or Red; no letter means Green. RAG is internal and never shows in customer view.
-- **Billed** (`*`) marks the event Invoiced on its event date; **Bill Hold Flag** = Yes sets the status to **On hold**.
+- **Billed** = `*` marks the event Invoiced on its event date; anything else in Billed means not billed yet. Bill Hold Flag is not used.
 - Other columns (Revenue Amt, Organization, References…) are kept only when you choose "Keep my sheet's headers and layout".
 
 ## Projects, people and health

@@ -667,17 +667,17 @@ test('deleted projects keep their ids reserved and expire after the retention da
   assert.equal(h.status, 'Complete'); assert.match(h.notes, /Not applicable/); assert.equal(h.links, 'https://x.sharepoint.com/a');
 });
 
-test('Oracle billing event export: columns guessed, comment RAG, hold and billed flags', () => {
+test('Oracle billing event export: columns guessed, comment RAG, billed mark; Bill Hold Flag ignored', () => {
   const headers = ['Project Number', 'Project Name', 'Task Number', 'Task Name', 'Trans ID', 'Event Num', 'Event Type', 'Date', 'Currency', 'Bill Amt', 'Revenue Amt', 'Description', 'Organization', 'Event Type (2)', 'Reference1', 'Bill Hold Flag', 'Billed', 'Revenue Hold', 'Bill', '[ ]'];
   const cols = C.guessColumns('billing', headers);
   assert.equal(cols.task, 'Task Number'); assert.equal(cols.event, 'Event Num'); assert.equal(cols.amount, 'Bill Amt');
   assert.equal(cols.planned, 'Date'); assert.equal(cols.name, 'Description'); assert.equal(cols.notes, '[ ]');
-  assert.equal(cols.hold, 'Bill Hold Flag'); assert.equal(cols.billed, 'Billed');
+  assert.equal(cols.billed, 'Billed'); assert.ok(!Object.values(cols).includes('Bill Hold Flag'));
   const row = (o) => Object.assign({ 'Task Number': 1, 'Event Num': 1, Date: '03/15/2027', 'Bill Amt': 500, Description: 'Sample', 'Bill Hold Flag': 'No', Billed: '', '[ ]': '' }, o);
-  const table = { headers, rows: [row({ 'Event Num': 1, Billed: '*', '[ ]': 'Type.Site, City.G.note' }), row({ 'Event Num': 2, 'Bill Hold Flag': 'Yes', '[ ]': '..R.waiting' }), row({ 'Event Num': 3, '[ ]': 'A - check' }), row({ 'Event Num': 4, '[ ]': 'General note' })] };
+  const table = { headers, rows: [row({ 'Event Num': 1, Billed: '*', '[ ]': 'Type.Site, City.G.note' }), row({ 'Event Num': 2, 'Bill Hold Flag': 'Yes', '[ ]': '..R.waiting' }), row({ 'Event Num': 3, Billed: 'Yes', '[ ]': 'A - check' }), row({ 'Event Num': 4, '[ ]': 'General note' })] };
   const a = C.applyColumns('billing', table, cols);
   const b = C.parseFinancials({ billing: a.rows, revenue: null }).billing;
-  assert.deepEqual(b.map((x) => [x.status, x.rag, x.actual]), [['Invoiced', 'Green', '2027-03-15'], ['On hold', 'Red', ''], ['Not started', 'Amber', ''], ['Not started', 'Green', '']]);
+  assert.deepEqual(b.map((x) => [x.status, x.rag, x.actual]), [['Invoiced', 'Green', '2027-03-15'], ['Not started', 'Red', ''], ['Not started', 'Amber', ''], ['Not started', 'Green', '']]);
   assert.equal(C.ragFromComment(''), 'Green');
   assert.equal(C.ragFromComment('Remote Services.Site.A.Negotiating'), 'Amber');
   assert.equal(C.ragFromComment('Germany shipment'), 'Green');

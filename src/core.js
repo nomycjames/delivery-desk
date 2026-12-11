@@ -209,7 +209,7 @@
     share: ['Internal only', 'Shared with customer'],
     report: ['Not included', 'To', 'CC'],
     side: ['Internal', 'Customer'],
-    billingStatus: ['Not started', 'Ready to bill', 'On hold', 'Invoiced', 'Paid', 'At risk'],
+    billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
     revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
     milestoneStatus: ['Not started', 'In progress', 'Complete', 'Delayed'],
     riskArea: ['Revenue', 'Billing', 'Schedule', 'Scope', 'Quality', 'Resourcing'],
@@ -317,9 +317,8 @@
     owner: ['owner', 'billingowner'],
     ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
     notes: ['comments', 'comment', 'notes', 'remarks', 'note', 'billingcomments'],
-    // Oracle Projects billing event exports: Bill Hold Flag (Yes/No) and Billed (* when the event has been billed).
-    hold: ['billholdflag', 'billhold', 'billholdfl', 'onhold', 'hold'],
-    billed: ['billedflag', 'billed', 'invoicedflag'],
+    // Oracle Projects billing event exports: Billed holds * once the event has been billed; anything else is not billed yet.
+    billed: ['billed', 'billedflag'],
   };
   /**
    * Green, Amber or Red from a billing comment. Oracle event comments read like "Software.Site, City.G.note" or
@@ -332,8 +331,7 @@
     const seg = m ? m[1] : (s.split('.').map((x) => x.trim()).find((x) => /^[GAR]$/i.test(x)) || '');
     return { G: 'Green', A: 'Amber', R: 'Red' }[seg.toUpperCase()] || 'Green';
   }
-  /** A Yes-style flag cell: Yes, Y, *, X, True, 1 or a tick. */
-  const flagOn = (v) => /^(y|yes|\*|x|true|1|✓|✔)$/i.test(String(v == null ? '' : v).trim());
+  const isBilledMark = (v) => String(v == null ? '' : v).trim() === '*';
   /** A billing line's name: its milestone name, or built from its Oracle task and event numbers. */
   function billingName(o) {
     const n = String(o.name == null ? '' : o.name).trim();
@@ -646,7 +644,7 @@
         .filter((o) => billingName(o))
         .map((o) => {
           const planned = toISODate(o.planned, dateOpts);
-          const billed = flagOn(o.billed), hold = flagOn(o.hold);
+          const billed = isBilledMark(o.billed);
           // A billed event counts as invoiced on its event date when the sheet has no invoice date.
           const actual = toISODate(o.actual, dateOpts) || (billed && isBlank(o.status) ? planned : '');
           return {
@@ -661,7 +659,7 @@
             actual,
             owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
             ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
-            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : hold ? 'On hold' : 'Not started',
+            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
           };
         });
       result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
@@ -785,7 +783,7 @@
       { k: 'planned', l: 'Date', t: 'date' }, { k: 'amount', l: 'Bill Amt', t: 'num' }, { k: 'notes', l: 'Comments' },
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
-      { k: 'hold', l: 'Bill hold flag', tpl: false }, { k: 'billed', l: 'Billed flag', tpl: false },
+      { k: 'billed', l: 'Billed flag', tpl: false },
     ],
     // A project plan (Microsoft Project export or the plan template). Labels are what parsePlan reads.
     milestones: [
@@ -1004,7 +1002,6 @@
     const has = new Set(fields || []);
     if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
     if (has.has('billed')) { has.add('status'); has.add('actual'); } // and from the Billed flag
-    if (has.has('hold')) has.add('status'); // and from the Bill Hold Flag
     if (has.has('notes')) has.add('rag'); // RAG comes from the comment
     if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
     const match = billingMatcher(oldRows);

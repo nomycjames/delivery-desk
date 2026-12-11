@@ -324,7 +324,7 @@
   }
   /** Quick choices for status filters. */
   const OPEN_SETS = { actions: O.actionStatus.filter((s) => C.isOpenAction({ status: s })), risks: ['Open', 'Mitigating'], milestones: ['Not started', 'In progress', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
   /** A drop-down of tick boxes, used by the column filters and the search page. */
   function msel(id, label, opts, picked, attrs, extra) {
     const on = opts.filter(([v]) => picked.includes(v));
@@ -763,7 +763,7 @@
   const isClosedRow = (e, r) => !!(CLOSED[e] && CLOSED[e](r));
   /** Statuses a closed item can go back to, the first one suggested. */
   const REOPEN_TO = { actions: ['Work in progress', 'New', 'On hold'], risks: ['Open', 'Mitigating'], milestones: ['In progress', 'Not started', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
   const reopenDraft = {};   // 'coll|id' -> { status, note }
   const cmDraft = {};       // 'coll|id' -> comment typed but not added yet
   const addHist = (r, h) => { historyOf(r).push(Object.assign({ at: new Date().toISOString(), by: byName() }, h)); };
