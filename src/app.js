@@ -701,7 +701,8 @@
   const sysLabel = (pid, name) => { const ty = sysType(pid, name); return name ? name + (ty && ty !== name ? ` (${ty})` : '') : ''; };
   const systemOptions = (pid, cur) => { const l = sysNames(pid); if (cur && !l.includes(cur)) l.unshift(cur); return l.length ? l : ['']; };
   /** Components named in this project's upgrades and activities, offered while typing. */
-  const compList = (pid) => `<datalist id="complist">${[...new Set(S.upgrades.concat(S.activities).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
+  /* Component suggestions. In customer view only the shared activities on screen count: upgrades and internal activities stay off the shared screen. */
+  const compList = (pid) => `<datalist id="complist">${[...new Set((cust ? S.activities.filter((a) => visible('activities', a)) : S.upgrades.concat(S.activities)).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
   const hoOpen = (h) => h.status !== 'Complete';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
