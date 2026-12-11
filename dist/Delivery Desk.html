@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-BQepBQajV7wJwNHcnOM/U7yIvqf7kbydzGfck50VRlE=' 'sha256-XN0TZirndwxsdqssP8LfUfuVFmrYmPbISMYtA7epReY='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-QN0kzeYz2QYEdlM8PdmdTZMiZmLziEyfgbOU6DNgmDY=' 'sha256-dE2lfxZXyS6jbOC/ft6iptv3/M7mF1Phj3teVXediKE='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Delivery Desk</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b6d96'/%3E%3Cpath d='M8 9h7a6 6 0 0 1 0 12H8zm4 3.2v5.6h3a2.8 2.8 0 0 0 0-5.6z' fill='%23fff'/%3E%3Ccircle cx='23.5' cy='21.5' r='2.5' fill='%2386efac'/%3E%3C/svg%3E">
 <style>
@@ -146,10 +146,11 @@ main{margin:var(--tb) 0 0 var(--sw);padding:16px clamp(12px,2vw,26px) 48px;max-w
 .sgin{padding-left:18px}.sgrp .hits{padding:4px 0 8px 18px}.sgt{margin:4px 0 6px}
 .cvo{border:0;padding:0;margin:8px 0;display:flex;flex-wrap:wrap;gap:6px}.cvo legend{padding:0;margin-bottom:4px;width:100%}
 .crmprev{margin-top:12px;max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:10px;background:#fff;color:#111}
+.crmprev h2,.crmprev h3,.crmprev p,.crmprev th,.crmprev td{color:#111;background:transparent!important}
 .custhid{margin:0 0 10px}.callout{border-left:3px solid var(--acc)}
 .alink{overflow-wrap:anywhere;font-size:12.5px}
-.bulk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin:0 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--t-blue)}.bulk input#bk-n{flex:1 1 14em}
-table.grid td{padding:3px 4px}table.grid td input,table.grid td select{width:100%;min-width:7em}table.grid td.gwide input{min-width:16em}.gridw{overflow-x:auto}
+.bulk{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;margin:0 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--t-blue)}.bulk select{width:auto;max-width:18em}.bulk input[data-bn]{flex:1 1 14em;min-width:10em}.bulk input[data-bv]{width:auto;min-width:11em;max-width:20em}
+table.grid td{padding:3px 4px}table.grid td input:not([type=checkbox]),table.grid td select,table.grid td textarea{width:100%;min-width:8.5em}table.grid td.gwide input,table.grid td.gwide textarea{min-width:16em}table.grid td textarea{min-height:30px;resize:vertical}.gridw{overflow-x:auto}
 .cmn{font-size:11.5px;color:var(--mut);margin-left:6px;white-space:nowrap}
 .cpw{display:flex;gap:4px;align-items:center}.cpw>input,.cpw>textarea{flex:1 1 auto}
 .attn-l li .up{margin-left:auto}
@@ -165,7 +166,7 @@ table.grid td{padding:3px 4px}table.grid td input,table.grid td select{width:100
 #set-invoiceLead{text-align:left;max-width:8em}
 .pnl,section{scroll-margin-top:58px}
 .gtype{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:0 7px;font-weight:400}
-.systbl{max-width:40em}.systbl td{height:auto}.systbl input,.systbl select{min-width:0}
+.systbl{max-width:56em}.systbl td{height:auto}.systbl input,.systbl select{min-width:0}
 /* timeline */
 .tl-axis,.tl-row{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px;align-items:center}
 .tl-row{padding:6px 0;border-top:1px solid var(--line)}
@@ -338,12 +339,16 @@ main:focus{outline:none}
 .pmseg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
 .pmseg button{border:0;border-radius:0;padding:5px 11px;background:var(--panel);color:var(--mut)}
 .pmseg button+button{border-left:1px solid var(--line)}
-.pmseg button.on{background:var(--row-hover);color:var(--ink)}
+.pmseg button.on{background:var(--row-hover);color:var(--pri);font-weight:500}
 .wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin:4px 0 10px}
-.wcard{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;color:var(--ink);font:inherit;min-height:150px}
+.wcard{position:relative;display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;color:var(--ink);font:inherit;min-height:150px}
 .wcard:hover{border-color:var(--pri);box-shadow:0 2px 10px rgba(15,23,42,.08)}
 .wcard .wh{display:flex;align-items:center;gap:8px;font-size:14.5px;margin-bottom:8px}
-.wcard .wgo{margin-left:auto;font-size:12px}
+.wcard .wtrig{background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;min-height:0;min-width:0;overflow-wrap:anywhere}
+.wcard .wtrig::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.wcard .wtrig:focus-visible{outline:none}
+.wcard:has(.wtrig:focus-visible){outline:2px solid var(--pri);outline-offset:2px}
+.wcard .wgo{margin-left:auto;font-size:12px;white-space:nowrap;flex:none}
 .wcard p{margin:0 0 8px;font-size:13px}
 .wl{list-style:none;margin:0;padding:0;font-size:13px}
 .wl li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid var(--line)}
@@ -353,7 +358,7 @@ main:focus{outline:none}
 .wfbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
 .wfbar h1{margin:0;font-size:19px;flex:1}
 .wfbar select{width:auto;min-width:180px}
-body.wfull .side{display:none!important}
+body.wfull .side,body.wfull #menu{display:none!important}
 body.wfull main,body.wfull.navmin main{margin-left:0;max-width:none}
 .pmseg.sm button{padding:3px 9px;font-size:12px}
 .piew{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
@@ -444,14 +449,14 @@ table.ed th,table.ed td{padding-inline:6px}
 .cfp>summary{cursor:pointer;color:var(--pri);font-size:12.5px;display:inline-block;padding:2px 0}
 .cfgrid{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:flex-start;margin-top:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
 .cfr{border:0;margin:0;padding:0;display:flex;align-items:center;gap:4px}.cfr legend{font-size:12px;color:var(--mut);padding:0;margin-bottom:2px;float:left;width:100%}
-.cfr input{width:9.5em}.cft{display:grid;gap:2px;font-size:12px;color:var(--mut)}.cft input{width:11em}
+.cfr input{width:11.5em}.cft{display:grid;gap:2px;font-size:12px;color:var(--mut)}.cft input{width:11em}
 .msel{position:relative}
 .msel>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--row);font-size:12.5px;white-space:nowrap}
 .msel>summary::-webkit-details-marker{display:none}
 .msel>summary::after{content:"";width:6px;height:6px;border:solid var(--mut);border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);margin-left:4px}
 .msel>summary:hover{border-color:var(--pri)}
 .msel .ml{color:var(--mut)}.msel .mv.on{color:var(--pri)}
-.mopts{position:absolute;z-index:5;top:calc(100% + 4px);left:0;min-width:200px;max-height:300px;overflow:auto;background:var(--row);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;display:grid;gap:1px}
+.mopts{position:absolute;z-index:12;top:calc(100% + 4px);left:0;min-width:200px;max-width:calc(100vw - 32px);max-height:300px;overflow:auto;background:var(--solid);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;display:grid;gap:1px}
 .mo{display:flex;gap:6px;align-items:center;padding:3px 6px;border-radius:5px;font-size:12.5px;cursor:pointer;white-space:nowrap}
 .mo:hover{background:var(--row-hover)}.mo input{width:14px;height:14px;min-height:0;margin:0;accent-color:var(--pri-bg)}
 .mpre{display:flex;gap:10px;border-top:1px solid var(--line);margin-top:4px;padding:4px 6px 0}
@@ -477,7 +482,7 @@ table.ed th,table.ed td{padding-inline:6px}
  body.navmin nav a .hd{position:static;margin:0 4px;width:7px;height:7px;box-shadow:none}
  main,body.navmin main,body.signedout main{margin:0}
  #toast,body.navmin #toast{left:50%}}
-@media(max-width:600px){.brand{font-size:13.5px;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.u-txt{display:none}#jumpbox{max-width:140px;min-width:68px}.ubar{gap:5px;padding:0 8px 0 4px}.util{gap:4px}.upill{padding:2px 8px}.figs{grid-template-columns:minmax(0,1fr)}.tl-axis .tl-lab{display:none}.tl-axis,.tl-row{grid-template-columns:minmax(0,1fr)}.ax span.t-mob-hide{display:none}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:2px 8px;align-items:center;justify-items:start;border:0;padding:3px 0;height:auto;background:transparent;text-align:left;position:static!important;min-width:0!important;white-space:normal}.stack td::before{content:attr(data-l);grid-column:1;grid-row:1;color:var(--mut);font-size:12.5px}.stack td>*{grid-column:2}.stack td.n{text-align:left}.stack tr.gh{display:block}.stack tr.gh td{display:block}.stack tr.gh td>*{grid-column:auto}.cols2{grid-template-columns:minmax(0,1fr)}.bars .br{grid-template-columns:minmax(0,1fr);gap:4px}.bars .v{white-space:normal}.tabs{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:thin}.tab{white-space:nowrap}.drb{grid-template-columns:minmax(0,1fr)}.stack td.selc{grid-template-columns:7.5em auto}tbody tr.click:hover td:first-child{box-shadow:none}}
+@media(max-width:600px){.brand{font-size:13.5px;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.u-txt{display:none}#jumpbox{max-width:140px;min-width:68px}.ubar{gap:5px;padding:0 8px 0 4px}.util{gap:4px}.upill{padding:2px 8px}.figs{grid-template-columns:minmax(0,1fr)}.tl-axis .tl-lab{display:none}.tl-axis,.tl-row{grid-template-columns:minmax(0,1fr)}.ax span.t-mob-hide{display:none}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:2px 8px;align-items:center;justify-items:start;border:0;padding:3px 0;height:auto;background:transparent;text-align:left;position:static!important;min-width:0!important;white-space:normal}.stack td::before{content:attr(data-l);grid-column:1;grid-row:1;color:var(--mut);font-size:12.5px}.stack td>*{grid-column:2}.stack td.n{text-align:left}.stack tr.gh{display:block}.stack tr.gh td{display:block}.stack tr.gh td>*{grid-column:auto}.cols2{grid-template-columns:minmax(0,1fr)}.bars .br{grid-template-columns:minmax(0,1fr);gap:4px}.bars .v{white-space:normal}.tabs{flex-wrap:nowrap;overflow-x:auto;width:100%;scrollbar-width:thin}.tab{white-space:nowrap}.drb{grid-template-columns:minmax(0,1fr)}.stack td.selc{grid-template-columns:7.5em auto}tbody tr.click:hover td:first-child{box-shadow:none}.wfbar h1{order:-1;flex:1 0 100%;font-size:17px}.wfbar select{flex:1 1 12em;min-width:0}.msel{position:static}.msel[open]{flex:1 0 100%}.mopts{position:static;margin-top:4px;width:100%;min-width:0;max-width:100%;box-shadow:none}.bulk select,.bulk input[data-bn],.bulk input[data-bv]{max-width:100%;width:100%}}
 
 /* ===== Liquid Glass (Settings → Look) =====
    Translucent, blurred surfaces over a soft colour field. Every rule is scoped to html[data-look=glass]. */
@@ -488,13 +493,13 @@ table.ed th,table.ed td{padding-inline:6px}
  --panel:light-dark(rgba(255,255,255,.72),rgba(30,41,64,.6));--row:transparent;--solid:light-dark(#f7f9fd,#172036);--thead-bg:light-dark(rgba(216,226,236,.6),rgba(32,44,61,.6));--r:18px}
 :root[data-look=glass] body{background:radial-gradient(1100px 700px at 6% -8%,light-dark(#c9d8e8,#16263a) 0,transparent 60%),radial-gradient(900px 620px at 100% 0%,light-dark(#efdccb,#2c1f14) 0,transparent 55%),
  radial-gradient(1000px 760px at 55% 112%,light-dark(#cfe3f0,#0c2436) 0,transparent 60%),light-dark(#eef1f5,#0b1120);background-attachment:fixed}
-:root[data-look=glass] .pnl,:root[data-look=glass] .fg,:root[data-look=glass] .side,:root[data-look=glass] .ubar,:root[data-look=glass] .drawer,:root[data-look=glass] .hmodal,:root[data-look=glass] #toast,:root[data-look=glass] .xm{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
-:root[data-look=glass] .pnl,:root[data-look=glass] .fg{background:var(--glass);border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
-:root[data-look=glass] .pnl{border-radius:var(--r);padding:16px 18px}:root[data-look=glass] .fg{border-radius:16px}
+:root[data-look=glass] .pnl,:root[data-look=glass] .fg,:root[data-look=glass] .wcard,:root[data-look=glass] .side,:root[data-look=glass] .ubar,:root[data-look=glass] .drawer,:root[data-look=glass] .hmodal,:root[data-look=glass] #toast,:root[data-look=glass] .xm,:root[data-look=glass] .mopts{-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+:root[data-look=glass] .pnl,:root[data-look=glass] .fg,:root[data-look=glass] .wcard{background:var(--glass);border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
+:root[data-look=glass] .pnl{border-radius:var(--r);padding:16px 18px}:root[data-look=glass] .fg,:root[data-look=glass] .wcard{border-radius:16px}:root[data-look=glass] .wcard:hover{border-color:var(--pri);background:var(--glass-strong)}
 :root[data-look=glass] .bvr{border-left:1px solid var(--glass-line)}:root[data-look=glass] .bvr-bad{box-shadow:inset 4px 0 0 var(--s-red),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
 :root[data-look=glass] .bvr-amb{box-shadow:inset 4px 0 0 var(--s-orange),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}:root[data-look=glass] .bvr-ok{box-shadow:inset 4px 0 0 var(--s-green),inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}
 :root[data-look=glass] .side,:root[data-look=glass] .ubar{background:var(--glass);border-color:var(--glass-line)}
-@media(min-width:901px){:root[data-look=glass] .side{inset:calc(var(--tb) + 10px) auto 12px 12px;border-radius:22px;border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}:root[data-look=glass] main{margin-left:calc(var(--sw) + 24px)}:root[data-look=glass] body.navmin main{margin-left:76px}:root[data-look=glass] body.signedout main{margin-left:auto}}
+@media(min-width:901px){:root[data-look=glass] .side{inset:calc(var(--tb) + 10px) auto 12px 12px;border-radius:22px;border:1px solid var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi),var(--glass-shadow)}:root[data-look=glass] main{margin-left:calc(var(--sw) + 24px)}:root[data-look=glass] body.navmin main{margin-left:76px}:root[data-look=glass] body.wfull main{margin-left:0}:root[data-look=glass] body.signedout main{margin-left:auto}}
 :root[data-look=glass] nav a{border-radius:10px;transition:background .15s,color .15s}
 :root[data-look=glass] nav a:hover{background:color-mix(in srgb,var(--pri) 12%,transparent);color:var(--pri)}
 :root[data-look=glass] nav a.on{background:var(--glass-strong);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.10)}
@@ -502,11 +507,16 @@ table.ed th,table.ed td{padding-inline:6px}
 :root[data-look=glass] .tab{border:0;border-radius:10px;padding:6px 14px;transition:background .15s,color .15s,box-shadow .15s}
 :root[data-look=glass] .tab:hover{background:color-mix(in srgb,var(--pri) 14%,transparent);color:var(--pri)}
 :root[data-look=glass] .tab.on{background:var(--glass-strong);color:var(--pri);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.14)}
-:root[data-look=glass] button,:root[data-look=glass] .btnlink,:root[data-look=glass] .xmenu summary,:root[data-look=glass] .upill:not(.pri):not(.attnp):not(.invp):not(.cust){border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi)}
+:root[data-look=glass] button,:root[data-look=glass] .btnlink,:root[data-look=glass] .xmenu summary,:root[data-look=glass] .msel>summary,:root[data-look=glass] .upill:not(.pri):not(.attnp):not(.invp):not(.cust){border-radius:12px;background:light-dark(rgba(255,255,255,.66),rgba(255,255,255,.06));border-color:var(--glass-line);box-shadow:inset 0 1px 0 var(--glass-hi)}
 :root[data-look=glass] .upill{border-radius:999px}
 :root[data-look=glass] button:hover,:root[data-look=glass] .btnlink:hover{background:light-dark(rgba(255,255,255,.92),rgba(255,255,255,.12))}
 :root[data-look=glass] button.pri,:root[data-look=glass] .btnlink.pri,:root[data-look=glass] .upb{background:linear-gradient(180deg,#3b6d96,#2a5980);border-color:#2a5980;box-shadow:inset 0 1px 0 rgba(255,255,255,.28)}
-:root[data-look=glass] button.ic,:root[data-look=glass] button.tl,:root[data-look=glass] button.rowbtn,:root[data-look=glass] .ghb,:root[data-look=glass] .hpill,:root[data-look=glass] #menu{box-shadow:none;background:transparent;border-color:transparent}
+:root[data-look=glass] button.ic,:root[data-look=glass] button.tl,:root[data-look=glass] button.rowbtn,:root[data-look=glass] .ghb,:root[data-look=glass] .hpill,:root[data-look=glass] .cfx,:root[data-look=glass] .cpy,:root[data-look=glass] .wtrig,:root[data-look=glass] #menu{box-shadow:none;background:transparent;border-color:transparent}
+:root[data-look=glass] .wtrig:hover{background:transparent}
+:root[data-look=glass] .pmseg{border-color:var(--glass-line);background:var(--glass);border-radius:10px;padding:2px;gap:2px}
+:root[data-look=glass] .pmseg button{border:0;border-radius:8px;background:transparent;box-shadow:none;color:var(--mut)}
+:root[data-look=glass] .pmseg button:hover{background:color-mix(in srgb,var(--pri) 14%,transparent);color:var(--pri)}
+:root[data-look=glass] .pmseg button.on{background:var(--glass-strong);color:var(--pri);box-shadow:inset 0 1px 0 var(--glass-hi),0 1px 4px rgba(15,23,42,.14)}
 :root[data-look=glass] input,:root[data-look=glass] select:not(.st),:root[data-look=glass] textarea{border-radius:10px;background:light-dark(rgba(255,255,255,.75),rgba(15,23,42,.45))}
 :root[data-look=glass] table.ed td:first-child,:root[data-look=glass] table.ed th:first-child{background:var(--solid)}
 :root[data-look=glass] tbody tr:hover td{background:color-mix(in srgb,var(--pri) 8%,transparent)}
@@ -514,7 +524,7 @@ table.ed th,table.ed td{padding-inline:6px}
 :root[data-look=glass] .hmodal{background:var(--glass-strong);border-color:var(--glass-line);border-radius:20px}
 :root[data-look=glass] .scrim{-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 :root[data-look=glass] #toast{background:rgba(15,23,42,.82);border:1px solid rgba(255,255,255,.12);border-radius:14px}
-:root[data-look=glass] .xm{background:var(--glass-strong);border-color:var(--glass-line);border-radius:14px}
+:root[data-look=glass] .xm,:root[data-look=glass] .mopts{background:var(--glass-strong);border-color:var(--glass-line);border-radius:14px}
 :root[data-look=glass] .fchip{border-color:var(--glass-line);background:light-dark(rgba(255,255,255,.6),rgba(255,255,255,.05))}
 :root[data-look=glass] .attn{border-radius:14px}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root[data-look=glass]{--glass:light-dark(#fff,#161e2e);--glass-strong:light-dark(#fff,#1b2436)}}
@@ -1181,13 +1191,17 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const skip = /hour|hrs|backlog|budget|%|variance|\bitd\b|poc|qty|quantity|count/i;
     const hasRev = cols.some((x) => /revenue|\brev\b/i.test(x.h) && !skip.test(x.h.replace(/poc/ig, '')));
     const hasUsd = cols.some((x) => /revenue/i.test(x.h) && /usd/i.test(x.h));
-    return cols.map(({ h, p }) => {
+    const out = cols.map(({ h, p }) => {
       let role = /\bact|actual/i.test(h) ? 'a' : 'f';
       if (skip.test(h)) role = '';
       if (hasRev && !/revenue|\brev\b/i.test(h)) role = '';
       if (hasUsd && /po\s*currency/i.test(h)) role = '';
       return Object.assign({ h, role }, p);
     });
+    // Avoid double-counting when a sheet has both monthly columns and a quarter total for the same period & role.
+    const monthRoles = new Set(out.filter((c) => c.kind === 'm' && c.role).map((c) => c.period + '|' + c.role));
+    for (const c of out) if (c.kind === 'q' && c.role && monthRoles.has(c.period + '|' + c.role)) c.role = '';
+    return out;
   }
   /**
    * Read billing and revenue for one project through a mapping:
@@ -1283,7 +1297,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
             actual,
             owner: String(o.owner == null ? '' : o.owner).trim() || opts.defaultOwner || '',
             ownerEmail: emailOrBlank(o.ownerEmail) || opts.defaultOwnerEmail || '',
-            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : actual ? 'Invoiced' : 'Not started',
+            status: !isBlank(o.status) ? pick(o.status, OPTIONS.billingStatus, 'Not started') : (actual || billed) ? 'Invoiced' : 'Not started',
           };
         });
       result.billingColumns = { fields: [...m.fields], map: m.map, unused: m.unused };
@@ -1610,7 +1624,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
       if (daysBetween(prev.forecast, r.forecast) > 0) {
         out.push({ kind: 'Billing', item: r.name, from: prev.forecast, to: r.forecast, reason: 'Not set',
-          detail: info && info.file ? 'Forecast moved in ' + info.file : '', impact: r.amount || 0, owner: r.owner || '', recovery: '' });
+          detail: info && info.file ? 'Forecast moved in ' + info.file : '', revAmt: 0, billAmt: r.amount || 0, owner: r.owner || '', recovery: '' });
       }
     }
     return out;
@@ -1624,8 +1638,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
    */
   function mergeBilling(oldRows, newRows, fields) {
     const has = new Set(fields || []);
-    if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
-    if (has.has('billed')) { has.add('status'); has.add('actual'); } // and from the Billed flag
+    const explicitStatus = has.has('status'), explicitActual = has.has('actual'), fromBilled = has.has('billed');
     if (has.has('notes')) has.add('rag'); // RAG comes from the comment
     if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
     const match = billingMatcher(oldRows);
@@ -1634,6 +1647,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!prev) return { prev: null, row: r };
       const row = {};
       for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
+      // Without a Status column, promote open rows to Invoiced when billed/invoiced, without clobbering Paid / Ready to bill / At risk.
+      if (!explicitStatus && (explicitActual || fromBilled) && r.status === 'Invoiced' && prev.status !== 'Paid') row.status = 'Invoiced';
+      if (!explicitActual && fromBilled && r.actual && !prev.actual) row.actual = r.actual;
       return { prev, row };
     });
   }
@@ -1784,7 +1800,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       };
     });
   }
-  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
+  const custViewOf = (settings, name) => {
+    const cv = (settings && settings.custView) || {}, k = String(name || '').trim();
+    return Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, hasOwn(cv, k) ? cv[k] : {});
+  };
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
@@ -1796,14 +1815,19 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return out;
   }
 
+  function safeFolderName(v) {
+    const n = String(v == null ? '' : v).trim().slice(0, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+|\.+$/g, '').trim();
+    return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(n) ? '' : n;
+  }
+
   function normalizeSettings(raw) {
     const s = blankSettings();
     if (raw && typeof raw === 'object') {
       const t = (v, max) => String(v == null ? '' : v).trim().slice(0, max);
       s.orgName = t(raw.orgName, 80) || DEFAULT_ORG;
       s.spUrl = safeUrl(raw.spUrl);
-      // A plain folder name inside the workspace: no slashes or dots that could leave it.
-      s.exportDir = t(raw.exportDir, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim() || 'Exports';
+      // A plain folder name inside the workspace: no slashes, trailing/leading dots, or Windows device names.
+      s.exportDir = safeFolderName(raw.exportDir) || 'Exports';
       // Invoice email template: who it goes to, and the subject and body with {placeholders}.
       const mails = (v) => String(v == null ? '' : v).split(/[;,\s]+/).map(emailOrBlank).filter(Boolean).join('; ');
       s.invoiceTo = mails(raw.invoiceTo);
@@ -1821,11 +1845,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (raw.custView && typeof raw.custView === 'object') {
         for (const [n, o] of Object.entries(raw.custView).slice(0, 300)) {
           const name = t(n, 120);
-          if (!name || !o || typeof o !== 'object') continue;
-          s.custView[name] = {};
-          for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+          if (!name || UNSAFE_KEYS.has(name) || !o || typeof o !== 'object') continue;
+          const entry = {};
+          for (const k of Object.keys(CUST_VIEW_DEFAULT)) entry[k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
           // Projects left out of this customer's view (all of the customer's projects show by default).
-          s.custView[name].off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+          entry.off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
+          setProp(s.custView, name, entry);
         }
       }
       s.programs = normalizePrograms(raw.programs);
@@ -1834,14 +1859,17 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (td >= 1 && td <= 3650) s.trashDays = td;
       if (raw.spSplit != null) s.spSplit = !!raw.spSplit;
       if (raw.spSub && typeof raw.spSub === 'object') for (const [k, v] of Object.entries(raw.spSub)) {
-        const n = t(v, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim();
+        const n = safeFolderName(v);
         if (COLLECTIONS.includes(k) && n) s.spSub[k] = n;
       }
       const fs = parseInt(raw.fyStart, 10);
       if (fs >= 1 && fs <= 12) s.fyStart = fs;
       if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
       // The default finance workbook: a path in the shared folder (rel), a file outside it (local, chosen once per laptop), or a link (path).
-      if (raw.finSrc && typeof raw.finSrc === 'object') s.finSrc = { rel: t(raw.finSrc.rel, 400), file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: t(raw.finSrc.path, 1000) };
+      if (raw.finSrc && typeof raw.finSrc === 'object') {
+        const rel = t(raw.finSrc.rel, 400).split(/[\\/]+/).filter((seg) => seg && seg !== '.' && seg !== '..').join('/');
+        s.finSrc = { rel, file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: safeSharePointUrl(raw.finSrc.path) };
+      }
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1979,9 +2007,11 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       seen.add(email);
       out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
         iter: Number.isInteger(u.iter) && u.iter >= 10000 && u.iter <= 1000000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
-      // A PIN reset an admin started: a one-time code (hashed like a PIN) and when it expires.
+      // A PIN reset an admin started: a one-time code (hashed like a PIN), expiry, and failed-attempt count.
       const r = u.reset;
-      if (r && /^[0-9a-f]{32,128}$/.test(String(r.hash)) && /^[0-9a-f]{16,64}$/.test(String(r.salt)) && typeof r.until === 'string') out[out.length - 1].reset = { salt: r.salt, hash: r.hash, until: r.until, by: String(r.by || '').slice(0, 80) };
+      if (r && /^[0-9a-f]{32,128}$/.test(String(r.hash)) && /^[0-9a-f]{16,64}$/.test(String(r.salt)) && typeof r.until === 'string' && Number.isFinite(Date.parse(r.until))) {
+        out[out.length - 1].reset = { salt: r.salt, hash: r.hash, until: r.until, by: String(r.by || '').slice(0, 80), tries: Number.isInteger(r.tries) && r.tries >= 0 ? Math.min(r.tries, 100) : 0 };
+      }
     }
     // There is always at least one admin: if none is marked, the earliest account is.
     if (out.length && !out.some((u) => u.admin)) {
@@ -2085,6 +2115,22 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
    */
   const jeq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
   const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  function logTime(at) {
+    const s = String(at || '').trim();
+    const m = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?$/i.exec(s);
+    if (m) {
+      let h = Number(m[4]);
+      if (m[6]) { const pm = m[6].toUpperCase() === 'PM'; if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12; }
+      return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), h, Number(m[5]));
+    }
+    const t = Date.parse(s);
+    return Number.isFinite(t) ? t : NaN;
+  }
+  const cmpLogAt = (a, b) => {
+    const ta = logTime(a && a.at), tb = logTime(b && b.at);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+    return String((a && a.at) || '').localeCompare(String((b && b.at) || ''));
+  };
   function mergeValue(base, mine, theirs, path, clashes) {
     if (jeq(mine, theirs)) return mine;
     if (jeq(mine, base)) return theirs;
@@ -2104,13 +2150,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const all = mine.concat(theirs, Array.isArray(base) ? base : []);
       const objs = all.length && all.every(isObj);
       if (objs && all.every((x) => x.id != null)) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => String(x.id));
-      if (objs && all.every((x) => typeof x.email === 'string')) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => typeof x.email === 'string' && x.email.trim())) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => typeof x.name === 'string' && x.name.trim())) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => norm(x.name));
       if (objs && all.every((x) => x.at != null)) {
         // Logs (history, comments, health updates): everything from both sides, in time order, without repeats.
         const seen = new Set(), out = [];
         const gone = new Set((Array.isArray(base) ? base : []).map((x) => JSON.stringify(x)).filter((k) => !mine.some((x) => JSON.stringify(x) === k) || !theirs.some((x) => JSON.stringify(x) === k)));
         for (const x of theirs.concat(mine)) { const k = JSON.stringify(x); if (!seen.has(k) && !gone.has(k)) { seen.add(k); out.push(x); } }
-        return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        return out.sort(cmpLogAt);
       }
       if (all.every((x) => typeof x !== 'object')) {
         // Plain lists (groups, project ids): keep additions from both sides, drop what either side removed.
@@ -2138,63 +2185,134 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   function mergeStates(base, mine, theirs) {
     base = base || blankState(); mine = JSON.parse(JSON.stringify(mine)); theirs = theirs || blankState();
     const clashes = [];
-    // New rows on both sides with the same id: renumber mine (and, for new projects, the rows that point to them).
+    // New rows on both sides with the same id: renumber mine (and update child pids, delay srcIds, programs, custView).
     let next = Math.max(Number(mine.next) || 1, Number(theirs.next) || 1);
     for (const k of MERGE_LISTS) for (const r of [...(mine[k] || []), ...(theirs[k] || [])]) if (Number(r.id) >= next) next = Number(r.id) + 1;
-    const remapP = new Map();
+    for (const tr of [...(mine.trash || []), ...(theirs.trash || [])]) {
+      if (tr && tr.project && Number(tr.project.id) >= next) next = Number(tr.project.id) + 1;
+      for (const rows of Object.values((tr && tr.rows) || {})) for (const r of Array.isArray(rows) ? rows : []) if (Number(r.id) >= next) next = Number(r.id) + 1;
+    }
+    const remapP = new Map(), remapRow = new Map();
     for (const k of MERGE_LISTS) {
       const inB = new Set((base[k] || []).map((r) => r.id)), inT = new Map((theirs[k] || []).map((r) => [r.id, r]));
       for (const r of mine[k] || []) {
         if (inB.has(r.id) || !inT.has(r.id) || jeq(inT.get(r.id), r)) continue;
-        const nid = next++;
-        if (k === 'projects') remapP.set(r.id, nid);
+        const oldId = r.id, nid = next++;
+        if (k === 'projects') remapP.set(oldId, nid);
+        else remapRow.set(k + ':' + oldId, nid);
         r.id = nid;
       }
     }
-    if (remapP.size) for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+    if (remapP.size) {
+      for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+      for (const g of (mine.settings && mine.settings.programs) || []) if (Array.isArray(g.pids)) g.pids = g.pids.map((pid) => (remapP.has(pid) ? remapP.get(pid) : pid));
+      for (const cv of Object.values((mine.settings && mine.settings.custView) || {})) if (cv && Array.isArray(cv.off)) cv.off = cv.off.map((pid) => (remapP.has(pid) ? remapP.get(pid) : pid));
+    }
+    if (remapRow.size) {
+      for (const d of mine.delays || []) {
+        if (d.srcId == null) continue;
+        const rk = (d.kind === 'Billing' ? 'billing:' : 'milestones:') + d.srcId;
+        if (remapRow.has(rk)) d.srcId = remapRow.get(rk);
+      }
+    }
+    // Remap colliding new program IDs added concurrently on both sides.
+    const bProgs = new Set(((base.settings && base.settings.programs) || []).map((g) => g.id));
+    const tProgs = new Map(((theirs.settings && theirs.settings.programs) || []).map((g) => [g.id, g]));
+    if (mine.settings && Array.isArray(mine.settings.programs)) {
+      let nextProg = 1;
+      for (const g of [...mine.settings.programs, ...tProgs.values()]) if (Number(g.id) >= nextProg) nextProg = Number(g.id) + 1;
+      for (const g of mine.settings.programs) {
+        if (bProgs.has(g.id) || !tProgs.has(g.id) || jeq(tProgs.get(g.id), g)) continue;
+        g.id = nextProg++;
+      }
+    }
     const out = {};
     for (const k of MERGE_LISTS) out[k] = mergeRows(base[k] || [], mine[k] || [], theirs[k] || [], [k], clashes, (x) => String(x.id));
     out.users = mergeRows(base.users || [], mine.users || [], theirs.users || [], ['users'], clashes, (x) => String(x.email || '').toLowerCase());
     out.trash = mergeRows(base.trash || [], mine.trash || [], theirs.trash || [], ['trash'], clashes, (x) => String((x.project && x.project.id) || x.id || JSON.stringify(x).slice(0, 80)));
+    // If one side deleted a project into trash while the other edited it (reviving the project in out.projects),
+    // restore its unmodified child rows from the trash entry and remove the duplicate trash record.
+    const activePids = new Set(out.projects.map((p) => p.id));
+    const revived = out.trash.filter((tr) => tr && tr.project && activePids.has(tr.project.id));
+    if (revived.length) {
+      for (const tr of revived) {
+        const pid = tr.project.id;
+        for (const k of MERGE_LISTS) {
+          if (k === 'projects') continue;
+          const have = new Set(out[k].map((r) => r.id));
+          for (const r of (tr.rows && tr.rows[k]) || []) {
+            if (!have.has(r.id)) { out[k].push(Object.assign({}, r, { pid })); have.add(r.id); }
+          }
+        }
+      }
+      out.trash = out.trash.filter((tr) => !(tr && tr.project && activePids.has(tr.project.id)));
+      for (let i = clashes.length - 1; i >= 0; i--) {
+        const c = clashes[i];
+        if (c.path[0] === 'trash' && c.path[1] && activePids.has(Number(c.path[1].key))) clashes.splice(i, 1);
+      }
+    }
     out.settings = mergeValue(base.settings || {}, mine.settings || {}, theirs.settings || {}, ['settings'], clashes);
     out.wsId = theirs.wsId || mine.wsId;
     out.rev = Number(theirs.rev) || 0;
     out.next = next;
     return { state: normalizeState(out), clashes };
   }
-/**
+  /**
    * Bring in a conflicting copy (for example the one OneDrive keeps when two laptops saved at once). Its values are
    * older than the current file, so only what the current file lacks is taken: rows it does not have (for projects
    * that still exist) and comments or history entries missing from rows it does have.
    */
   function mergeCopy(current, copy) {
     const out = JSON.parse(JSON.stringify(current));
+    const src = copy ? JSON.parse(JSON.stringify(copy)) : {};
     let added = 0, joined = 0;
     const trashIds = new Set((out.trash || []).map((t) => t.project && t.project.id));
     const pids = new Set(out.projects.map((p) => p.id));
     const allIds = new Set(MERGE_LISTS.flatMap((k) => out[k].map((r) => r.id)));
+    for (const tr of out.trash || []) {
+      if (tr && tr.project) allIds.add(tr.project.id);
+      for (const rows of Object.values((tr && tr.rows) || {})) for (const r of Array.isArray(rows) ? rows : []) allIds.add(r.id);
+    }
+    let next = Math.max(Number(out.next) || 1, Number(src.next) || 1);
+    for (const id of allIds) if (Number(id) >= next) next = Number(id) + 1;
     const logs = (a, b) => {
       let n = 0;
       for (const k of Object.keys(b)) {
         if (!Array.isArray(b[k]) || !b[k].length || !b[k].every((x) => isObj(x) && x.at != null)) continue;
         const have = new Set((Array.isArray(a[k]) ? a[k] : []).map((x) => JSON.stringify(x)));
         const extra = b[k].filter((x) => !have.has(JSON.stringify(x)));
-        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort((x, y) => String(x.at).localeCompare(String(y.at))); n += extra.length; }
+        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort(cmpLogAt); n += extra.length; }
+      }
+      if (Array.isArray(b.subs) && b.subs.length) {
+        a.subs = Array.isArray(a.subs) ? a.subs : [];
+        const bySid = new Map(a.subs.map((s) => [s.id, s]));
+        for (const s of b.subs) {
+          const ms = bySid.get(s.id);
+          if (ms) { n += logs(ms, s); continue; }
+          const copySub = Object.assign({}, s, { id: nextSubId(a.subs) });
+          a.subs.push(copySub); bySid.set(copySub.id, copySub); n++;
+        }
       }
       return n;
     };
+    const remapP = new Map();
     for (const k of MERGE_LISTS) {
       const by = new Map(out[k].map((r) => [r.id, r]));
-      for (const r of (copy && copy[k]) || []) {
+      for (const r of src[k] || []) {
+        if (k !== 'projects' && remapP.has(r.pid)) r.pid = remapP.get(r.pid);
         const mine = by.get(r.id);
-        if (mine) { joined += logs(mine, r); continue; }
+        if (mine && (k === 'projects' || mine.pid === r.pid)) { joined += logs(mine, r); continue; }
         if (k === 'projects' ? trashIds.has(r.id) : !pids.has(r.pid)) continue;
-        if (allIds.has(r.id)) continue; // the id now belongs to something else
-        out[k].push(r); allIds.add(r.id); added++;
+        if (allIds.has(r.id)) {
+          const oldId = r.id;
+          r.id = next++;
+          if (k === 'projects') remapP.set(oldId, r.id);
+        }
+        out[k].push(r); allIds.add(r.id); by.set(r.id, r); added++;
         if (k === 'projects') pids.add(r.id);
       }
     }
-    out.next = Math.max(Number(out.next) || 1, Number(copy && copy.next) || 1);
+    out.next = Math.max(next, Number(out.next) || 1, Number(src.next) || 1);
     return { state: normalizeState(out), added, joined };
   }
   /** Read or replace the value at a merge clash path (keys and {key: id} row steps). */
@@ -2204,7 +2322,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const step = path[i], last = i === path.length - 1;
       if (isObj(step)) {
         if (!Array.isArray(cur)) return undefined;
-        const idx = cur.findIndex((x) => String(x.id != null ? x.id : String(x.email || '').toLowerCase()) === step.key);
+        const idx = cur.findIndex((x) => {
+          const k = x && x.id != null ? x.id : x && x.project && x.project.id != null ? x.project.id : String((x && x.email) || '').toLowerCase();
+          return String(k) === step.key;
+        });
         if (idx < 0) return undefined;
         if (last && arguments.length > 2) { if (value == null) cur.splice(idx, 1); else cur[idx] = value; return value; }
         cur = cur[idx];
@@ -2294,7 +2415,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
    * downloads it. Each step is written before it starts, so after a freeze the last entry shows where it stopped. */
   const DIAG_KEY = 'dd-diag';
   let diagStep = '';
-  const scrub = (m) => String(m == null ? '' : m).replace(/[“"‘'][^“”"‘’']{0,200}[”"’']/g, '“…”').replace(/(file|https?):\/\/\S*\/([^/\s:]+)/g, '$2').slice(0, 400);
+  const scrub = (m) => String(m == null ? '' : m)
+    .replace(/“[^”]{0,200}”/g, '“…”')
+    .replace(/"[^"\n]{0,200}"/g, '“…”')
+    .replace(/‘[^’]{0,200}’/g, '“…”')
+    .replace(/(?:^|[\s(:[\-])'[^'\n]{0,200}'(?=$|[\s),;:\].!?])/g, (s) => (s[0] === "'" ? '“…”' : s[0] + '“…”'))
+    .replace(/file:\/\/\/?(?:[A-Za-z]:)?[^\n\r:)]*\/([^/\n\r:)]+)/gi, '$1')
+    .replace(/https?:\/\/\S*\/([^/\s:)]+)/gi, '$1')
+    .replace(/[A-Za-z]:\\[^\n\r"':)]*\\([^\\\n\r"':)]+)/g, '$1')
+    .slice(0, 400);
   function diagRead() { try { return JSON.parse(localStorage.getItem(DIAG_KEY) || '[]'); } catch (e) { return []; } }
   function diag(kind, msg, extra) {
     const e = Object.assign({ at: new Date().toISOString(), kind, msg: scrub(msg) }, extra || {});
@@ -2518,12 +2647,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     toastEl.style.display = 'none'; // never carry an internal message onto the shared screen
     try { if (cust) sessionStorage.setItem('dd-cust', cust); else sessionStorage.removeItem('dd-cust'); } catch (e) { /* storage blocked */ }
     if (typeof custHidden !== 'undefined') { custHidden.clear(); saveCustHidden(); }
+    for (const k of Object.keys(crmDraft)) delete crmDraft[k];
   }
   /** Whether a row may be shown right now. Outside customer view, everything. */
   function visible(coll, r) {
     if (!cust) return true;
     const p = proj(coll === 'projects' ? r.id : r.pid);
-    if (!p || p.customer !== cust) return false;
+    if (!p || p.customer !== cust || (cvo().off || []).includes(p.id)) return false;
     if (coll !== 'projects' && custHidden.has(coll + '|' + r.id)) return false;
     const o = cvo();
     if ((coll === 'risks' && !o.risks) || (coll === 'delays' && !o.delays)) return false;
@@ -2539,7 +2669,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const hideBtn = (coll, r) => (cust ? `<button class="x" data-chide="${esc(coll + '|' + r.id)}" title="Take this off the screen for this session; nothing is deleted">Hide</button>` : '');
   /** "n items hidden" with Show again, while in customer view. */
   function custHiddenBar(pid) {
-    const n = [...custHidden].filter((k) => { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); return r && (pid == null || r.pid === pid); }).length;
+    const off = cvo().off || [];
+    const n = [...custHidden].filter((k) => {
+      const [c, id] = k.split('|');
+      const r = (S[c] || []).find((x) => String(x.id) === id);
+      const p = r && proj(r.pid);
+      return r && p && p.customer === cust && !off.includes(p.id) && (pid == null || r.pid === pid);
+    }).length;
     return n ? `<p class="cs noprint custhid">${plural(n, 'item')} hidden from this screen. <button class="tl" data-cshow="${pid == null ? '' : esc(pid)}">Show again</button></p>` : '';
   }
   const custProjects = () => { const off = cvo().off || []; return S.projects.filter((p) => p.customer === cust && !off.includes(p.id)); };
@@ -2706,15 +2842,17 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   /** Clear all in-memory modals, drafts, filters, selections, customer view and audit cache (on sign-out or workspace switch). */
   function resetUiState() {
     drawer = null; hmodal = null; invm = null; crm = null; mapper = null; importer = null; dialogBack = null;
+    lastResetCode = null; wbCache = null; mergeNote = null; copyNote = []; pendingToast = ''; expWhere = '';
+    authDraft.name = ''; authDraft.email = ''; sumOpt.pid = 'all';
     setCust('');
     auditCache = null;
     auditFilter.user = ''; auditFilter.action = ''; auditFilter.text = '';
     pf.pm = ''; pf.rvp = ''; pf.q = '';
     srch.mode = 'actions'; srch.q = ''; srch.owner = ''; srch.org = ''; srch.group = ''; srch.pid = ''; srch.st = OPEN_SETS.actions.slice(); srch.late = false; srch.kq = ''; srch.kpid = '';
-    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen, colF, cmDraft, reopenDraft]) for (const k of Object.keys(o)) delete o[k];
-    for (const s of [openHistory, resetOpen, resetOrig, upgOpen, subCmOpen, askLater, invLater, ...Object.values(sel)]) s.clear();
+    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen, colF, cmDraft, reopenDraft, wrongPin, crmDraft, progDraft, bulkDraft, projWid, projTab, srcFailed]) for (const k of Object.keys(o)) delete o[k];
+    for (const s of [openHistory, resetOpen, resetOrig, upgOpen, subCmOpen, askLater, invLater, gridOn, cfOpen, sOpen, progPickOpen, ...Object.values(sel)]) s.clear();
     try { sessionStorage.removeItem('dd-later'); sessionStorage.removeItem('dd-invlater'); } catch (e) { /* storage blocked */ }
-    document.body.classList.remove('menu-open');
+    document.body.classList.remove('menu-open', 'wfull');
   }
 
   /* ---------- audit log ----------
@@ -2964,7 +3102,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const optsOf = (c, r) => (typeof c.o === 'function' ? c.o(r) : c.o);
   const optTag = (o, v, c, r) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(c.lab && r ? c.lab(o, r) : o)}</option>`;
   /** Columns that never show in customer view. */
-  const CUST_HIDDEN = new Set(['share', 'impact', 'revAmt', 'billAmt']);
+  const CUST_HIDDEN = new Set(['share', 'revAmt', 'billAmt']);
 
   const BLANK = {
     billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', rag: 'Green', owner: '', ownerEmail: '' }),
@@ -3000,11 +3138,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const a = `id="g-${esc(e)}-${esc(r.id)}-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o && !c.multi) {
-      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
+      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : (o0.includes('') ? ['', v, ...o0.filter((x) => x !== '')] : [v, ...o0]);
       if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
+    if (c.k === 'links') return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
   }
 
@@ -3231,17 +3370,17 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const revs = revisions(d), prevRevs = revs.filter((x) => x.date !== d.to);
       const revNote = prevRevs.length ? `<div class="cs" title="${esc(revs.map((x) => fmtDate(x.date) + (x.at ? ' (set ' + fmtAt(x.at) + ')' : '')).join(' → '))}">Revised ${plural(revs.length, 'time')}: ${esc(revs.map((x) => fmtDate(x.date)).join(' → '))}</div>` : '';
       const oc = origChanges(d), ocLast = oc[oc.length - 1];
-      const origNote = ocLast ? `<div class="cs" title="${esc(oc.map((h) => fmtAt(h.at) + ': ' + histVal(h.from) + ' → ' + histVal(h.to) + (h.note ? ' (' + h.note + ')' : '')).join('\n'))}">Original reset ${plural(oc.length, 'time')}, last ${esc(fmtAt(ocLast.at))}${ocLast.by ? ' by ' + esc(ocLast.by) : ''}</div>` : '';
+      const origNote = !cust && ocLast ? `<div class="cs" title="${esc(oc.map((h) => fmtAt(h.at) + ': ' + histVal(h.from) + ' → ' + histVal(h.to) + (h.note ? ' (' + h.note + ')' : '')).join('\n'))}">Original reset ${plural(oc.length, 'time')}, last ${esc(fmtAt(ocLast.at))}${ocLast.by ? ' by ' + esc(ocLast.by) : ''}</div>` : '';
       const fc = resetOpen.has(d.id) && !inDrawer ? resetForm(d) : `${fd(d.to)}${revNote}<div><button class="tl" data-rsopen="${id}">Reset forecast</button>${!cust && C.isDate(d.to) && d.to !== d.from ? `<button class="tl" data-rsetorig="${id}" title="Make the current forecast the new original; the delay starts again from zero">Set as original</button>` : ''}</div>`;
       const fo = resetOrig.has(d.id) && !inDrawer ? origForm(d) : `${fd(d.from)}${origNote}${cust ? '' : `<div><button class="tl" data-ropen="${id}">Reset original</button></div>`}`;
-      const hist = openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
+      const hist = !cust && openHistory.has(d.id) ? `<tr class="hist"><td colspan="${span}">${histList(d)}</td></tr>` : '';
       return `<tr class="click" data-edit="delays" data-id="${id}">${selCell('delays', d)}<td data-l="What slipped" class="wide">${tt(d.item, d.kind)}${shareTag(d)}</td>`
         + `<td data-l="Original forecast">${fo}</td><td data-l="Current forecast">${fc}</td><td data-l="Delay">${delay}${cs('Logged ' + fd(d.logged))}</td>`
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
         + `<td data-l="Quarter" class="nw">${delayQuarter(d)}</td>`
         + (cust ? '' : `<td data-l="Revenue / billing" class="n">${d.revAmt ? '<div>' + fm(d.revAmt) + cs('revenue') + '</div>' : ''}${d.billAmt ? '<div>' + fm(d.billAmt) + cs('billing') + '</div>' : ''}${!d.revAmt && !d.billAmt ? '–' : ''}</td>`)
         + `<td data-l="Owner / recovery" class="mid">${tx(d.owner)}${cs(d.recovery ? 'Recovery: ' + esc(d.recovery) : '')}</td>`
-        + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${hideBtn('delays', d)}${editBtn('delays', d)}</div></td></tr>${hist}`;
+        + `<td data-l=""><div class="up">${cust ? '' : `<button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>`}${hideBtn('delays', d)}${editBtn('delays', d)}</div></td></tr>${hist}`;
     }, span) || `<tr><td class="empty" colspan="${span}">${S.delays.some((d) => d.pid === pid && visible('delays', d)) ? 'No delays match these filters.' : 'Nothing yet.'}</td></tr>`;
     const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause', 'Quarter'].concat(cust ? [] : ['Revenue / billing'], ['Owner / recovery'])
       .map((l) => `<th${l === 'Revenue / billing' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
@@ -3304,7 +3443,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       return `<div class="mchk" role="group" aria-labelledby="dr-${esc(c.k)}-l">${opts.map((o, i) => `<label class="fchip"><input type="checkbox"${i ? '' : ` id="dr-${esc(c.k)}"`} data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" data-multi="1" value="${esc(o)}"${cur.includes(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')}</div>`;
     }
     if (c.o) {
-      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
+      const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : (o0.includes('') ? ['', v, ...o0.filter((x) => x !== '')] : [v, ...o0]);
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
@@ -3402,7 +3541,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const shown = coll === 'search' ? actionResults().length : S[coll].filter((r) => (pid === 'all' ? !!proj(r.pid) : r.pid === Number(pid)) && (pid === 'all' ? visible(coll, r) : shownRow(coll, r))).length;
     const n = exportList(coll, pid).length, picked = coll !== 'search' && sel[coll] && n < shown;
     const b = (dest, l, std) => `<button data-export="${coll}" data-pid="${esc(pid)}" data-dest="${dest}"${std ? ' data-std="1"' : ''}>${l}</button>`;
-    const hist = coll === 'delays' ? `<button data-export="delays" data-pid="${esc(pid)}" data-dest="pc" data-histonly="1">Change history only (to this PC)</button>` : '';
+    const hist = coll === 'delays' && !cust ? `<button data-export="delays" data-pid="${esc(pid)}" data-dest="pc" data-histonly="1">Change history only (to this PC)</button>` : '';
     // A project whose sheet layout was kept at import exports in that layout, with the standard one a click away.
     const mine = pid !== 'all' && coll !== 'search' && keptLayout(proj(pid), coll);
     const std = mine ? b('pc', 'Download in standard format', true) + (cust ? '' : `<button data-layoutstd="${coll}" data-pid="${esc(pid)}">Always use the standard format</button>`) : '';
@@ -3410,6 +3549,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return `<details class="xmenu"><summary>Export ${picked ? n + ' selected' : 'all (' + n + ')'}</summary><div class="xm">${mine ? '<span class="cs">In your sheet’s format</span>' : ''}${b('pc', 'Download to this PC')}${sp}${hist}${std}</div></details>`;
   }
   async function exportExcel(coll, pid, given, label, dest, histOnly, std) {
+    if (histOnly && cust) return;
     try {
       await loadSheetJS();
       const list = given || exportList(coll, pid);
@@ -3453,7 +3593,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
           XLSX.utils.book_append_sheet(wb, ws, 'Comments and history');
         }
       }
-      if (coll === 'delays') {
+      if (coll === 'delays' && !cust) {
         const hist = [];
         // Newest change first within each delay, with the delay's current dates alongside.
         for (const d of list) for (const h of historyOf(d)) {
@@ -3635,12 +3775,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const legend = '<div class="legend"><span><i style="border:2px solid var(--mut)"></i>Planned</span><span><i style="background:var(--blue)"></i>Forecast on plan</span><span><i style="background:var(--acc)"></i>Forecast slipped</span></div>';
 
   function runway(pid, milestones) {
+    const coll = milestones ? 'milestones' : 'billing';
     const src = milestones ? S.milestones : S.billing;
     const open = milestones ? C.isOpenMilestone : C.isOpenBilling;
     const slip = milestones ? msSlip : billSlip;
     const late = milestones ? msLate : billLate;
     const items = src
-      .filter((b) => open(b) && (pid == null ? inType(b.pid) : b.pid === pid) && C.isDate(b.forecast))
+      .filter((b) => open(b) && visible(coll, b) && (pid == null ? inType(b.pid) : b.pid === pid) && C.isDate(b.forecast))
       .sort((a, b) => a.forecast.localeCompare(b.forecast) || String(a.name).localeCompare(String(b.name)));
     if (!items.length) return '<p class="empty">Nothing open.</p>';
     const { lo, span } = C.runwayBounds(items, today);
@@ -3693,7 +3834,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const ps = custProjects();
     const rows = ps.map((p) => {
       const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
-      const next = S.milestones.filter((m) => m.pid === p.id && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+      const next = S.milestones.filter((m) => m.pid === p.id && visible('milestones', m) && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
       return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
@@ -3701,13 +3842,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const pick = all.length > 1 ? `<details class="hhist noprint" id="cvpick"><summary>Projects in this view: ${ps.length} of ${all.length}</summary><div class="up" style="margin-top:6px">${all.map((p) => `<label class="fchip"><input type="checkbox" data-cvp="${esc(p.id)}" data-cname="${esc(cust)}"${ps.includes(p) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></details>` : '';
     const A = S.actions.filter((a) => ps.some((p) => p.id === a.pid) && visible('actions', a) && C.isOpenAction(a));
     const glance = A.length ? `<section class="pnl"><div class="ph"><h2>Open action items</h2>${chartSwitch('cust-actions')}</div>${chart('Open action items', ps.map((p, i) => [p.name, A.filter((a) => a.pid === p.id).length, null, `data-go="p-${esc(p.id)}"`]).filter((x) => x[1]), null)}</section>` : '';
+    const emptyMsg = 'No projects are currently included in this customer view.';
     const body = listMode.cust === 'table'
-      ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
-      : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div>${projectWidgets(ps)}</section>`;
-    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><div class="up noprint"><button data-crm="">Email this report</button></div></div>`
+      ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="5">${emptyMsg}</td></tr>`}</tbody></table></div></section>`
+      : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div>${ps.length ? projectWidgets(ps) : `<p class="empty">${emptyMsg}</p>`}</section>`;
+    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><div class="up noprint">${ps.length ? '<button data-crm="">Email this report</button>' : ''}</div></div>`
       + custHiddenBar(null) + pick + body + glance
-      + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>` : '')
-      + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>` : '');
+      + (o.runway && ps.length ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>` : '')
+      + (o.invoicing && ps.length ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>` : '');
   }
 
   /** Pick the customer to screen-share with. */
@@ -3818,23 +3960,33 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const PIE_NAMED = { Green: '#3f9a5c', Amber: '#d9902b', Red: '#c4413b', Critical: '#c4413b', High: '#d9702b', Medium: '#d9b02b', Low: '#8a96a3', 'No type': '#8a96a3', Unassigned: '#8a96a3', 'Not set': '#8a96a3' };
   const chartSwitch = (key) => `<div class="pmseg sm noprint" role="group" aria-label="Show as"><button data-chart="pie" aria-pressed="${chartMode === 'pie'}" class="${chartMode === 'pie' ? 'on' : ''}">Pie</button><button data-chart="list" aria-pressed="${chartMode === 'list'}" class="${chartMode === 'list' ? 'on' : ''}">List</button></div>`;
   /** A pie with its legend, or the plain list. items: [[label, count, colour?, attributes for a clickable label?, label html?]]. */
-  function chart(title, items, listHtml) {
+  function chart(title, items, listHtml, fmtVal) {
+    const fv = fmtVal || ((v) => String(v));
+    const neg = items.filter((x) => x[1] < 0);
     items = items.filter((x) => x[1] > 0);
     const tot = items.reduce((a, x) => a + x[1], 0);
-    if (!tot) return '<p class="cs-i">Nothing to show.</p>';
-    const col = (x, i) => x[2] || PIE_NAMED[x[0]] || PIE_COL[i % PIE_COL.length];
+    const col = (x, i) => x[2] || (Object.prototype.hasOwnProperty.call(PIE_NAMED, x[0]) ? PIE_NAMED[x[0]] : PIE_COL[i % PIE_COL.length]);
     const lab = (x) => x[3] ? `<button class="rowbtn" ${x[3]}>${x[4] || esc(x[0])}</button>` : (x[4] || esc(x[0]));
-    if (chartMode === 'list') return listHtml || `<ul class="mini">${items.map((x) => `<li><span>${lab(x)}</span><span class="n">${x[1]}</span></li>`).join('')}</ul>`;
+    if (chartMode === 'list') {
+      if (!tot && !neg.length) return '<p class="cs-i">Nothing to show.</p>';
+      return listHtml || `<ul class="mini">${items.concat(neg).map((x) => `<li><span>${lab(x)}</span><span class="n">${esc(fv(x[1]))}</span></li>`).join('')}</ul>`;
+    }
+    if (!tot) {
+      return neg.length
+        ? `<p class="cs-i">Negative totals (${esc(neg.map((x) => x[0] + ' ' + fv(x[1])).join(', '))}) cannot be shown as a pie; switch to List.</p>`
+        : '<p class="cs-i">Nothing to show.</p>';
+    }
     let a = -Math.PI / 2, paths = '';
     items.forEach((x, i) => {
       const f = x[1] / tot;
-      if (f >= 0.9999) { paths += `<circle r="1" fill="${col(x, i)}"><title>${esc(x[0])}: ${x[1]}</title></circle>`; return; }
+      if (f >= 0.9999) { paths += `<circle r="1" fill="${col(x, i)}"><title>${esc(x[0])}: ${esc(fv(x[1]))}</title></circle>`; return; }
       const b = a + f * 2 * Math.PI, big = f > 0.5 ? 1 : 0;
-      paths += `<path d="M0 0L${Math.cos(a).toFixed(4)} ${Math.sin(a).toFixed(4)}A1 1 0 ${big} 1 ${Math.cos(b).toFixed(4)} ${Math.sin(b).toFixed(4)}Z" fill="${col(x, i)}"><title>${esc(x[0])}: ${x[1]}</title></path>`;
+      paths += `<path d="M0 0L${Math.cos(a).toFixed(4)} ${Math.sin(a).toFixed(4)}A1 1 0 ${big} 1 ${Math.cos(b).toFixed(4)} ${Math.sin(b).toFixed(4)}Z" fill="${col(x, i)}"><title>${esc(x[0])}: ${esc(fv(x[1]))}</title></path>`;
       a = b;
     });
-    return `<div class="piew"><svg viewBox="-1.05 -1.05 2.1 2.1" class="pie" role="img" aria-label="${esc(title)}: ${esc(items.map((x) => x[0] + ' ' + x[1]).join(', '))}">${paths}</svg>`
-      + `<ul class="leg">${items.map((x, i) => `<li><i style="background:${col(x, i)}" aria-hidden="true"></i><span>${lab(x)}</span><span class="n">${x[1]} <span class="cs-i">${Math.round((x[1] / tot) * 100)}%</span></span></li>`).join('')}</ul></div>`;
+    return `<div class="piew"><svg viewBox="-1.05 -1.05 2.1 2.1" class="pie" role="img" aria-label="${esc(title)}: ${esc(items.map((x) => x[0] + ' ' + fv(x[1])).join(', '))}">${paths}</svg>`
+      + `<ul class="leg">${items.map((x, i) => `<li><i style="background:${col(x, i)}" aria-hidden="true"></i><span>${lab(x)}</span><span class="n">${esc(fv(x[1]))} <span class="cs-i">${Math.round((x[1] / tot) * 100)}%</span></span></li>`).join('')}</ul></div>`
+      + (neg.length ? `<p class="cs">Excluded negative totals: ${esc(neg.map((x) => x[0] + ' ' + fv(x[1])).join(', '))}</p>` : '');
   }
   /** At a glance: health of the projects, open action items by status, and billing by status, as pies or lists. */
   function glancePanel(pids, key) {
@@ -3848,7 +4000,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return `<section class="pnl glance"><div class="ph"><h2>At a glance</h2>${chartSwitch(key)}</div><div class="glg">`
       + box('Project health', chart('Project health', by(P, 'health', O.health)))
       + box('Open action items by status', chart('Open action items by status', by(A, 'status', O.actionStatus.filter((x) => C.isOpenAction({ status: x })))))
-      + box('Billing by status (amount)', chart('Billing by status', amt, `<ul class="mini">${amt.filter((x) => x[1]).map((x) => `<li><span>${esc(x[0])}</span><span class="n">${esc(money(x[1]))}</span></li>`).join('')}</ul>`).replace(/(<span class="n">)(\d+)( <span class="cs-i">)/g, (m0, a1, n, a3) => a1 + esc(moneyShort(+n)) + a3))
+      + box('Billing by status (amount)', chart('Billing by status', amt, `<ul class="mini">${amt.filter((x) => x[1]).map((x) => `<li><span>${esc(x[0])}</span><span class="n">${esc(money(x[1]))}</span></li>`).join('')}</ul>`, moneyShort))
       + '</div></section>';
   }
 
@@ -3861,17 +4013,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   function projectWidgets(ps) {
     if (!ps.length) return '<p class="empty">No projects.</p>';
     const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
-    return `<div class="wgrid">${ps.map((p) => {
+    return `<div class="wgrid" role="list" aria-label="Projects">${ps.map((p) => {
       const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a)), st = stats(p.id);
-      const nm = S.milestones.filter((m) => m.pid === p.id && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+      const nm = S.milestones.filter((m) => m.pid === p.id && visible('milestones', m) && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
       const late = A.filter(actLate).length;
-      return `<button class="wcard" data-go="p-${esc(p.id)}"><span class="wh"><span>${esc(p.name)}</span>${cust ? '' : pill(healthClass(p.health), p.health || 'Green')}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span>`
+      return `<article class="wcard" role="listitem"><div class="wh"><button type="button" class="wtrig" data-go="p-${esc(p.id)}">${esc(p.name)}</button>${cust ? '' : pill(healthClass(p.health), p.health || 'Green')}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></div>`
         + `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–'))}${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${line('Open action items', A.filter(C.isOpenAction).length)}${line('Overdue', late ? pill('p-bad', late) : 0)}`
-        + (cust ? '' : line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('High risks', st.risk)) + '</ul></button>';
+        + (cust ? '' : line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('High risks', st.risk)) + '</ul></article>';
     }).join('')}</div>`;
   }
-  /** Portfolio filter test for the widgets (the table applies the same filters row by row). */
-  const rowsPass = (p) => { const q = lc(pf.q).trim(); return (!pf.pm || lc(p.pm).trim() === pf.pm) && (!pf.rvp || lc(p.rvp).trim() === pf.rvp) && (!q || [p.name, p.customer, p.pm, p.rvp, p.oracle].some((x) => lc(x).includes(q))); };
 
   /* ---------- programs ---------- */
 
@@ -3880,18 +4030,19 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const progPids = (g) => g.pids.filter((id) => proj(id));
   const worstHealth = (ps) => (ps.some((p) => p.health === 'Red') ? 'Red' : ps.some((p) => p.health === 'Amber') ? 'Amber' : 'Green');
   const progDraft = {}; // program id -> { health, note } typed but not saved
+  const progPickOpen = new Set(); // program ids with "Choose projects" open
   function programsView() {
     const G = programs();
     const card = (g) => {
       const ids = progPids(g), st = stats(ids), ps = ids.map(proj);
       const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
-      return `<button class="wcard" data-go="prog-${g.id}"><span class="wh"><span>${esc(g.name)}</span>${pill(healthClass(g.health), g.health)}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span><ul class="wl">`
+      return `<article class="wcard" role="listitem"><div class="wh"><button type="button" class="wtrig" data-go="prog-${g.id}">${esc(g.name)}</button>${pill(healthClass(g.health), g.health)}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></div><ul class="wl">`
         + line('Projects', ids.length) + line('Project health', ['Red', 'Amber', 'Green'].map((h) => ps.filter((p) => (p.health || 'Green') === h).length + ' ' + h.toLowerCase()).join(' · '))
-        + line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('Overdue action items', st.actOver ? pill('p-bad', st.actOver) : 0) + line('High risks', st.risk) + '</ul></button>';
+        + line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('Overdue action items', st.actOver ? pill('p-bad', st.actOver) : 0) + line('High risks', st.risk) + '</ul></article>';
     };
     const rows = G.map((g) => { const ids = progPids(g), st = stats(ids); return `<tr class="click" data-go="prog-${g.id}"><td data-l="Program"><a class="rowlink" href="#prog-${g.id}">${esc(g.name)}</a></td><td data-l="Health">${pill(healthClass(g.health), g.health)}</td><td class="n" data-l="Projects">${ids.length}</td><td class="n" data-l="Billing slipped">${st.slipAmt ? esc(money(st.slipAmt)) : '–'}</td><td class="n" data-l="Overdue actions">${st.actOver || '–'}</td><td class="n" data-l="High risks">${st.risk || '–'}</td></tr>`; }).join('');
     return `<div class="head"><div><h1>Programs</h1><p class="sub">Groups of projects with their own status. ${plural(G.length, 'program')}.</p></div><button class="pri" data-newprog="1">+ New program</button></div>`
-      + (G.length ? `<section class="pnl"><div class="ph"><h2>All programs</h2>${lmodeSwitch('programs')}</div>` + (listMode.programs === 'widgets' ? `<div class="wgrid">${G.map(card).join('')}</div>`
+      + (G.length ? `<section class="pnl"><div class="ph"><h2>All programs</h2>${lmodeSwitch('programs')}</div>` + (listMode.programs === 'widgets' ? `<div class="wgrid" role="list" aria-label="Programs">${G.map(card).join('')}</div>`
         : `<div class="scroll"><table class="stack"><thead><tr><th>Program</th><th>Health</th><th class="n">Projects</th><th class="n">Billing slipped</th><th class="n">Overdue actions</th><th class="n">High risks</th></tr></thead><tbody>${rows}</tbody></table></div>`) + '</section>'
         : '<p class="empty">No programs yet. Select + New program, then choose its projects.</p>');
   }
@@ -3900,14 +4051,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const log = g.healthLog.slice().reverse(), last = log[0];
     const opts = O.health.map((h) => `<option${(dr.health || g.health) === h ? ' selected' : ''}>${h}</option>`).join('');
     const members = ps.map((p) => { const s2 = stats(p.id); return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a><span class="cs-i"> · ${esc(p.customer || '')}</span></td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td><td class="n" data-l="Billing slipped">${s2.slipAmt ? esc(money(s2.slipAmt)) : '–'}</td><td class="n" data-l="Overdue actions">${s2.actOver || '–'}</td><td class="n" data-l="High risks">${s2.risk || '–'}</td></tr>`; }).join('');
-    return `<a href="#programs" class="crumb">← Programs</a><div class="head"><div><h1>${esc(g.name)}</h1><p class="sub">${pill(healthClass(g.health), g.health)} ${plural(ids.length, 'project')}${g.owner ? ' · owner ' + esc(g.owner) : ''} · projects are ${worstHealth(ps).toLowerCase()} at worst</p></div><div class="up"><a class="btnlink pri" href="#summary-g${g.id}">Program status</a></div></div>`
+    return `<a href="#programs" class="crumb">← Programs</a><div class="head"><div><h1>${esc(g.name)}</h1><p class="sub">${pill(healthClass(g.health), g.health)} ${plural(ids.length, 'project')}${g.owner ? ' · owner ' + esc(g.owner) : ''}${ids.length ? ' · projects are ' + worstHealth(ps).toLowerCase() + ' at worst' : ''}</p></div><div class="up"><a class="btnlink pri" href="#summary-g${g.id}">Program status</a></div></div>`
       + figs(st, ids)
       + `<section class="pnl" id="s-pghealth"><div class="ph"><h2>Program health ${pill(healthClass(g.health), g.health)}</h2></div><p class="hnow">${last ? `${esc(last.note)} <span class="cs-i">· ${esc(when(last.at))}${last.by ? ' · ' + esc(last.by) : ''}</span>` : '<span class="cs-i">No program health updates yet.</span>'}</p>`
       + `<div class="up"><label>Health <select id="pg-h" data-pg="${g.id}">${opts}</select></label><label style="flex:1 1 20em">Comment (required) <input id="pg-note" data-pg="${g.id}" value="${esc(dr.note || '')}" placeholder="What changed and why"></label><button class="pri" data-pghsave="${g.id}">Update program health</button></div>`
       + `<details class="hhist"><summary>Health history (${log.length})</summary><ul class="hlog">${log.map((h) => `<li><div class="hl-top">${pill(healthClass(h.health), h.health)}<span class="cs-i">${esc(when(h.at))}${h.by ? ' · ' + esc(h.by) : ''}</span></div><div>${esc(h.note)}</div></li>`).join('') || '<li class="cs-i">None yet.</li>'}</ul></details></section>`
       + glancePanel(ids, 'prog')
       + `<section class="pnl"><div class="ph"><h2>Projects in this program</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Overdue actions</th><th class="n">High risks</th></tr></thead><tbody>${members || '<tr><td class="empty" colspan="5">No projects yet. Choose them below.</td></tr>'}</tbody></table></div>`
-      + `<details class="hhist"${ids.length ? '' : ' open'}><summary>Choose projects (${ids.length} of ${S.projects.length})</summary><div class="up" style="margin-top:6px">${S.projects.map((p) => `<label class="fchip"><input type="checkbox" data-pgp="${esc(p.id)}" data-pg="${g.id}"${ids.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></details></section>`
+      + `<details class="hhist" data-pgpick="${g.id}"${!ids.length || progPickOpen.has(g.id) ? ' open' : ''}><summary>Choose projects (${ids.length} of ${S.projects.length})</summary><div class="up" style="margin-top:6px">${S.projects.map((p) => `<label class="fchip"><input type="checkbox" data-pgp="${esc(p.id)}" data-pg="${g.id}"${ids.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></details></section>`
       + `<section class="pnl"><h2>Program details</h2><div class="grid2"><div><label for="pg-name">Program name</label><input id="pg-name" data-pgk="name" data-pg="${g.id}" value="${esc(g.name)}"></div><div><label for="pg-owner">Owner</label><input id="pg-owner" data-pgk="owner" data-pg="${g.id}" value="${esc(g.owner)}"></div></div>`
       + `<div style="margin-top:10px"><label for="pg-notes">Notes</label><textarea id="pg-notes" data-pgk="notes" data-pg="${g.id}" rows="3">${esc(g.notes)}</textarea></div><p class="up"><button class="x" data-pgdel="${g.id}">Delete program</button><span class="cs-i">Deleting a program keeps its projects.</span></p></section>`;
   }
@@ -3951,7 +4102,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}${who.length ? ' for ' + esc(who.join(' and ')) : ''}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
       + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div><div role="tabpanel">${figs(st, null)}`
       + glancePanel(shown.map((p) => p.id), 'portfolio')
-      + (listMode.portfolio === 'widgets' ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}${projectWidgets(shown.filter((p) => !filtered || rowsPass(p)))}</section>` : '')
+      + (listMode.portfolio === 'widgets' ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}${projectWidgets(shown)}</section>` : '')
       + (listMode.portfolio === 'widgets' ? '' : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`)
       + bvrPanel(null)
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section></div>`;
@@ -4053,7 +4204,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const owners = [...new Map(all.flatMap((a) => C.ownerList(a.owner)).map((x) => [lc(x), x])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     const quick = f.owner || f.severity || f.urgency || f.open;
     return colFilterBar('actions', p.id)
-      + (quick ? `<div class="up auditf fbar"><span class="cs-i">From the open-items counts: showing ${n} of ${all.length}${[f.open ? 'open' : '', f.owner ? 'owner ' + ((owners.find(([k2]) => k2 === f.owner) || [])[1] || 'unassigned') : '', f.severity ? 'severity ' + f.severity : '', f.urgency ? 'priority ' + f.urgency : ''].filter(Boolean).map((x) => ' · ' + x).join('')}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear</button></div>` : '')
+      + (quick ? `<div class="up auditf fbar"><span class="cs-i">From the open-items counts: showing ${n} of ${all.length}${[f.open ? 'open' : '', f.owner ? 'owner ' + esc((owners.find(([k2]) => k2 === f.owner) || [])[1] || 'unassigned') : '', f.severity ? 'severity ' + esc(f.severity) : '', f.urgency ? 'priority ' + esc(f.urgency) : ''].filter(Boolean).map((x) => ' · ' + x).join('')}</span><button class="x" id="ai-clear" data-pid="${esc(p.id)}">Clear</button></div>` : '')
       + openBreakdown(p, all);
   }
 
@@ -4219,7 +4370,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         return H.length ? `<div class="bars"><div class="br"><span>${done} of ${H.length} complete</span><div class="tr"><i style="width:${pc}%"></i></div><span class="v">${pc}%</span></div></div><ul class="wl">${line('Overdue items', late ? pill('p-bad', late) : 0)}${line('Status', esc(handoverStatus(p.id)))}</ul>` : '<p class="cs-i">No handover checklist yet.</p>'; },
       people: () => `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–')) + line('Project manager', esc(p.pm || '–')) + line('Delivery manager', esc(p.dm || '–'))}${line('Customer stakeholders', Cs.length)}</ul>`,
     };
-    const cards = tabsList.map(([k, l]) => `<button class="wcard" data-wopen="${k}" data-pid="${esc(p.id)}"><span class="wh"><span>${esc(l)}</span>${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span>${(body[k] || (() => ''))()}</button>`).join('');
+    const cards = tabsList.map(([k, l]) => `<article class="wcard" role="listitem"><div class="wh"><button type="button" class="wtrig" data-wopen="${k}" data-pid="${esc(p.id)}">${esc(l)}</button>${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></div>${(body[k] || (() => ''))()}</article>`).join('');
     return `<div class="wgrid" role="list" aria-label="Project sections">${cards}</div><p class="cs">Select a widget to open that section full screen. Press Esc or ← All widgets to come back.</p>`;
   }
 
@@ -4337,10 +4488,17 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (d.subc) return `[data-subc="${CSS.escape(d.subc)}"]`;
     if (d.rvpname != null) return `[data-rvpname="${CSS.escape(d.rvpname)}"]`;
     if (d.rvpemail != null) return `[data-rvpemail="${CSS.escape(d.rvpemail)}"]`;
+    if (d.aik && d.aiv != null) return `[data-aik="${CSS.escape(d.aik)}"][data-aiv="${CSS.escape(d.aiv)}"]` + (d.pid ? `[data-pid="${CSS.escape(d.pid)}"]` : '');
+    if (d.rr && d.rk && d.rf) return `[data-rr="${CSS.escape(d.rr)}"][data-rk="${CSS.escape(d.rk)}"][data-rf="${CSS.escape(d.rf)}"]`;
+    if (d.cvp && d.cname) return `[data-cvp="${CSS.escape(d.cvp)}"][data-cname="${CSS.escape(d.cname)}"]`;
+    if (d.cvo && d.cname) return `[data-cvo="${CSS.escape(d.cvo)}"][data-cname="${CSS.escape(d.cname)}"]`;
+    if (d.pgp && d.pg) return `[data-pgp="${CSS.escape(d.pgp)}"][data-pg="${CSS.escape(d.pg)}"]`;
+    if (d.cfclr && d.cfk) return `[data-cfclr="${CSS.escape(d.cfclr)}"][data-cfk="${CSS.escape(d.cfk)}"]`;
+    if (d.cfpre != null && d.cfk) return `[data-cfpre="${CSS.escape(d.cfpre)}"][data-cfk="${CSS.escape(d.cfk)}"]` + (d.v != null ? `[data-v="${CSS.escape(d.v)}"]` : '');
     if (d.e && d.id && d.k) return `[data-e="${CSS.escape(d.e)}"][data-id="${CSS.escape(d.id)}"][data-k="${CSS.escape(d.k)}"]`;
     const tag = el.tagName ? el.tagName.toLowerCase() : '';
-    for (const a of ['health', 'fold', 'look', 'theme', 'del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab', 'inv', 'edit', 'finmap', 'smode']) {
-      if (d[a] != null) return `${tag}[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '');
+    for (const a of ['health', 'fold', 'look', 'theme', 'del', 'add', 'go', 'sc', 'pt', 'pickfin', 'readfin', 'unlink', 'srcedit', 'hist', 'rsopen', 'sel', 'selall', 'ptab', 'inv', 'edit', 'finmap', 'smode', 'crm', 'chart', 'lmode', 'grid', 'pmode', 'wopen', 'chide', 'cshow', 'sstpre', 'cfall']) {
+      if (d[a] != null) return `${tag}[data-${a}="${CSS.escape(d[a])}"]` + (d.id ? `[data-id="${CSS.escape(d.id)}"]` : '') + (d.pid ? `[data-pid="${CSS.escape(d.pid)}"]` : '');
     }
     return null;
   }
@@ -4455,6 +4613,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (e.target.id && /^sg-/.test(e.target.id)) { if (e.target.open) sOpen.add(e.target.id); else sOpen.delete(e.target.id); }
     if (e.target.id && /^(cf|cfp|sst)-/.test(e.target.id)) { if (e.target.open) cfOpen.add(e.target.id); else cfOpen.delete(e.target.id); }
     if (e.target.dataset && e.target.dataset.attnd) attnOpen[e.target.dataset.attnd] = e.target.open;
+    if (e.target.dataset && e.target.dataset.pgpick) { const gid = Number(e.target.dataset.pgpick); if (e.target.open) progPickOpen.add(gid); else progPickOpen.delete(gid); }
   }, true);
   function summaryView() {
     const chk = (k, l) => `<label class="chk"><input type="checkbox" data-sum="${k}"${sumOpt[k] ? ' checked' : ''}> ${l}</label>`;
@@ -4577,7 +4736,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
       body = `<section class="pnl"><div class="up auditf"><label>Owner <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
         + distinctSel('s-org', 'Owner organization', 'All organizations', 'org') + distinctSel('s-group', 'Responsible group', 'All groups', 'group', true)
-        + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label><div class="sstw"><span class="cs-i">Status</span>${msel('sst-status', 'Status', O.actionStatus.map((x) => [x, x]), srch.st, 'data-sst="1"', `<div class="mpre"><button type="button" class="tl" data-sstpre="open">Open only</button><button type="button" class="tl" data-sstpre="">All</button></div>`)}</div><label class="chk"><input type="checkbox" id="s-late"${srch.late ? ' checked' : ''}> Overdue only</label>`
+        + `<label>Project <select id="s-pid">${projOpt(srch.pid)}</select></label>${msel('sst-status', 'Status', O.actionStatus.map((x) => [x, x]), srch.st, 'data-sst="1"', `<div class="mpre"><button type="button" class="tl" data-sstpre="open">Open only</button><button type="button" class="tl" data-sstpre="">All</button></div>`)}<label class="chk"><input type="checkbox" id="s-late"${srch.late ? ' checked' : ''}> Overdue only</label>`
         + `<label style="flex:1 1 14em">Keyword <input id="s-q" type="search" value="${esc(srch.q)}" placeholder="Words in the action, resource, group, organization…"></label></div>`
         + `<div class="ph"><p class="sub">${plural(rows.length, 'action item')}</p>${exportMenu('search', 'all')}</div>`
         + `<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Action</th><th>Owner organization</th><th>Responsible group</th><th>Owner(s)</th><th>Due</th><th>Status</th><th>Severity</th></tr></thead><tbody>${tr}</tbody></table></div></section>`;
@@ -4601,11 +4760,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const msg = authMsg ? `<p class="sub err" role="alert">${esc(authMsg)}</p>` : '';
     const keep = { 'au-name': authDraft.name, 'au-email': authDraft.email };
     const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''}${keep[id] ? ` value="${esc(keep[id])}"` : ''} required></div>`;
-    const stuck = authDraft.email && (wrongPin[lc(authDraft.email)] || 0) >= 3 && findUser(authDraft.email);
     if (authMode === 'reset') {
       return `<section class="pnl authbox"><h1>Reset your PIN</h1><p class="sub">${WS
         ? 'Ask an admin for a reset code: in Delivery Desk they open <b>Audit log</b>, find you under <b>People with an account</b> and select <b>Reset PIN</b>. The code works once, for 24 hours.'
-          + ((S.users || []).filter((u) => u.admin).length ? ` Admins here: ${esc((S.users || []).filter((u) => u.admin).map((u) => u.name).join(', '))}.` : '')
         : 'In sample mode accounts are kept in this browser, so you can set a new PIN here.'}</p>`
         + `<form id="authform" data-mode="reset" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${WS ? f('au-code', 'Reset code from the admin', 'text', 'inputmode="numeric" autocomplete="one-time-code"') : ''}`
         + `${f('au-pin', 'New PIN or password (at least 4 characters)', 'password', 'autocomplete="new-password" minlength="4"')}${f('au-pin2', 'Repeat it', 'password', 'autocomplete="new-password" minlength="4"')}`
@@ -4618,7 +4775,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + `${msg}<p class="up"><button class="pri" type="submit">Create account and sign in</button>${first ? '' : '<button type="button" id="au-tosignin">I already have an account</button>'}</p></form>`
       : `<h1>Sign in</h1><p class="sub">Sign in to ${where}.</p>`
         + `<form id="authform" data-mode="signin" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${f('au-pin', 'PIN or password', 'password', 'autocomplete="current-password"')}`
-        + `${msg}${stuck ? '<p class="sub">Forgotten your PIN? <button type="button" class="tl" id="au-toreset">Reset your PIN</button></p>' : ''}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
+        + `${msg}<p class="sub">Forgotten your PIN? <button type="button" class="tl" id="au-toreset">Reset your PIN</button></p><p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
     return `<section class="pnl authbox">${body}<p class="sub">Project details show only after sign-in. Sign-in also records who makes each change in the audit log. Who can open the files at all is controlled by the SharePoint folder's permissions.${WS ? '' : ' In sample mode accounts are kept in this browser.'}</p></section>`;
   }
 
@@ -4638,11 +4795,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       || `<tr><td class="empty" colspan="5">${auditCache ? 'No entries match.' : 'Loading…'}</td></tr>`;
     const lastIn = (email) => { const e = all.find((x) => x.user === email && x.action === 'Signed in'); return e ? when(e.at) : '–'; };
     const admins = (S.users || []).filter((u) => u.admin).length;
-    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
-      + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
-      + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-pinreset="${esc(u.email)}">Reset PIN</button><button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div>`
-      + (lastResetCode && lastResetCode.email === u.email ? `<div class="cs">Give ${esc(u.name)} this one-time code: <b class="code">${esc(lastResetCode.code)}</b> (valid 24 hours). They choose <b>Reset your PIN</b> on the sign-in page.</div>` : u.reset && Date.parse(u.reset.until) > Date.now() ? `<div class="cs-i">PIN reset code issued, valid until ${esc(when(u.reset.until))}</div>` : '')
-      + '</td></tr>').join('');
+    const userRows = (S.users || []).map((u) => {
+      const activeReset = !!(u.reset && Number.isFinite(Date.parse(u.reset.until)) && Date.parse(u.reset.until) > Date.now());
+      return `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
+        + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
+        + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-pinreset="${esc(u.email)}">Reset PIN</button><button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div>`
+        + (activeReset && lastResetCode && lastResetCode.email === u.email ? `<div class="cs">Give ${esc(u.name)} this one-time code: <b class="code">${esc(lastResetCode.code)}</b> (valid 24 hours). They choose <b>Reset your PIN</b> on the sign-in page.</div>` : activeReset ? `<div class="cs-i">PIN reset code issued, valid until ${esc(when(u.reset.until))}</div>` : '')
+        + '</td></tr>';
+    }).join('');
     return `<div class="head"><div><h1>Audit log</h1><p class="sub">${admin ? 'Every sign-in and change by everyone' : 'Your own sign-ins and changes. Admins see everyone’s'}, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
       + `<section class="pnl"><div class="up auditf">${admin ? `<label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>` : ''}`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
@@ -4689,7 +4849,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     hdr();
     let h = location.hash.slice(1) || 'portfolio';
     // Project details show only after sign-in, in a shared workspace and in sample mode.
-    if (!authed) { nav.innerHTML = ''; jumpbox.innerHTML = ''; document.body.classList.remove('custmode', 'menu-open'); app.innerHTML = loginView(); syncOverlays(); return; }
+    if (!authed) { nav.innerHTML = ''; jumpbox.innerHTML = ''; document.body.classList.remove('custmode', 'menu-open', 'wfull'); app.innerHTML = loginView(); syncOverlays(); return; }
     if (h === 'signin') { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); }
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
     if (h.startsWith('summary-')) {
@@ -4700,8 +4860,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const g = h.startsWith('prog-') ? prog(h.slice(5)) : null;
     if (g) h = 'prog';
     if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted', 'programs', 'prog'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
-    // Customer view: only the customer's home and their own projects can be reached.
-    if (cust && !custProjects().length) setCust('');
+    // Customer view: only the customer's home and their own included projects can be reached (never auto-exit onto internal data).
     if (cust && (p ? p.customer !== cust || (cvo().off || []).includes(p.id) : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''} title="${esc(l)}">${ICON[id] || ''}<span>${l}</span></a>`;
     const health = { Green: 'var(--s-green)', Amber: 'var(--s-orange)', Red: 'var(--s-red)' };
@@ -4820,27 +4979,28 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (u.version) by.set(key, u.version);
     }
   }
-  function onFieldChange(el) {
+  function onFieldChange(el, batch) {
     const coll = el.dataset.e, k = el.dataset.k;
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
-    if (!r) return;
+    if (!r) return false;
+    const col = (SCHEMA[coll] || []).find((c) => c.k === k);
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
-    if (coll === 'projects' && k === 'name' && !el.value.trim()) { el.value = r.name; return; } // a project always has a name
+    if (coll === 'projects' && k === 'name' && !el.value.trim()) { el.value = r.name; return false; } // a project always has a name
     const wasClosed = isClosedRow(coll, r);
     if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
       && !(coll === 'billing' && linkedColl(proj(r.pid), 'billing'))) {
       // Reopening a closed item asks why: put the status back and open the reopen box in its drawer.
       reopenDraft[coll + '|' + r.id] = { status: REOPEN_TO[coll].includes(el.value) ? el.value : REOPEN_TO[coll][0], note: '' };
       el.value = r.status;
-      if (cust) { say('Reopen it outside customer view.'); return; }
+      if (cust) { say('Reopen it outside customer view.'); return false; }
       openDrawer(coll, r.id);
       const t2 = document.getElementById('ro-note'); if (t2) { t2.focus(); t2.scrollIntoView({ block: 'center' }); }
       say('Add a comment to reopen it.');
-      return;
+      return false;
     }
     if (el.dataset.multi) {
       const picked = [...document.querySelectorAll(`input[data-multi][data-e="${CSS.escape(coll)}"][data-id="${CSS.escape(String(r.id))}"][data-k="${CSS.escape(k)}"]:checked`)].map((x) => x.value);
-      if (!picked.length) { el.checked = true; say('Keep at least one ticked.'); return; }
+      if (!picked.length) { el.checked = true; say('Keep at least one ticked.'); return false; }
       el.value = picked.join('; ');
     }
     const isSingleEmail = (coll === 'projects' && ['pmEmail', 'dmEmail', 'rvpEmail'].includes(k))
@@ -4848,14 +5008,21 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const isMultiEmail = (coll === 'actions' && k === 'ownerEmail') || (coll === 'projects' && ['invTo', 'invCc', 'stake'].includes(k));
     if (isSingleEmail) {
       const cleaned = C.emailOrBlank(el.value);
-      if (el.value.trim() && !cleaned) { say('That doesn\u2019t look like an email address.'); el.setAttribute('aria-invalid', 'true'); el.value = old == null ? '' : old; return; }
+      if (el.value.trim() && !cleaned) { say('That doesn\u2019t look like an email address.'); el.setAttribute('aria-invalid', 'true'); el.value = old == null ? '' : old; return false; }
       el.removeAttribute('aria-invalid');
       r[k] = cleaned;
     } else if (isMultiEmail) {
       const cleaned = C.emailList(el.value);
-      if (el.value.trim() && !cleaned) { say('Enter at least one valid email address.'); el.setAttribute('aria-invalid', 'true'); el.value = old == null ? '' : old; return; }
+      if (el.value.trim() && !cleaned) { say('Enter at least one valid email address.'); el.setAttribute('aria-invalid', 'true'); el.value = old == null ? '' : old; return false; }
       el.removeAttribute('aria-invalid');
       r[k] = cleaned;
+    } else if (col && col.multi && !el.dataset.multi) {
+      const allowed = optsOf(col, r) || O.riskArea;
+      const cleaned = C.pickMany(el.value, allowed, '');
+      if (!cleaned) { say('Choose one or more valid values: ' + allowed.join(', ')); el.setAttribute('aria-invalid', 'true'); el.value = old == null ? '' : old; return false; }
+      el.removeAttribute('aria-invalid');
+      r[k] = cleaned;
+      el.value = cleaned;
     } else if (coll === 'projects' && (k === 'groups' || k === 'systems')) {
       r[k] = el.value.split(/[\n;]/).map((g) => g.trim()).filter((g, i, a) => g && a.indexOf(g) === i);
     } else {
@@ -4877,8 +5044,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     }
     const now = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
     if (String(old == null ? '' : old) !== String(now)) {
-      const col = (SCHEMA[coll] || []).find((c) => c.k === k);
-      const lab = document.querySelector(`label[for="${el.id}"]`);
+      const lab = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
       const field = col ? col.l : lab ? lab.textContent : el.getAttribute('aria-label') || k;
       if (coll === 'delays') historyOf(r).push({ at: stamp(), what: field + ' changed', from: old == null ? '' : old, to: r[k], by: byName() });
       else if (HIST_COLLS.has(coll)) addHist(r, { what: field + ' changed', from: old == null ? '' : old, to: r[k] });
@@ -4893,8 +5059,11 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const msg = logForecastMove(coll === 'billing' ? 'Billing' : 'Milestone', r, old, r[k]);
       if (msg && !cust) pendingToast = msg; // the delay is logged as internal: don't mention it on a customer's screen
     }
-    save();
-    queueRender();
+    if (!batch) {
+      save();
+      queueRender();
+    }
+    return true;
   }
 
   /* ---------- Excel reading ---------- */
@@ -4967,7 +5136,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const before = ws['!ref'] || '';
       ws['!ref'] = r1 < 0 ? 'A1:A1' : XL.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r1, c: c1 } });
       ws['!ddcells'] = (r1 + 1) * (c1 + 1);
-      sizes.push(`${r1 + 1} rows x ${c1 + 1} cols (${n} filled${before && before !== ws['!ref'] ? ', range trimmed from ' + before.split(':')[1] : ''})`);
+      sizes.push(`${r1 + 1} rows x ${c1 + 1} cols (${n} filled${before && before.includes(':') && before !== ws['!ref'] ? ', range trimmed from ' + before.split(':')[1] : ''})`);
     }
     diag('step', `Parsed in ${Math.round(performance.now() - t0)} ms: ${wb.SheetNames.length} sheets: ${sizes.join('; ')}`);
     const props = (wb.Workbook && wb.Workbook.WBProps) || {};
@@ -5004,8 +5173,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const MAP_LABELS = { billF: 'Billing forecast', billA: 'Billing actual (invoiced)', revF: 'Revenue forecast', revA: 'Revenue actual (recognized)', nameCol: 'Billing milestone name (optional)' };
   function guessMap(p, wb, opts, pickSheet) {
     let last = S.settings.lastFinMap || {};
-    if (pickSheet && pickSheet !== last.sheet) last = {}; // another sheet chosen in the window: guess afresh for it
     const sheet = pickSheet || (wb.SheetNames.includes(last.sheet) ? last.sheet : wb.SheetNames[0]);
+    if (last.sheet && last.sheet !== sheet) last = {}; // different sheet or different workbook: guess afresh for it
     const aoa = sheetArrays(wb, sheet);
     const m = Object.assign({ layout: 'rows', headerRow: C.guessHeaderRow(aoa) }, last, { sheet, projVal: '' });
     if (last.sheet !== sheet) m.headerRow = C.guessHeaderRow(aoa);
@@ -5121,6 +5290,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (k === 'sheet' || k === 'headerRow') {
       const t = C.sheetTable(sheetArrays(mapper.ctx.wb, m.sheet), Number(m.headerRow));
       for (const c of ['projCol', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol']) if (!t.headers.includes(m[c])) m[c] = '';
+      m.qCols = null;
     }
     if (k === 'projCol') m.projVal = '';
     if (k === 'labelCol') { m.billLabel = ''; m.revLabel = ''; }
@@ -5169,7 +5339,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   function mapSummary(p) {
     const m = p.finMap;
     if (!m) return '';
-    return `<div class="cs">Columns: sheet “${esc(m.sheet)}”${m.projCol ? `, ${esc(m.projCol)} = ${esc(m.projVal)}` : ''}, ${m.layout === 'columns' ? 'months across the columns' : 'one row per month'} · <button class="btnlink" data-finunmap="${esc(p.id)}">Stop using the mapping</button></div>`;
+    const lay = m.layout === 'periods' ? 'months or quarters across the columns' : m.layout === 'columns' ? 'months across the columns' : 'one row per month';
+    return `<div class="cs">Columns: sheet “${esc(m.sheet)}”${m.projCol ? `, ${esc(m.projCol)} = ${esc(m.projVal)}` : ''}, ${lay} · <button class="btnlink" data-finunmap="${esc(p.id)}">Stop using the mapping</button></div>`;
   }
 
   /** Keep what an import or refresh changed, so it can be downloaded from the Financials tab. Added rows are kept only when existing data also changed. */
@@ -5198,7 +5369,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     let parsed;
     if (p.finMap) {
       // Read through the columns the user picked (any layout, e.g. a finance team's sheet that covers many projects).
-      if (!wb.SheetNames.includes(p.finMap.sheet)) throw needMap(`The sheet “${p.finMap.sheet}” is no longer in ${file.name}. Select Map columns to pick it again`);
+      if (!wb.SheetNames.includes(p.finMap.sheet)) throw needMap(`The sheet “${p.finMap.sheet}” is no longer in “${file.name}”. Select Map columns to pick it again`);
       const r = C.readMapped(sheetArrays(wb, p.finMap.sheet), p.finMap, Object.assign(own, opts, { fy: S.settings }));
       const plannedOf = new Map(S.revenue.filter((x) => x.pid === pid).map((x) => [x.period, x.planned]));
       parsed = {
@@ -5427,10 +5598,11 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   /** What to save about the sheet: header names and order, title rows, widths, number formats, merged title cells. */
   async function captureLayout(im, t) {
     const XL = window.XLSX;
-    // Read once more for number formats and column widths: those options also turn dates into Date objects, which
-    // the import itself doesn't expect.
+    // Read once more for number formats and column widths only when keeping the sheet's own format.
     let ws = im.wb.Sheets[im.sheet];
-    try { ws = XL.read(await im.file.arrayBuffer(), { type: 'array', cellNF: true, cellStyles: true }).Sheets[im.sheet] || ws; } catch (e) { /* keep the plain read */ }
+    if (im.keep) {
+      try { ws = XL.read(await im.file.arrayBuffer(), { type: 'array', cellNF: true, cellStyles: true, bookVBA: false }).Sheets[im.sheet] || ws; } catch (e) { /* keep the plain read */ }
+    }
     const range = XL.utils.decode_range(ws['!ref'] || 'A1');
     const aoa = sheetArrays(im.wb, im.sheet);
     const colInfo = ws['!cols'] || [];
@@ -5574,27 +5746,28 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const selRows = (coll, pid) => (sel[coll] ? S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)) : []);
   function bulkBar(coll, pid) {
     const rows = selRows(coll, pid);
-    if (!rows.length || cust && !SHARE_COLLS.has(coll)) return '';
+    if (!rows.length || (cust && !SHARE_COLLS.has(coll))) return '';
     const key = coll + '|' + pid, fs = bulkFields(coll), b = bulkDraft[key] || (bulkDraft[key] = { k: fs.some((c) => c.k === 'status') ? 'status' : fs[0].k, v: '', note: '' });
     const c = fs.find((x) => x.k === b.k) || fs[0], r0 = rows[0];
     const opts = c.o ? optsOf(c, r0) : null;
-    const val = opts ? `<select id="bk-v" data-bv="${esc(key)}" aria-label="New value"><option value="">Choose…</option>${opts.map((o) => `<option value="${esc(o)}"${o === b.v ? ' selected' : ''}>${esc(c.lab ? c.lab(o, r0) : o === '' ? (c.blank || 'Not set') : o)}</option>`).join('')}</select>`
-      : `<input id="bk-v" data-bv="${esc(key)}" type="${c.t === 'date' ? 'date' : 'text'}"${c.t === 'num' ? ' inputmode="decimal"' : ''} value="${esc(b.v)}" aria-label="New value">`;
+    const val = opts ? `<select id="bk-v-${esc(coll)}" data-bv="${esc(key)}" aria-label="New value"><option value="">Choose…</option>${opts.map((o) => `<option value="${esc(o)}"${o === b.v ? ' selected' : ''}>${esc(c.lab ? c.lab(o, r0) : o === '' ? (c.blank || 'Not set') : o)}</option>`).join('')}</select>`
+      : `<input id="bk-v-${esc(coll)}" data-bv="${esc(key)}" type="${c.t === 'date' ? 'date' : 'text'}"${c.t === 'num' ? ' inputmode="decimal"' : ''} value="${esc(b.v)}" aria-label="New value">`;
     return `<div class="bulk" role="group" aria-label="Change the selected rows"><span>${plural(rows.length, 'row')} selected · Set</span>`
-      + `<select id="bk-k" data-bk="${esc(key)}" aria-label="Field to change">${fs.map((x) => `<option value="${esc(x.k)}"${x.k === c.k ? ' selected' : ''}>${esc(withLabel(coll, x, pid).l)}</option>`).join('')}</select><span>to</span>${val}`
-      + `<input id="bk-n" data-bn="${esc(key)}" value="${esc(b.note)}" placeholder="Comment (needed to reopen closed items)" aria-label="Comment added to each row">`
+      + `<select id="bk-k-${esc(coll)}" data-bk="${esc(key)}" aria-label="Field to change">${fs.map((x) => `<option value="${esc(x.k)}"${x.k === c.k ? ' selected' : ''}>${esc(withLabel(coll, x, pid).l)}</option>`).join('')}</select><span>to</span>${val}`
+      + (cust ? '' : `<input id="bk-n-${esc(coll)}" data-bn="${esc(key)}" value="${esc(b.note)}" placeholder="Comment (needed to reopen closed items)" aria-label="Comment added to each row">`)
       + `<button class="pri" data-bapply="${esc(key)}">Apply to ${rows.length}</button><button class="x" data-bclear="${esc(coll)}">Clear selection</button></div>`;
   }
   function bulkApply(key) {
     const [coll, pidS] = key.split('|'), pid = Number(pidS), b = bulkDraft[key], rows = selRows(coll, pid);
-    const c = bulkFields(coll).find((x) => x.k === b.k);
+    const c = b && bulkFields(coll).find((x) => x.k === b.k);
     if (!c || !rows.length) return;
     if (c.o && !b.v && !(optsOf(c, rows[0]) || []).includes('')) { say('Choose the new value first.'); return; }
-    const note = (b.note || '').trim();
+    const note = cust ? '' : (b.note || '').trim();
     const reopening = c.k === 'status' && CLOSED[coll] ? rows.filter((r) => isClosedRow(coll, r) && !isClosedRow(coll, Object.assign({}, r, { status: b.v, actual: '' }))) : [];
-    if (reopening.length && note.length < 3) { say(`${plural(reopening.length, 'selected row is', 'selected rows are')} closed. Add a comment that says why ${reopening.length === 1 ? 'it is' : 'they are'} being reopened.`); const n = document.getElementById('bk-n'); if (n) n.focus(); return; }
+    if (reopening.length && cust) { say('Reopen closed items outside customer view.'); return; }
+    if (reopening.length && note.length < 3) { say(`${plural(reopening.length, 'selected row is', 'selected rows are')} closed. Add a comment that says why ${reopening.length === 1 ? 'it is' : 'they are'} being reopened.`); const n = document.getElementById('bk-n-' + coll); if (n) n.focus(); return; }
     const snap = snapRows(pid, [coll]);
-    let n = 0;
+    let n = 0, failed = 0;
     for (const r of rows) {
       const isRe = reopening.includes(r);
       if (isRe) {
@@ -5609,14 +5782,18 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       }
       const before = JSON.stringify(r);
       const fake = { dataset: { e: coll, k: c.k, id: String(r.id) }, value: c.t === 'num' ? String(b.v) : b.v, type: '', id: '', classList: { contains: (x) => x === 'money' && c.t === 'num' }, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; } };
-      onFieldChange(fake);
+      if (!onFieldChange(fake, true)) { failed++; continue; }
       if (note && HIST_COLLS.has(coll)) addHist(r, { what: 'Comment', note });
       if (JSON.stringify(r) !== before) n++;
+    }
+    if (!n) {
+      if (!failed) say('No rows changed.');
+      return;
     }
     recordUndo(pid, snap, `Changed ${plural(n, 'row')}: ${c.l}`, '');
     b.note = '';
     save();
-    pendingToast = `${c.l} set on ${plural(n, 'row')}.`;
+    pendingToast = `${c.l} set on ${plural(n, 'row')}.` + (failed ? ` (${plural(failed, 'row')} skipped)` : '');
     rerender();
   }
   function delSelBtn(coll, pid) {
@@ -5965,7 +6142,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + `<p class="up"><button class="pri" id="ho-std" data-pid="${esc(p.id)}">Start from the standard checklist (${stdHandover().length} items)</button><button data-add="handover" data-pid="${esc(p.id)}">+ Add item</button></p></section>`;
     }
     return `<section class="pnl" id="s-handover">${head}`
-      + `<div class="bars"><div class="br"><span>${done} of ${H.length} complete${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
+      + `<div class="bars"><div class="br"><span>${done} of ${H.length} complete${late ? ' ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
       + colFilterBar('handover', p.id) + editTable('handover', p.id)
       + (missing ? `<p class="lowp"><button class="tl" id="ho-std" data-pid="${esc(p.id)}">Add the ${plural(missing, 'missing standard item')}</button></p>` : '')
       + '</section>';
@@ -6080,15 +6257,20 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
 
   let crm = null;             // { pid } while the customer report email window is open ('' = all of the customer's projects)
-  const crmDraft = {};        // key -> { to, cc, subject } edited in the window
-  const crmPids = () => (crm && crm.pid !== '' ? [Number(crm.pid)] : custProjects().map((p) => p.id)).filter((id) => { const p = proj(id); return p && p.customer === cust; });
+  const crmDraft = {};        // "customer|pid" -> { to, cc, subject } edited in the window
+  const crmKey = () => cust + '|' + String(crm ? crm.pid : '');
+  const crmPids = () => {
+    const off = cvo().off || [];
+    return (crm && crm.pid !== '' ? [Number(crm.pid)] : custProjects().map((p) => p.id))
+      .filter((id) => { const p = proj(id); return p && p.customer === cust && !off.includes(p.id); });
+  };
   /** To and CC from the stakeholders' "Customer report email" setting. */
   function crmRecipients(pids) {
-    const ids = new Set(pids), pickM = (w) => [...new Set(S.contacts.filter((c) => ids.has(c.pid) && c.report === w).map((c) => C.emailOrBlank(c.email)).filter(Boolean))].join('; ');
+    const ids = new Set(pids), pickM = (w) => [...new Set(S.contacts.filter((c) => ids.has(c.pid) && visible('contacts', c) && c.report === w).map((c) => C.emailOrBlank(c.email)).filter(Boolean))].join('; ');
     return { to: pickM('To'), cc: pickM('CC') };
   }
   function crmEmail() {
-    const key = String(crm.pid), pids = crmPids();
+    const key = crmKey(), pids = crmPids();
     if (crmDraft[key]) return crmDraft[key];
     const r = crmRecipients(pids), one = pids.length === 1 ? proj(pids[0]) : null;
     return { to: r.to, cc: r.cc, subject: `${one ? one.name : cust}: project update, ${fmtDate(today)}` };
@@ -6290,12 +6472,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         let base = null;
         try { base = wsBase ? JSON.parse(wsBase) : null; } catch (e) { base = null; }
         const { state, clashes } = C.mergeStates(base || current, S, current);
-        S = state; wsRev = current.rev;
-        const shown = clashes.filter((c) => c.path[0] !== 'users' || c.deleted); // sign-in details are not shown
-        if (shown.length) mergeNote = { clashes: shown.slice(0, 50), more: Math.max(0, shown.length - 50), at: clock() };
+        S = state; wsRev = current.rev; wsBase = JSON.stringify(current);
+        const shown = clashes.filter((c) => (c.path[0] !== 'users' || c.deleted) && canResolveClash(c, c.deleted ? 'del' : 'theirs'));
+        if (shown.length) {
+          const all = (mergeNote ? mergeNote.clashes : []).concat(shown);
+          mergeNote = { clashes: all.slice(0, 50), more: (mergeNote ? mergeNote.more : 0) + Math.max(0, all.length - 50), at: clock() };
+        }
         diag('merge', `Merged with a save by another manager; ${clashes.length} field clashes`);
         audit('Merged', `Saved together with changes from another manager${clashes.length ? ` (${plural(clashes.length, 'field')} changed by both; mine kept)` : ''}`);
-        pendingToast = shown.length ? '' : 'Merged your edits with changes another manager saved.';
+        if (!cust) pendingToast = shown.length ? '' : 'Merged your edits with changes another manager saved.';
         queueRender();
       }
       S.wsId = S.wsId || (current && current.wsId) || newWsId();
@@ -6341,10 +6526,20 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (coll === 'settings') return { item: 'Settings', field: c.path.slice(1).filter((x) => typeof x === 'string').map((x) => fieldName('', x)).join(' › ') || 'Settings' };
     const row = c.path.length > 1 ? C.atPath(S, c.path.slice(0, 2)) || c.mine || c.theirs : null;
     const pr = row && coll !== 'projects' && row.pid != null ? proj(row.pid) : null;
-    const label = row ? rowLabel(coll, row) : coll;
-    const item = (coll === 'projects' ? 'Project ' : (ADD_LABEL[coll] || coll) + ' ') + '“' + label + '”' + (pr ? ' in ' + pr.name : '');
+    const label = row ? (coll === 'trash' && row.project ? row.project.name : rowLabel(coll, row)) : coll;
+    const item = (coll === 'projects' ? 'Project ' : coll === 'trash' ? 'Deleted project ' : (ADD_LABEL[coll] || coll) + ' ') + '“' + label + '”' + (pr ? ' in ' + pr.name : '');
     const rest = c.path.slice(2).filter((x) => typeof x === 'string');
     return { item, field: rest.length ? rest.map((x, i) => fieldName(i ? '' : coll, x)).join(' › ') : '' };
+  }
+  const ADMIN_SETTINGS = new Set(['rvps', 'remRules', 'trashDays']);
+  function canResolveClash(c, how) {
+    if (!c || !c.path || !c.path.length) return false;
+    const coll = c.path[0];
+    if (coll === 'users') return isAdmin();
+    if (coll === 'settings' && ADMIN_SETTINGS.has(c.path[1])) return isAdmin();
+    if (coll === 'projects' && how === 'del') return canDeleteProject(C.atPath(S, c.path));
+    if (coll === 'trash' && how === 'del') { const x = C.atPath(S, c.path); return x ? canPurge(x) : isAdmin(); }
+    return true;
   }
   function mergeBar() {
     let h = '';
@@ -6353,9 +6548,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         const w = clashWhere(c);
         if (c.deleted) {
           const what = c.deleted === 'mine' ? 'You deleted it; another manager changed it. It is kept.' : 'Another manager deleted it; you changed it. It is kept.';
-          return `<li><span>${esc(w.item)}</span> <span class="cs-i">${esc(what)}</span> <button class="rowbtn" data-clash="${i}" data-how="del">Delete it</button></li>`;
+          return `<li><span>${esc(w.item)}</span> <span class="cs-i">${esc(what)}</span>${canResolveClash(c, 'del') ? ` <button class="rowbtn" data-clash="${i}" data-how="del">Delete it</button>` : ''}</li>`;
         }
-        return `<li><span>${esc(w.item)}${w.field ? ' · ' + esc(w.field) : ''}</span> <span class="cs-i">yours: ${esc(shortVal(c.mine))} · theirs: ${esc(shortVal(c.theirs))}</span> <button class="rowbtn" data-clash="${i}" data-how="theirs">Use their value</button></li>`;
+        return `<li><span>${esc(w.item)}${w.field ? ' · ' + esc(w.field) : ''}</span> <span class="cs-i">yours: ${esc(shortVal(c.mine))} · theirs: ${esc(shortVal(c.theirs))}</span>${canResolveClash(c, 'theirs') ? ` <button class="rowbtn" data-clash="${i}" data-how="theirs">Use their value</button>` : ''}</li>`;
       }).join('');
       h += `<section class="attn noprint" id="mergebar" aria-labelledby="mg-h"><div class="attn-t"><div><h2 id="mg-h">Merged with changes another manager saved at the same time</h2>`
         + `<p class="cs-i">${plural(mergeNote.clashes.length + mergeNote.more, 'field')} changed by both of you (${esc(mergeNote.at)}). Your change was kept${mergeNote.more ? `; the first ${mergeNote.clashes.length} are listed` : ''}. Everything else from both of you is saved.</p></div>`
@@ -6371,8 +6566,22 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   async function useClash(i, how) {
     const c = mergeNote && mergeNote.clashes[i];
     if (!c) return;
+    if (!canResolveClash(c, how)) { say('You don’t have permission to make that change.'); return; }
     const w = clashWhere(c);
-    if (how === 'del') C.atPath(S, c.path, null);
+    if (how === 'del' && c.path[0] === 'projects' && c.path.length === 2) {
+      const dp = C.atPath(S, c.path);
+      if (dp) {
+        const rows = {};
+        for (const k of C.COLLECTIONS) if (k !== 'projects') {
+          rows[k] = S[k].filter((x) => x.pid === dp.id);
+          S[k] = S[k].filter((x) => x.pid !== dp.id);
+        }
+        S.projects = S.projects.filter((x) => x.id !== dp.id);
+        if (!(S.trash || []).some((x) => x.project && x.project.id === dp.id)) {
+          S.trash = (S.trash || []).concat({ at: new Date().toISOString(), by: byName(), byEmail: me ? me.email : '', project: dp, rows });
+        }
+      }
+    } else if (how === 'del') C.atPath(S, c.path, null);
     else C.atPath(S, c.path, c.theirs);
     S = C.normalizeState(S);
     mergeNote.clashes.splice(i, 1);
@@ -6406,16 +6615,18 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     copyNote = copyNote.filter((c) => c.key !== key);
   }
   async function mergeCopyIn(key) {
-    const c = copyNote.find((x) => x.key === key);
-    if (!c) return;
-    let copy;
-    try { copy = C.normalizeState(JSON.parse(await (await c.h.getFile()).text())); } catch (e) { say('Could not read ' + c.name + ': ' + e.message); return; }
-    const r = C.mergeCopy(S, copy);
-    S = r.state;
-    skipCopy(key);
-    audit('Changed', `Merged conflict copy ${c.name}: ${r.added} items added, ${r.joined} comments or history entries added`);
-    pendingToast = r.added || r.joined ? `Merged ${c.name}: ${plural(r.added, 'item')} and ${plural(r.joined, 'comment or history entry', 'comments or history entries')} added.` : `${c.name} had nothing the main file lacks.`;
-    save();
+    await locked(async () => {
+      const c = copyNote.find((x) => x.key === key);
+      if (!c) return;
+      let copy;
+      try { copy = C.normalizeState(JSON.parse(await (await c.h.getFile()).text())); } catch (e) { say('Could not read ' + c.name + ': ' + e.message); return; }
+      const r = C.mergeCopy(S, copy);
+      S = r.state;
+      skipCopy(key);
+      audit('Changed', `Merged conflict copy ${c.name}: ${r.added} items added, ${r.joined} comments or history entries added`);
+      if (!cust) pendingToast = r.added || r.joined ? `Merged ${c.name}: ${plural(r.added, 'item')} and ${plural(r.joined, 'comment or history entry', 'comments or history entries')} added.` : `${c.name} had nothing the main file lacks.`;
+      save();
+    });
   }
 
   async function openWS(dir) {
@@ -6436,11 +6647,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       WS = dir; wsName = dir.name; pendingWS = null; auditQ = [];
       S = state; wsRev = state.rev; dirty = !state.rev; wsSaved = ''; wsBase = JSON.stringify(state); mergeNote = null; copyNote = [];
       for (const k of Object.keys(srcErr)) delete srcErr[k];
+      for (const k of Object.keys(srcFailed)) delete srcFailed[k];
       await kvSet('ws', dir);
       if (dirty) await writeWS();
     });
     hdr(); rerender();
-    locked(syncSources);
+    locked(async () => { await syncSources(); await findCopies(); });
   }
 
   async function srcHandle(p) {
@@ -6472,7 +6684,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
           // A version that already failed is not read again every 20 seconds (a large file would freeze the page each time).
           if (srcFailed[p.id] === f.lastModified) continue;
           srcFailed[p.id] = f.lastModified;
-          pendingToast = await importFin(f, p.id);
+          const msg = await importFin(f, p.id);
+          if (!cust) pendingToast = msg;
           delete srcFailed[p.id];
           p.srcMod = f.lastModified;
           save();
@@ -6524,20 +6737,26 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   /** Read the default finance workbook again for every project that uses it. */
   async function refreshDefault() {
     const users = S.projects.filter((x) => x.srcDefault);
+    if (!users.length) { say('No project uses the default finance workbook yet.'); return; }
     for (const p of users) { p.srcMod = 0; delete srcFailed[p.id]; }
     await locked(syncSources);
     const bad = users.filter((p) => srcErr[p.id]).length;
-    pendingToast = `Refreshed ${plural(users.length - bad, 'project')} from the finance workbook` + (bad ? `; ${plural(bad, 'project')} need attention (see their Financials tab).` : '.');
+    const ok = users.filter((p) => !srcErr[p.id] && p.srcMod > 0).length;
+    const wait = users.length - bad - ok;
+    if (!cust) pendingToast = `Refreshed ${plural(ok, 'project')} from the finance workbook`
+      + (bad ? `; ${plural(bad, 'project')} need attention (see their Financials tab)` : '')
+      + (wait ? `; ${plural(wait, 'project')} will update once you finish typing` : '') + '.';
     queueRender();
   }
-  /** Read an uploaded copy for every project that uses the default workbook and has its columns mapped. */
+  /** Read an uploaded copy for every project that uses the default finance workbook. */
   async function uploadDefault(file) {
-    const msg = document.getElementById('findefmsg'), users = S.projects.filter((x) => x.srcDefault || (x.finMap && !linked(x)) || (!WS && x.finMap && x.src && S.settings.finSrc && x.src === S.settings.finSrc.path));
-    if (!users.length) { if (msg) msg.textContent = 'No project uses the finance workbook yet. On a project’s Financials tab, use Upload a file and pick its columns first.'; return; }
+    const msg = document.getElementById('findefmsg');
+    const defPath = S.settings.finSrc && S.settings.finSrc.path;
+    const users = S.projects.filter((x) => x.srcDefault || (!WS && defPath && x.src && x.src === defPath));
+    if (!users.length) { if (msg) msg.textContent = 'No project uses the default finance workbook yet. Link a project to the default finance workbook on its Financials tab first.'; return; }
     if (msg) msg.textContent = 'Reading ' + file.name + '…';
     let ok = 0; const need = [];
     for (const p of users) {
-      if (!p.finMap) { need.push(p.name); continue; }
       try { await importFin(file, p.id); ok++; } catch (e) { diagErr('Upload finance workbook', e); need.push(p.name); }
     }
     pendingToast = `Read ${file.name} for ${plural(ok, 'project')}.` + (need.length ? ` Not read for ${need.join(', ')}: open the project and use Map columns.` : '');
@@ -6670,7 +6889,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
           const state = await readDataFile(WS);
           if (state.rev !== wsRev) {
             S = state; wsRev = state.rev; wsBase = JSON.stringify(state);
-            pendingToast = 'Loaded changes saved by another manager.';
+            if (!cust) pendingToast = 'Loaded changes saved by another manager.';
             queueRender();
           }
         } catch (e) { /* file mid-sync or missing: try again next round */ }
@@ -6746,6 +6965,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (invm) { e.preventDefault(); closeInvoice(); return; }
       if (crm) { e.preventDefault(); closeCrm(); return; }
       if (drawer) { e.preventDefault(); closeDrawer(); return; }
+      const det = (e.target && e.target.closest && e.target.closest('details.msel[open], details.xmenu[open]')) || document.querySelector('details.msel[open], details.xmenu[open]');
+      if (det) { e.preventDefault(); det.open = false; const sm = det.querySelector('summary'); if (sm) sm.focus(); return; }
       const wb = document.querySelector('[data-wback]');
       if (wb && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); closeWidget(wb.dataset.wback); return; }
       if (document.body.classList.contains('menu-open')) {
@@ -6832,6 +7053,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (el.dataset.pgp) {
       const list = programs().map((g) => Object.assign({}, g)), g = list.find((x) => x.id === Number(el.dataset.pg)), pid = Number(el.dataset.pgp);
       if (!g) return;
+      progPickOpen.add(g.id);
       g.pids = el.checked ? g.pids.concat(pid) : g.pids.filter((x) => x !== pid);
       saveProgs(list); audit('Changed', `Program “${g.name}”: ${el.checked ? 'added' : 'removed'} project`, pid); rerender(); return;
     }
@@ -6858,6 +7080,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
+      if (k === 'trashDays' && !isAdmin()) return;
       const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
       if (k === 'spUrl' && el.value.trim() && !next.spUrl) { el.setAttribute('aria-invalid', 'true'); say('Paste a link that starts with https://'); return; }
       el.removeAttribute('aria-invalid');
@@ -6934,20 +7157,75 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const fail = (m) => { authMsg = m; rerender(); const f2 = document.getElementById('au-pin'); if (f2 && authDraft.email) f2.focus(); };
     if (!email) return fail('Enter a valid work email.');
     if (e.target.dataset.mode === 'reset') {
-      const u = findUser(email);
+      if (Date.now() < lockUntil) {
+        const sec = Math.max(1, Math.ceil((lockUntil - Date.now()) / 1000));
+        return fail(`Too many attempts. Wait ${plural(sec, 'second')} and try again.`);
+      }
       if (pin.length < 4) return fail('Use at least 4 characters for the PIN or password.');
       if (pin !== v('au-pin2')) return fail('The two PINs don’t match.');
-      if (!u) return fail('There is no account for that email here.');
       if (WS) {
-        const r = u.reset, code = v('au-code').replace(/\s+/g, '');
-        if (!r || Date.parse(r.until) < Date.now()) return fail('There is no valid reset code for this account. Ask an admin for a new one.');
-        let ok = false;
-        try { ok = (await pinHash(code, r.salt, 100000)) === r.hash; } catch (err) { return fail(err.message || 'Reset failed.'); }
-        if (!ok) { audit('Failed sign-in', 'Wrong PIN reset code', null, { email, name: u.name }); return fail('That reset code is not right.'); }
+        const code = v('au-code').replace(/\s+/g, '');
+        if (!code) return fail('Enter the reset code from an admin.');
+        let errMsg = '', updatedUser = null;
+        await locked(async () => {
+          let current = null;
+          try { current = await readDataFile(WS); } catch (e2) {
+            if (e2.name !== 'NotFoundError') { errMsg = 'Could not read the workspace file. Try again in a moment.'; return; }
+          }
+          if (current && current.rev !== wsRev) {
+            S = current; wsRev = current.rev; wsBase = JSON.stringify(current);
+          }
+          const u = findUser(email);
+          const r = u && u.reset;
+          const validTime = !!(r && Number.isFinite(Date.parse(r.until)) && Date.parse(r.until) > Date.now());
+          if (!u || !validTime) {
+            failCount++;
+            if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
+            saveLock();
+            audit('Failed sign-in', u ? 'Expired or missing PIN reset code' : 'PIN reset for unknown email', null, { email, name: u ? u.name : '' });
+            errMsg = 'That email and reset code could not be verified. Ask an admin for a fresh reset code if needed.';
+            return;
+          }
+          let ok = false;
+          try { ok = (await pinHash(code, r.salt, 100000)) === r.hash; } catch (err) { errMsg = err.message || 'Reset failed.'; return; }
+          if (!ok) {
+            r.tries = (Number(r.tries) || 0) + 1;
+            const burned = r.tries >= 5;
+            if (burned) delete u.reset;
+            failCount++;
+            if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
+            saveLock();
+            dirty = true; editSeq++;
+            await writeWS();
+            audit('Failed sign-in', burned ? 'Wrong PIN reset code (code burned after too many attempts)' : 'Wrong PIN reset code', null, { email, name: u.name });
+            errMsg = 'That email and reset code could not be verified. Ask an admin for a fresh reset code if needed.';
+            return;
+          }
+          const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 300000;
+          try { u.hash = await pinHash(pin, salt, iter); } catch (err) { errMsg = err.message || 'Reset failed.'; return; }
+          u.salt = salt; u.iter = iter; delete u.reset;
+          dirty = true; editSeq++;
+          await writeWS();
+          updatedUser = u;
+        });
+        if (errMsg) return fail(errMsg);
+        if (!updatedUser) return fail('Reset failed.');
+        lastResetCode = null;
+        setMe(updatedUser); authMsg = ''; authMode = 'signin'; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
+        audit('PIN reset', updatedUser.name + ' <' + email + '>');
+        audit('Signed in', '');
+        rerender(); return;
+      }
+      const u = findUser(email);
+      if (!u) {
+        failCount++;
+        if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
+        saveLock();
+        return fail('That email could not be verified here.');
       }
       const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 300000;
       try { u.hash = await pinHash(pin, salt, iter); } catch (err) { return fail(err.message || 'Reset failed.'); }
-      u.salt = salt; u.iter = iter; delete u.reset;
+      u.salt = salt; u.iter = iter; delete u.reset; lastResetCode = null;
       save(); setMe(u); authMsg = ''; authMode = 'signin'; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
       audit('PIN reset', u.name + ' <' + email + '>');
       audit('Signed in', '');
@@ -6986,7 +7264,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       saveLock();
       if (u) wrongPin[email] = (wrongPin[email] || 0) + 1;
       audit('Failed sign-in', u ? 'Wrong PIN' : 'No account for this email', null, { email, name: u ? u.name : '' });
-      return fail('That email and PIN don’t match an account here.' + (u && wrongPin[email] >= 3 ? ' You can reset your PIN below.' : ''));
+      return fail('That email and PIN don’t match an account here.');
     }
     setMe(u); authMsg = ''; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
     audit('Signed in', '');
@@ -7010,7 +7288,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
     if (/^crm-(to|cc|subject)$/.test(id) && crm) {
-      const m = crmDraft[String(crm.pid)] = Object.assign({}, crmEmail(), { [id.slice(4)]: e.target.value });
+      const m = crmDraft[crmKey()] = Object.assign({}, crmEmail(), { [id.slice(4)]: e.target.value });
       const mailto = C.mailtoLink(m.to, m.cc, m.subject, custReport(crmPids()).text);
       const a = document.getElementById('crm-open'); if (a) a.href = mailto;
       const warn = document.getElementById('crm-len-warn'); if (warn) warn.hidden = mailto.length <= 1900;
@@ -7062,8 +7340,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!ids.size || !confirmed(el, `Click again to delete ${ids.size}`)) return;
       const snap = snapRows(pid, [coll]);
       S[coll] = S[coll].filter((x) => !ids.has(x.id));
+      if (coll === 'upgrades') chainUpgrades(pid);
       sel[coll].clear();
-      if (drawer && drawer.e === coll && ids.has(drawer.id)) drawer = null;
+      if (drawer && drawer.e === coll && ids.has(drawer.id)) { drawer = null; dialogBack = null; }
       const what = `Deleted ${plural(ids.size, ADD_LABEL[coll], coll === 'activities' ? 'activities' : coll === 'delays' ? 'delay entries' : undefined)}`;
       recordUndo(pid, snap, what, '');
       save(); audit('Deleted', what, pid); rerender(); return;
@@ -7092,14 +7371,18 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (d.pghsave) {
       const list = programs().map((g) => Object.assign({}, g)), g = list.find((x) => x.id === Number(d.pghsave)), dr = progDraft[d.pghsave] || {};
       if (!g) return;
-      const note = String(dr.note || '').trim(), h = dr.health || g.health;
-      if (!note) { say('Add a comment to update the program health.'); const f = document.getElementById('pg-note'); if (f) f.focus(); return; }
+      const noteEl = document.getElementById('pg-note'), hEl = document.getElementById('pg-h');
+      const note = String(noteEl ? noteEl.value : dr.note || '').trim(), h = (hEl ? hEl.value : dr.health) || g.health;
+      if (!note) { say('Add a comment to update the program health.'); if (noteEl) noteEl.focus(); return; }
       g.healthLog = g.healthLog.concat({ at: new Date().toISOString(), health: h, from: g.health, note, by: byName() }); g.health = h;
       delete progDraft[d.pghsave]; saveProgs(list); audit('Updated program health', `“${g.name}” ${h}: ${note}`); say('Program health updated.'); rerender(); return;
     }
     if (d.pgdel) {
       if (!confirmed(el, 'Click again to delete the program')) return;
-      const g = prog(d.pgdel); saveProgs(programs().filter((x) => x.id !== Number(d.pgdel))); audit('Deleted', `program “${g ? g.name : ''}”`); location.hash = 'programs'; return;
+      const g = prog(d.pgdel);
+      if (String(sumOpt.pid) === 'g' + d.pgdel) sumOpt.pid = 'all';
+      delete progDraft[d.pgdel]; progPickOpen.delete(Number(d.pgdel));
+      saveProgs(programs().filter((x) => x.id !== Number(d.pgdel))); audit('Deleted', `program “${g ? g.name : ''}”`); location.hash = 'programs'; return;
     }
     if (d.fold) { if (folded.has(d.fold)) folded.delete(d.fold); else folded.add(d.fold); saveFolded(); rerender(); return; }
     if (d.look) { setLook(d.look); rerender(); return; }
@@ -7153,10 +7436,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (d.pinreset && isAdmin()) {
       const u = findUser(d.pinreset);
       if (!u || (me && u.email === me.email)) return;
-      const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+      const span = 90000000, lim = Math.floor(0x100000000 / span) * span;
+      let rnd;
+      do { rnd = crypto.getRandomValues(new Uint32Array(1))[0]; } while (rnd >= lim);
+      const code = String(10000000 + (rnd % span));
       const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
       pinHash(code, salt, 100000).then((h) => {
-        u.reset = { salt, hash: h, until: new Date(Date.now() + 86400000).toISOString(), by: me ? me.name : '' };
+        u.reset = { salt, hash: h, until: new Date(Date.now() + 86400000).toISOString(), by: me ? me.name : '', tries: 0 };
         lastResetCode = { email: u.email, code };
         save(); audit('PIN reset started', u.name + ' <' + u.email + '>'); rerender();
       }, (err) => say('Could not start the reset: ' + err.message));
