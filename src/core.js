@@ -401,14 +401,19 @@
 
   /* ---------- Microsoft Project plan (Excel export) ---------- */
   const PLAN_HEADERS = {
-    name: ['name', 'taskname', 'task', 'milestone', 'title'],
+    id: ['id', 'uniqueid', 'taskid', 'wbs', 'planid'],
+    name: ['taskname', 'name', 'task', 'milestonename', 'title', 'milestone'],
+    phase: ['phase', 'stage', 'workstream', 'group', 'summarytask'],
+    status: ['status'],
+    owner: ['owner', 'resourcenames', 'resource', 'assignedto'],
+    ownerEmail: ['owneremail', 'email'],
     start: ['start', 'startdate'],
     finish: ['finish', 'finishdate', 'end', 'enddate', 'forecast'],
     baseline: ['baselinefinish', 'baseline', 'baselineenddate', 'plannedfinish', 'planned'],
     actual: ['actualfinish', 'actual', 'actualenddate'],
     pct: ['complete', 'percentcomplete', 'pctcomplete', 'percentagecomplete'],
-    milestone: ['milestone', 'ismilestone'],
-    summary: ['summary', 'issummary'],
+    milestone: ['milestoneflag', 'milestone', 'ismilestone'],
+    summary: ['summaryflag', 'summary', 'issummary'],
     outline: ['outlinelevel', 'level', 'outline'],
     duration: ['duration'],
   };
@@ -421,7 +426,9 @@
     opts = opts || {};
     const dateOpts = { date1904: opts.date1904, SSF: opts.SSF };
     const m = mapRows(rows, PLAN_HEADERS);
-    if (!m.fields.has('name') || !m.fields.has('finish')) throw new Error('Expected the Name and Finish columns from a Microsoft Project export');
+    if (!m.fields.has('name') || !(m.fields.has('finish') || m.fields.has('baseline'))) throw new Error('Expected a task or milestone name column and a Finish (forecast) or Baseline (planned) date column');
+    // which: 'flag' = rows flagged as milestones (or zero duration); 'all' = every task that isn't a summary row.
+    const all = opts.which === 'all';
     const yes = (v) => /^(yes|y|true|1)$/i.test(String(v == null ? '' : v).trim());
     const zeroDur = (v) => /^0(\.0+)?\s*(d|day|days|edays|w|wks|h|hrs|mo|mons)?\??$/i.test(String(v == null ? '' : v).trim());
     const phases = []; // phases[level] = summary task name
@@ -431,30 +438,48 @@
       if (!name) continue;
       const level = Number(o.outline) || 1;
       if (m.fields.has('summary') ? yes(o.summary) : false) { phases[level] = name; phases.length = level + 1; continue; }
-      const isMs = m.fields.has('milestone') ? yes(o.milestone) : m.fields.has('duration') ? zeroDur(o.duration) : true;
+      const isMs = all || (m.fields.has('milestone') ? yes(o.milestone) : m.fields.has('duration') ? zeroDur(o.duration) : true);
       if (!isMs) continue;
-      const finish = toISODate(o.finish, dateOpts), base = toISODate(o.baseline, dateOpts), act = toISODate(o.actual, dateOpts);
-      const pct = parseNumber(String(o.pct == null ? '' : o.pct).replace('%', ''));
-      const done = !!act || pct === 100;
-      let phase = '';
-      for (let l = Math.min(level - 1, phases.length - 1); l >= 0; l--) if (phases[l]) { phase = phases[l]; break; }
-      out.push({ phase, name, planned: base || finish, forecast: finish, actual: act || (done ? finish : ''),
-        status: done ? 'Complete' : pct > 0 ? 'In progress' : 'Not started' });
+      const base = toISODate(o.baseline, dateOpts), finish = toISODate(o.finish, dateOpts) || base, act = toISODate(o.actual, dateOpts);
+      let pct = o.pct;
+      if (typeof pct === 'number' && pct > 0 && pct <= 1 && !/%/.test(String(pct))) pct = Math.round(pct * 100); // 0.5 from a % cell
+      pct = parseNumber(String(pct == null ? '' : pct).replace('%', ''));
+      const given = String(o.status == null ? '' : o.status).trim();
+      const st = given ? pick(given, OPTIONS.milestoneStatus, '') : '';
+      const done = !!act || pct === 100 || st === 'Complete';
+      let phase = String(o.phase == null ? '' : o.phase).trim();
+      if (!phase) for (let l = Math.min(level - 1, phases.length - 1); l >= 0; l--) if (phases[l]) { phase = phases[l]; break; }
+      const row = { phase, name, planned: base || finish, forecast: finish, actual: act || (done ? finish : ''),
+        status: st || (done ? 'Complete' : pct > 0 ? 'In progress' : 'Not started') };
+      const id = String(o.id == null ? '' : o.id).trim();
+      if (id) row.planId = id.slice(0, 40);
+      if (m.fields.has('owner') && String(o.owner || '').trim()) row.owner = String(o.owner).trim();
+      if (m.fields.has('ownerEmail') && emailOrBlank(o.ownerEmail)) row.ownerEmail = emailOrBlank(o.ownerEmail);
+      out.push(row);
     }
     return { milestones: out, columns: m.map };
   }
-  /** Match plan milestones to existing ones by name. Returns changes to apply; does not mutate. */
+  /**
+   * Match plan milestones to existing ones: by the plan's task ID first, then by name, so a renamed task in an updated
+   * plan still updates its milestone. Returns changes to apply and the existing milestones the plan no longer has
+   * (missing); does not mutate.
+   */
   function mergePlan(existing, incoming) {
+    const byId = new Map(existing.filter((x) => x.planId).map((x) => [String(x.planId), x]));
     const byName = new Map(existing.map((x) => [norm(x.name), x]));
-    const updates = [], adds = [];
+    const updates = [], adds = [], matched = new Set();
     for (const n of incoming) {
-      const cur = byName.get(norm(n.name));
-      if (!cur) { adds.push(n); continue; }
+      let cur = n.planId && byId.get(String(n.planId));
+      const byPlanId = !!cur && !matched.has(cur);
+      if (!byPlanId) cur = byName.get(norm(n.name));
+      if (!cur || matched.has(cur)) { adds.push(n); continue; }
+      matched.add(cur);
       const ch = {};
-      for (const k of ['phase', 'planned', 'forecast', 'actual', 'status']) if (n[k] && n[k] !== cur[k]) ch[k] = n[k];
+      // The name changes only when the task ID matched (a renamed task); a name match keeps the existing spelling.
+      for (const k of [byPlanId ? 'name' : '', 'phase', 'planned', 'forecast', 'actual', 'status', 'planId', 'owner', 'ownerEmail']) if (k && n[k] && n[k] !== cur[k]) ch[k] = n[k];
       if (Object.keys(ch).length) updates.push({ row: cur, changes: ch });
     }
-    return { updates, adds };
+    return { updates, adds, missing: existing.filter((x) => !matched.has(x)) };
   }
 
   /* ---------- any finance sheet, read through a column mapping the user picks ----------
@@ -742,8 +767,16 @@
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
     ],
+    // A project plan (Microsoft Project export or the plan template). Labels are what parsePlan reads.
+    milestones: [
+      { k: 'id', l: 'ID' }, { k: 'phase', l: 'Phase' }, { k: 'name', l: 'Task name', req: true },
+      { k: 'baseline', l: 'Baseline finish', t: 'date' }, { k: 'finish', l: 'Finish', t: 'date' }, { k: 'actual', l: 'Actual finish', t: 'date' },
+      { k: 'pct', l: '% complete', t: 'num' }, { k: 'status', l: 'Status', o: 'milestoneStatus' }, { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
+      { k: 'milestone', l: 'Milestone flag' }, { k: 'summary', l: 'Summary flag', tpl: false }, { k: 'outline', l: 'Outline level', t: 'num', tpl: false },
+      { k: 'duration', l: 'Duration', tpl: false },
+    ],
   };
-  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS };
+  const FIELD_ALIASES = { actions: ACTION_HEADERS, risks: RISK_HEADERS, billing: BILLING_HEADERS, milestones: PLAN_HEADERS };
 
   /**
    * Guess which header holds each field: the saved choice first (when that header is still there), then the
@@ -1187,6 +1220,12 @@
       for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
       p.finMap = normalizeFinMap(p.finMap);
       p.layouts = normalizeLayouts(p.layouts);
+      // Project plan import choices, kept so an updated plan re-syncs the same way.
+      if (p.planOpts && typeof p.planOpts === 'object') {
+        const o = p.planOpts, t = (v, n) => String(v == null ? '' : v).slice(0, n);
+        p.planOpts = { which: o.which === 'all' ? 'all' : 'flag', missing: o.missing === 'remove' ? 'remove' : 'keep', groupLabel: t(o.groupLabel, 40).trim() || 'Phase',
+          file: t(o.file, 200), at: t(o.at, 40), by: t(o.by, 120) };
+      } else p.planOpts = null;
       // The last import or bulk delete, kept so it can be undone: { at, by, what, file, colls: { coll: { added: [ids], prev: [rows] } } }.
       if (p.lastImport && (typeof p.lastImport !== 'object' || !p.lastImport.colls || typeof p.lastImport.colls !== 'object')) p.lastImport = null;
       if (p.lastImport) for (const c of Object.keys(p.lastImport.colls)) if (!COLLECTIONS.includes(c) || c === 'projects') delete p.lastImport.colls[c];

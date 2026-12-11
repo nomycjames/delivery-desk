@@ -352,7 +352,7 @@ test('parsePlan reads milestones and phases from a Microsoft Project export', ()
     { phase: 'Design', name: 'Design approved', planned: '2027-01-25', forecast: '2027-01-31', actual: '', status: 'Not started' },
     { phase: 'Build', name: 'UAT done', planned: '2027-03-01', forecast: '2027-03-01', actual: '2027-03-02', status: 'Complete' },
   ]);
-  assert.throws(() => C.parsePlan([{ Task: 'x' }]), /Name and Finish/);
+  assert.throws(() => C.parsePlan([{ Task: 'x' }]), /name column and a Finish/);
   const { updates, adds } = C.mergePlan([{ id: 1, name: 'design APPROVED', planned: '2027-01-25', forecast: '2027-01-28', actual: '', status: 'Not started', phase: 'Design' }], milestones);
   assert.equal(adds.length, 1);
   assert.deepEqual(updates[0].changes, { forecast: '2027-01-31' });
@@ -626,4 +626,22 @@ test('fiscal quarters follow the Mavenir default and can be changed', () => {
 test('delay value at risk moves to revenue or billing amount', () => {
   const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], delays: [{ id: 2, pid: 1, kind: 'Billing', impact: 500 }, { id: 3, pid: 1, kind: 'Milestone', impact: 70 }] });
   assert.deepEqual(st.delays.map((d) => [d.billAmt, d.revAmt, 'impact' in d]), [[500, 0, false], [0, 70, false]]);
+});
+
+test('a project plan re-syncs by task ID, then name, and reports milestones no longer in the plan', () => {
+  const rows = [
+    { ID: 7, Phase: 'Build', 'Task name': 'Code complete (renamed)', 'Baseline finish': '2027-01-10', Finish: '2027-01-20', '% complete': 0.5, Owner: 'Ann', Status: '', 'Actual finish': '' },
+    { ID: 9, Phase: 'Test', 'Task name': 'UAT signed off', 'Baseline finish': '2027-02-01', Finish: '2027-02-01', Status: 'complete', 'Actual finish': '2027-02-01' },
+    { ID: 11, Phase: 'Test', 'Task name': 'New gate', Finish: '2027-03-01' },
+  ];
+  const res = C.parsePlan(rows, { which: 'all' });
+  assert.equal(res.milestones.length, 3);
+  assert.deepEqual(res.milestones[0], { phase: 'Build', name: 'Code complete (renamed)', planned: '2027-01-10', forecast: '2027-01-20', actual: '', status: 'In progress', planId: '7', owner: 'Ann' });
+  assert.equal(res.milestones[1].status, 'Complete');
+  const existing = [{ id: 1, name: 'Code complete', planId: '7', forecast: '2027-01-10' }, { id: 2, name: 'UAT signed off' }, { id: 3, name: 'Old milestone' }];
+  const m = C.mergePlan(existing, res.milestones);
+  assert.deepEqual(m.updates.map((u) => u.row.id), [1, 2]);
+  assert.equal(m.updates[0].changes.name, 'Code complete (renamed)');
+  assert.deepEqual(m.adds.map((x) => x.name), ['New gate']);
+  assert.deepEqual(m.missing.map((x) => x.id), [3]);
 });

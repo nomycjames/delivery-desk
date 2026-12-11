@@ -268,7 +268,10 @@
   const colF = {};          // 'coll|pid' -> { field: { vals: [..] } | { from, to } | { q } }
   const cfOpen = new Set(); // ids of filter panels left open
   const MULTI_SEP = /\s*[;\n]\s*/;
-  const filterCols = (coll) => (SCHEMA[coll] || []).filter((c) => c.k && !c.nofilter && !(cust && CUST_HIDDEN.has(c.k)));
+  /** The name a project uses for its milestone groups (Phase by default; Stage, Workstream… from its own plan style). */
+  const msLabel = (pid) => { const p = proj(pid); return (p && p.planOpts && p.planOpts.groupLabel) || 'Phase'; };
+  const withLabel = (coll, c, pid) => (coll === 'milestones' && c.k === 'phase' ? Object.assign({}, c, { l: msLabel(pid) }) : c);
+  const filterCols = (coll, pid) => (SCHEMA[coll] || []).filter((c) => c.k && !c.nofilter && !(cust && CUST_HIDDEN.has(c.k))).map((c) => withLabel(coll, c, pid));
   const fKind = (c) => (c.t === 'date' || c.t === 'month' ? 'date' : c.t === 'num' ? 'num' : LONG_K.has(c.k) && !c.o ? 'text' : 'set');
   /** The values of a row for a list filter ('' = blank). Owners and impact areas can hold several. */
   function fVals(coll, r, c) {
@@ -313,7 +316,7 @@
     const key = coll + '|' + pid, f = colF[key] || {};
     const all = S[coll].filter((r) => r.pid === pid && visible(coll, r));
     if (!all.length) return '';
-    const cols = filterCols(coll);
+    const cols = filterCols(coll, pid);
     const n = all.filter((r) => shownRow(coll, r)).length;
     const a = (k) => `data-cf="${esc(key)}" data-cfk="${esc(k)}"`;
     const chips = cols.filter((c) => fActive(f[c.k])).map((c) => {
@@ -1006,7 +1009,7 @@
     if (!drawer) return '';
     const e = drawer.e, r = (S[e] || []).find((x) => x.id === drawer.id), p = r && proj(r.pid);
     if (!r || !p || !visible(e, r) || ((e === 'billing' || e === 'revenue') && linked(p))) { drawer = null; return ''; }
-    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k)));
+    const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k))).map((c) => withLabel(e, c, r.pid));
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
     const inp = (c) => (EMAIL_KEYS.has(c.k) ? `<div class="cpw">${drawerInput(e, r, c)}${cpyFrom('dr-' + c.k, c.l.toLowerCase())}</div>` : drawerInput(e, r, c));
@@ -1661,8 +1664,9 @@
         + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${colFilterBar('billing', p.id)}${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
-      body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
-        + (cust ? '' : '<p id="xlpmsg" class="sub" role="status"></p>') + `${colFilterBar('milestones', p.id)}${editTable('milestones', p.id)}</section>`
+      const po = p.planOpts;
+      body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel, or the plan template">${po && po.file ? 'Re-sync from updated plan' : 'Import project plan'}<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('milestones', p.id, 'x')}${exportMenu('milestones', p.id)}</div>`}</div>`
+        + (cust ? '' : `${po && po.file ? `<p class="cs" style="margin:0 0 8px">Last synced from ${esc(po.file)}${po.at ? ' on ' + esc(fmtAt(po.at)) : ''}${po.by ? ' by ' + esc(po.by) : ''}. Upload the updated plan to re-sync: same columns, matched by task ID, then name.</p>` : ''}<p id="xlpmsg" class="sub" role="status"></p>`) + `${colFilterBar('milestones', p.id)}${editTable('milestones', p.id)}</section>`
         + (cust && !cvo().delays ? '' : `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${delSelBtn('delays', p.id)}${exportMenu('delays', p.id)}</div></div>`
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
         + `${delayFilters(p.id)}${delayTable(p.id)}</section>`);
@@ -2575,38 +2579,6 @@
    * Milestones match by name: dates and status are updated, forecast moves are logged in the delay tracker, and new
    * milestones are added. Milestones that are not in the plan are kept.
    */
-  async function importPlan(file, pid) {
-    const msg = document.getElementById('xlpmsg');
-    if (msg) msg.textContent = 'Reading ' + file.name + '…';
-    try {
-      const p = proj(pid);
-      if (!p) throw new Error('That project no longer exists');
-      const { wb, opts, rows } = await readWorkbook(file);
-      const sheet = wb.SheetNames.find((n) => /task/i.test(n)) || wb.SheetNames[0];
-      const data = rows(sheet);
-      if (!data.length) throw new Error(`The sheet “${sheet}” has no rows under a header row`);
-      const res = C.parsePlan(data, opts);
-      if (!res.milestones.length) throw new Error('No milestones were found. In Microsoft Project, include the Milestone column (or zero-duration tasks) in the export');
-      const { updates, adds } = C.mergePlan(S.milestones.filter((m) => m.pid === pid), res.milestones);
-      const snap = snapRows(pid, ['milestones', 'delays']);
-      let moved = 0;
-      for (const { row, changes } of updates) {
-        const old = row.forecast;
-        Object.assign(row, changes);
-        if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
-      }
-      for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
-      recordUndo(pid, snap, `Updated milestones from the project plan: ${adds.length} added, ${updates.length} updated`, file.name);
-      save();
-      audit('Uploaded plan', `${file.name}: ${adds.length} milestones added, ${updates.length} updated`, pid);
-      pendingToast = `Project plan ${file.name}: ${adds.length} milestone${adds.length === 1 ? '' : 's'} added, ${updates.length} updated`
-        + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
-      queueRender();
-    } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
-    }
-  }
-
   /**
    * Read the workbook's Subtasks sheet, if it has one, and attach each row to the imported item (or else the
    * project's existing item) with the same title. Returns text for the message and the audit log.
@@ -2629,10 +2601,12 @@
    * rows, column widths, number formats and the columns the tool doesn't use are saved on the project, and the
    * template and exports are written in that layout. The file is read in this browser only. */
   let importer = null; // { coll, pid, file, wb, opts, sheet, headerRow, cols, keep }
-  const IMPORT_NAME = { actions: 'action items', risks: 'risks', billing: 'billing milestones' };
-  const IMPORT_MSG = { actions: 'xlmsg', risks: 'xlrmsg', billing: 'xlbmsg' };
-  const IMPORT_SHEET = { actions: /action/i, risks: /risk/i, billing: /bill/i };
-  const TEMPLATE_SHEET = { actions: 'Action items', risks: 'Risks', billing: 'Billing' };
+  const IMPORT_NAME = { actions: 'action items', risks: 'risks', billing: 'billing milestones', milestones: 'milestones' };
+  const IMPORT_MSG = { actions: 'xlmsg', risks: 'xlrmsg', billing: 'xlbmsg', milestones: 'xlpmsg' };
+  const IMPORT_SHEET = { actions: /action/i, risks: /risk/i, billing: /bill/i, milestones: /task|plan|milestone/i };
+  const TEMPLATE_SHEET = { actions: 'Action items', risks: 'Risks', billing: 'Billing', milestones: 'Project plan' };
+  /** A project's plan import choices: which rows are milestones, what to do with milestones the plan no longer has, group label. */
+  const planOpts = (p) => Object.assign({ which: 'flag', missing: 'keep', groupLabel: 'Phase' }, (p && p.planOpts) || {});
   /** The saved layout of this project's sheet for a collection, or null. */
   const layoutOf = (p, coll) => (p && p.layouts && p.layouts[coll]) || null;
   const keptLayout = (p, coll) => { const l = layoutOf(p, coll); return l && l.keep ? l : null; };
@@ -2650,6 +2624,7 @@
         || wb.SheetNames.find((n) => IMPORT_SHEET[coll].test(n) && !/sub.?task|comment/i.test(n)) || wb.SheetNames[0];
       rememberDialogBack();
       importer = { coll, pid, file, wb, opts, rows, sheet, keep: saved ? !!saved.keep : false, saved };
+      if (coll === 'milestones') Object.assign(importer, planOpts(p));
       importerSheet();
       if (msg) msg.textContent = '';
       drawer = null; hmodal = null; invm = null; mapper = null;
@@ -2689,7 +2664,10 @@
     let items;
     if (im.coll === 'actions') items = C.parseActions(a.rows, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, im.opts)).items;
     else if (im.coll === 'risks') items = C.parseRisks(a.rows, im.opts).items;
-    else {
+    else if (im.coll === 'milestones') {
+      items = C.parsePlan(a.rows, Object.assign({ which: im.which }, im.opts)).milestones;
+      if (!items.length) throw new Error(im.which === 'all' ? 'No task rows were found' : 'No rows are flagged as milestones. Choose the Milestone flag column, or import every task row');
+    } else {
       const parsed = C.parseFinancials({ billing: a.rows, revenue: null }, Object.assign({ defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' }, im.opts));
       items = parsed.billing; items.fields = parsed.billingColumns.fields;
     }
@@ -2711,7 +2689,11 @@
       const r = importerParse();
       other = r.other;
       ok = true;
-      preview = `Will import ${plural(r.items.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`
+      if (im.coll === 'milestones') {
+        const mg = C.mergePlan(S.milestones.filter((m) => m.pid === p.id), r.items);
+        preview = `Found ${plural(r.items.length, 'milestone')}: ${mg.adds.length} new, ${mg.updates.length} with changes`
+          + (mg.missing.length ? `; ${plural(mg.missing.length, 'milestone')} in Delivery Desk ${mg.missing.length === 1 ? 'is' : 'are'} not in this plan and will be ${im.missing === 'remove' ? 'removed' : 'kept'}` : '') + '.';
+      } else preview = `Will import ${plural(r.items.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`
         + (im.coll === 'billing' ? ' (matching milestone names are updated, new ones added)' : '') + '.';
     } catch (e) { preview = e.message + '.'; other = t.headers.filter((h) => !taken.has(h)); }
     const otherNote = !other.length ? '' : im.keep
@@ -2723,6 +2705,14 @@
       + `<div class="grid2"><div><label for="im-sheet">Sheet</label><select id="im-sheet" data-im="sheet">${im.wb.SheetNames.map((n) => opt(n, im.sheet)).join('')}</select></div>`
       + `<div><label for="im-headerRow">Header row</label><select id="im-headerRow" data-im="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(im.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div></div>`
       + `<div class="grid2">${fields}</div>`
+      + (im.coll === 'milestones' ? `<fieldset class="mpl"><legend>Which rows are milestones</legend>`
+        + `<label><input type="radio" name="im-which" data-im="which" value="flag"${im.which !== 'all' ? ' checked' : ''}> Rows flagged as milestones (Milestone flag = Yes, or zero duration)</label>`
+        + `<label><input type="radio" name="im-which" data-im="which" value="all"${im.which === 'all' ? ' checked' : ''}> Every task row (summary rows become groups)</label></fieldset>`
+        + `<fieldset class="mpl"><legend>Milestones that are no longer in the plan</legend>`
+        + `<label><input type="radio" name="im-missing" data-im="missing" value="keep"${im.missing !== 'remove' ? ' checked' : ''}> Keep them</label>`
+        + `<label><input type="radio" name="im-missing" data-im="missing" value="remove"${im.missing === 'remove' ? ' checked' : ''}> Remove them (Undo puts them back)</label></fieldset>`
+        + `<div class="grid2"><div><label for="im-glabel">Name for milestone groups</label><input id="im-glabel" data-im="glabel" value="${esc(im.groupLabel || 'Phase')}" placeholder="Phase, Stage, Workstream…"></div></div>`
+        + '<p class="cs">These choices and the columns are saved with the project, so the next upload of the updated plan re-syncs the same way: milestones are matched by the plan’s task ID, then by name.</p>' : '')
       + `<fieldset class="mpl"><legend>Header format</legend>`
       + `<label><input type="radio" name="im-keep" data-im="keep" value="1"${im.keep ? ' checked' : ''}> Keep my sheet’s headers and layout</label>`
       + `<label><input type="radio" name="im-keep" data-im="keep" value=""${im.keep ? '' : ' checked'}> Use the standard Delivery Desk headers</label></fieldset>`
@@ -2736,6 +2726,9 @@
     if (el.dataset.im === 'sheet') { im.sheet = el.value; importerSheet(); }
     else if (el.dataset.im === 'headerRow') { im.headerRow = Number(el.value); importerSheet(true); }
     else if (el.dataset.im === 'keep') im.keep = !!el.value;
+    else if (el.dataset.im === 'which') im.which = el.value === 'all' ? 'all' : 'flag';
+    else if (el.dataset.im === 'missing') im.missing = el.value === 'remove' ? 'remove' : 'keep';
+    else if (el.dataset.im === 'glabel') im.groupLabel = el.value.trim().slice(0, 40) || 'Phase';
     else if (el.dataset.imcol) {
       const k = el.dataset.imcol;
       // A column holds one field: picking it here clears it from the other field.
@@ -2782,7 +2775,23 @@
     const cols = Object.entries(im.cols).map(([k, h]) => h + ' → ' + (C.IMPORT_FIELDS[im.coll].find((f) => f.k === k) || {}).l).join(', ');
     const snap = snapRows(p.id, [im.coll, 'delays']);
     let note, what;
-    if (im.coll === 'billing') {
+    if (im.coll === 'milestones') {
+      const { updates, adds, missing } = C.mergePlan(S.milestones.filter((m) => m.pid === p.id), r.items);
+      let moved = 0;
+      for (const { row, changes } of updates) {
+        const old = row.forecast;
+        Object.assign(row, changes);
+        if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
+      }
+      for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid: p.id, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
+      const gone = im.missing === 'remove' ? new Set(missing.map((m) => m.id)) : new Set();
+      if (gone.size) S.milestones = S.milestones.filter((m) => !(m.pid === p.id && gone.has(m.id)));
+      p.planOpts = { which: im.which, missing: im.missing, groupLabel: im.groupLabel || 'Phase', file: im.file.name, at: new Date().toISOString(), by: byName() };
+      const summary = `${adds.length} added, ${updates.length} updated${gone.size ? `, ${gone.size} removed` : missing.length ? `, ${missing.length} not in the plan kept` : ''}`;
+      audit('Uploaded plan', `${im.file.name}: ${summary}`, p.id);
+      what = `Updated milestones from the project plan: ${summary}`;
+      note = `Project plan ${im.file.name}: ${summary}` + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
+    } else if (im.coll === 'billing') {
       if (linked(p)) { importer = null; dialogBack = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
       const old = S.billing.filter((b) => b.pid === p.id);
       r.items.forEach((b, i) => { const x = xc(i); if (x) b.xc = x; });
@@ -2898,6 +2907,15 @@
    * A ready-to-fill workbook: the standard headers (with a sheet of allowed values and, for action items and risks,
    * a Subtasks sheet), or the project's own saved layout with no rows.
    */
+  /** Example rows in the project plan template: replace them with your own plan. */
+  const PLAN_EXAMPLE = [
+    { id: 1, phase: 'Initiation', name: 'Kick-off held', baseline: '2027-01-15', finish: '2027-01-15', pct: 0, milestone: 'Yes' },
+    { id: 2, phase: 'Design', name: 'Solution design signed off', baseline: '2027-02-12', finish: '2027-02-19', pct: 0, milestone: 'Yes' },
+    { id: 3, phase: 'Build', name: 'Lab environment ready', baseline: '2027-03-05', finish: '2027-03-05', pct: 0, milestone: 'Yes' },
+    { id: 4, phase: 'Build', name: 'Configure core network functions', baseline: '2027-03-26', finish: '2027-03-26', pct: 0, milestone: 'No' },
+    { id: 5, phase: 'Test', name: 'UAT complete', baseline: '2027-04-23', finish: '2027-04-30', pct: 0, milestone: 'Yes' },
+    { id: 6, phase: 'Launch', name: 'Go-live', baseline: '2027-05-14', finish: '2027-05-14', pct: 0, milestone: 'Yes' },
+  ];
   async function downloadTemplate(coll, pid, mine) {
     try {
       await loadSheetJS();
@@ -2905,8 +2923,9 @@
       const lay = mine ? keptLayout(p, coll) : null;
       if (lay) XL.utils.book_append_sheet(wb, layoutSheet(lay, coll, []), lay.sheetName || TEMPLATE_SHEET[coll]);
       else {
-        const F = C.IMPORT_FIELDS[coll];
-        const ws = XL.utils.aoa_to_sheet([F.map((f) => f.l)]);
+        const F = C.IMPORT_FIELDS[coll].filter((f) => f.tpl !== false);
+        const ex = coll === 'milestones' ? PLAN_EXAMPLE.map((r) => F.map((f) => (r[f.k] == null ? '' : r[f.k]))) : [];
+        const ws = XL.utils.aoa_to_sheet([F.map((f) => f.l)].concat(ex));
         ws['!cols'] = F.map((f) => ({ wch: f.req ? 40 : f.t ? 14 : 20 }));
         XL.utils.book_append_sheet(wb, ws, TEMPLATE_SHEET[coll]);
       }
@@ -2922,7 +2941,9 @@
       const rows = Math.max(...lists.map((l) => l[1].length), 0);
       const aoa = [lists.map((l) => l[0])];
       for (let i = 0; i < rows; i++) aoa.push(lists.map((l) => l[1][i] || ''));
-      aoa.push([], ['Dates: a real Excel date or YYYY-MM-DD. Values outside these lists are read as the closest match or the default. Rows are internal unless Customer view says Shared with customer.']);
+      aoa.push([], [coll === 'milestones'
+        ? 'Dates: a real Excel date or YYYY-MM-DD. Baseline finish = planned date, Finish = current forecast. Milestone flag = Yes marks a milestone; choose "every task row" at import to take all rows. Keep the ID column so later uploads re-sync renamed tasks. Rename Phase to your own grouping (Stage, Workstream…).'
+        : 'Dates: a real Excel date or YYYY-MM-DD. Values outside these lists are read as the closest match or the default. Rows are internal unless Customer view says Shared with customer.']);
       const ref = XL.utils.aoa_to_sheet(aoa);
       ref['!cols'] = lists.map(() => ({ wch: 24 }));
       XL.utils.book_append_sheet(wb, ref, 'Allowed values');
@@ -3789,7 +3810,7 @@
       audit('Changed', `Project details: RVP ${auditVal(old)} → ${auditVal(p.rvp)}`, p.id); save(); queueRender(); return;
     }
     if (el.id === 'dl-share' || el.id === 'dl-reason') { const f = delF[el.dataset.pid] || (delF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
-    if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; importPlan(f, Number(el.dataset.pid)); return; }
+    if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('milestones', f, Number(el.dataset.pid)); return; }
     if (el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
     if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
     if (el.dataset.cvo) {
