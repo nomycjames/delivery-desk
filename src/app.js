@@ -395,6 +395,9 @@
   let authMode = 'signin';            // 'signin' | 'register'
   let authMsg = '';
   let failCount = 0, lockUntil = 0;
+  const authDraft = { name: '', email: '' };  // kept when a sign-in fails, so only the PIN is typed again
+  const wrongPin = {};                        // email -> wrong PINs in a row on this tab
+  let lastResetCode = null;                   // { email, code } shown to the admin who just started a reset
   try {
     const lk = JSON.parse(sessionStorage.getItem('dd-auth-lock') || '{}');
     failCount = Number(lk.failCount) || 0;
@@ -2120,7 +2123,18 @@
     const reg = first || authMode === 'register';
     const where = WS ? `the <b>${esc(wsName)}</b> workspace` : 'sample mode (this browser only)';
     const msg = authMsg ? `<p class="sub err" role="alert">${esc(authMsg)}</p>` : '';
-    const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''} required></div>`;
+    const keep = { 'au-name': authDraft.name, 'au-email': authDraft.email };
+    const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''}${keep[id] ? ` value="${esc(keep[id])}"` : ''} required></div>`;
+    const stuck = authDraft.email && (wrongPin[lc(authDraft.email)] || 0) >= 3 && findUser(authDraft.email);
+    if (authMode === 'reset') {
+      return `<section class="pnl authbox"><h1>Reset your PIN</h1><p class="sub">${WS
+        ? 'Ask an admin for a reset code: in Delivery Desk they open <b>Audit log</b>, find you under <b>People with an account</b> and select <b>Reset PIN</b>. The code works once, for 24 hours.'
+          + ((S.users || []).filter((u) => u.admin).length ? ` Admins here: ${esc((S.users || []).filter((u) => u.admin).map((u) => u.name).join(', '))}.` : '')
+        : 'In sample mode accounts are kept in this browser, so you can set a new PIN here.'}</p>`
+        + `<form id="authform" data-mode="reset" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${WS ? f('au-code', 'Reset code from the admin', 'text', 'inputmode="numeric" autocomplete="one-time-code"') : ''}`
+        + `${f('au-pin', 'New PIN or password (at least 4 characters)', 'password', 'autocomplete="new-password" minlength="4"')}${f('au-pin2', 'Repeat it', 'password', 'autocomplete="new-password" minlength="4"')}`
+        + `${msg}<p class="up"><button class="pri" type="submit">Set the new PIN and sign in</button><button type="button" id="au-tosignin">Back to sign in</button></p></form></section>`;
+    }
     const body = reg
       ? `<h1>${first ? 'Create the first account' : 'Create your account'}</h1><p class="sub">Sign-in for ${where}. ${first ? 'No one has an account here yet.' : ''}</p>`
         + `<form id="authform" data-mode="register" class="auth">${f('au-name', 'Your name', 'text', 'autocomplete="name"')}${f('au-email', 'Work email', 'email', 'autocomplete="email"')}`
@@ -2128,7 +2142,7 @@
         + `${msg}<p class="up"><button class="pri" type="submit">Create account and sign in</button>${first ? '' : '<button type="button" id="au-tosignin">I already have an account</button>'}</p></form>`
       : `<h1>Sign in</h1><p class="sub">Sign in to ${where}.</p>`
         + `<form id="authform" data-mode="signin" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${f('au-pin', 'PIN or password', 'password', 'autocomplete="current-password"')}`
-        + `${msg}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
+        + `${msg}${stuck ? '<p class="sub">Forgotten your PIN? <button type="button" class="tl" id="au-toreset">Reset your PIN</button></p>' : ''}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
     return `<section class="pnl authbox">${body}<p class="sub">Project details show only after sign-in. Sign-in also records who makes each change in the audit log. Who can open the files at all is controlled by the SharePoint folder's permissions.${WS ? '' : ' In sample mode accounts are kept in this browser.'}</p></section>`;
   }
 
@@ -2150,7 +2164,9 @@
     const admins = (S.users || []).filter((u) => u.admin).length;
     const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
       + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
-      + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
+      + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-pinreset="${esc(u.email)}">Reset PIN</button><button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div>`
+      + (lastResetCode && lastResetCode.email === u.email ? `<div class="cs">Give ${esc(u.name)} this one-time code: <b class="code">${esc(lastResetCode.code)}</b> (valid 24 hours). They choose <b>Reset your PIN</b> on the sign-in page.</div>` : u.reset && Date.parse(u.reset.until) > Date.now() ? `<div class="cs-i">PIN reset code issued, valid until ${esc(when(u.reset.until))}</div>` : '')
+      + '</td></tr>').join('');
     return `<div class="head"><div><h1>Audit log</h1><p class="sub">${admin ? 'Every sign-in and change by everyone' : 'Your own sign-ins and changes. Admins see everyone’s'}, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
       + `<section class="pnl"><div class="up auditf">${admin ? `<label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>` : ''}`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
@@ -4123,8 +4139,29 @@
     e.preventDefault();
     const v = (id) => (document.getElementById(id) || {}).value || '';
     const email = C.emailOrBlank(v('au-email')).toLowerCase(), pin = v('au-pin');
-    const fail = (m) => { authMsg = m; rerender(); };
+    authDraft.email = v('au-email'); if (document.getElementById('au-name')) authDraft.name = v('au-name');
+    const fail = (m) => { authMsg = m; rerender(); const f2 = document.getElementById('au-pin'); if (f2 && authDraft.email) f2.focus(); };
     if (!email) return fail('Enter a valid work email.');
+    if (e.target.dataset.mode === 'reset') {
+      const u = findUser(email);
+      if (pin.length < 4) return fail('Use at least 4 characters for the PIN or password.');
+      if (pin !== v('au-pin2')) return fail('The two PINs don’t match.');
+      if (!u) return fail('There is no account for that email here.');
+      if (WS) {
+        const r = u.reset, code = v('au-code').replace(/\s+/g, '');
+        if (!r || Date.parse(r.until) < Date.now()) return fail('There is no valid reset code for this account. Ask an admin for a new one.');
+        let ok = false;
+        try { ok = (await pinHash(code, r.salt, 100000)) === r.hash; } catch (err) { return fail(err.message || 'Reset failed.'); }
+        if (!ok) { audit('Failed sign-in', 'Wrong PIN reset code', null, { email, name: u.name }); return fail('That reset code is not right.'); }
+      }
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 300000;
+      try { u.hash = await pinHash(pin, salt, iter); } catch (err) { return fail(err.message || 'Reset failed.'); }
+      u.salt = salt; u.iter = iter; delete u.reset;
+      save(); setMe(u); authMsg = ''; authMode = 'signin'; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
+      audit('PIN reset', u.name + ' <' + email + '>');
+      audit('Signed in', '');
+      rerender(); return;
+    }
     if (e.target.dataset.mode === 'register') {
       const name = v('au-name').trim();
       if (!name) return fail('Enter your name.');
@@ -4156,16 +4193,19 @@
       failCount++;
       if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
       saveLock();
+      if (u) wrongPin[email] = (wrongPin[email] || 0) + 1;
       audit('Failed sign-in', u ? 'Wrong PIN' : 'No account for this email', null, { email, name: u ? u.name : '' });
-      return fail('That email and PIN don’t match an account here.');
+      return fail('That email and PIN don’t match an account here.' + (u && wrongPin[email] >= 3 ? ' You can reset your PIN below.' : ''));
     }
-    setMe(u); authMsg = ''; failCount = 0; lockUntil = 0; saveLock();
+    setMe(u); authMsg = ''; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
     audit('Signed in', '');
     rerender();
   });
 
   app.addEventListener('input', (e) => {
     const id = e.target.id;
+    if (id === 'au-name') { authDraft.name = e.target.value; return; }
+    if (id === 'au-email') { authDraft.email = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.cmkey) { cmDraft[e.target.dataset.cmkey] = e.target.value; return; }
     if (id === 'ro-note') { const k2 = e.target.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { note: e.target.value }); return; }
@@ -4252,6 +4292,7 @@
     if (d.readfin) { readFin(Number(d.readfin)); return; }
     if (el.id === 'au-toreg') { authMode = 'register'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-tosignin') { authMode = 'signin'; authMsg = ''; rerender(); return; }
+    if (el.id === 'au-toreset') { authMode = 'reset'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-refresh') { auditCache = null; refreshAudit(); rerender(); return; }
     if (el.id === 'au-csv') {
       loadAudit().then((list) => {
@@ -4270,6 +4311,18 @@
       if (!u || (u.admin && S.users.filter((x) => x.admin).length < 2)) return;
       u.admin = !u.admin;
       save(); audit(u.admin ? 'Admin granted' : 'Admin removed', u.name + ' <' + u.email + '>'); rerender(); return;
+    }
+    if (d.pinreset && isAdmin()) {
+      const u = findUser(d.pinreset);
+      if (!u || (me && u.email === me.email)) return;
+      const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      pinHash(code, salt, 100000).then((h) => {
+        u.reset = { salt, hash: h, until: new Date(Date.now() + 86400000).toISOString(), by: me ? me.name : '' };
+        lastResetCode = { email: u.email, code };
+        save(); audit('PIN reset started', u.name + ' <' + u.email + '>'); rerender();
+      }, (err) => say('Could not start the reset: ' + err.message));
+      return;
     }
     if (d.rmuser) {
       if (!isAdmin() || !confirmed(el, 'Click again to remove')) return;
