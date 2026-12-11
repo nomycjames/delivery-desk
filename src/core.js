@@ -68,6 +68,11 @@
     const d = parseDate(s);
     return d ? d.toLocaleDateString('en-CA', { day: 'numeric', month: 'short' }) : '';
   }
+  /** Full date with the year, e.g. "11 Dec 2026". */
+  function fmtDateFull(s) {
+    const d = parseDate(s);
+    return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  }
 
   /** Excel serial date -> {y, m, d}, honouring the 1904 date system. Uses SheetJS SSF when present. */
   function excelSerialToISO(v, date1904, SSF) {
@@ -254,9 +259,18 @@
   const DEFAULT_INVOICE_BODY = [
     'Hello,', '', 'Please raise the invoice below.', '',
     'Customer: {customer}', 'Project: {project}', 'Oracle project number: {oracle}', 'Customer PO: {po}',
-    'Billing milestone: {milestone}', 'Amount: {amount}', 'Milestone date: {due}', '',
-    'Milestone evidence (acceptance / sign-off) is attached.', '', 'Thank you,', '{me}',
+    'Billing milestone: {milestone}', 'Task number: {task}', 'Event number: {event}', 'Amount: {amount}', 'Milestone date: {due}', '',
+    'Thank you,', '{me}',
   ].join('\n');
+  /**
+   * Bring a saved invoice template up to date: drop the "evidence is attached" line and add the task and event
+   * numbers after the billing milestone line when the template does not use them yet.
+   */
+  function updateInvoiceBody(body) {
+    let b = String(body || '').replace(/^[ \t]*Milestone evidence \(acceptance \/ sign-off\) is attached\.[ \t]*\r?\n(?:[ \t]*\r?\n)?/m, '');
+    if (!/\{task\}|\{event\}/.test(b)) b = b.replace(/^(Billing milestone: \{milestone\})[ \t]*$/m, '$1\nTask number: {task}\nEvent number: {event}');
+    return b;
+  }
 
   // Common words people use for each option. Only used when that option exists in the list.
   const SYNONYMS = {
@@ -1216,6 +1230,27 @@
     return { q, fy, label: `Q${q} FY${String(fy).slice(-2)}` };
   }
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
+  /**
+   * Year-to-date (fiscal year) and inception-to-date actual revenue for each month of one project's rows.
+   * Returns a Map period -> { ytd, itd }; months without an actual recorded get nulls, since nothing is known yet.
+   */
+  function revenueToDate(rows, settings) {
+    const start = (settings || DEFAULT_FY).fyStart >= 1 && (settings || DEFAULT_FY).fyStart <= 12 ? (settings || DEFAULT_FY).fyStart : DEFAULT_FY.fyStart;
+    const fyKey = (period) => { const [y, m] = String(period).split('-').map(Number); return m >= start ? y : y - 1; };
+    const months = (rows || []).filter((r) => /^\d{4}-\d{2}$/.test(String(r.period))).slice().sort((a, b) => String(a.period).localeCompare(String(b.period)));
+    const out = new Map();
+    let itd = 0, ytd = 0, fy = null;
+    for (const r of months) {
+      const k = fyKey(r.period);
+      if (k !== fy) { fy = k; ytd = 0; }
+      const has = r.actual !== '' && r.actual != null && !isNaN(Number(r.actual));
+      if (has) { itd += Number(r.actual); ytd += Number(r.actual); }
+      out.set(r.period, has ? { ytd, itd } : { ytd: null, itd: null });
+    }
+    return out;
+  }
+  /** Inception-to-date actual revenue: everything recognized so far. */
+  const revenueITD = (rows) => (rows || []).reduce((n, r) => n + (r.actual === '' || r.actual == null || isNaN(Number(r.actual)) ? 0 : Number(r.actual)), 0);
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null, programs: [] });
@@ -1269,7 +1304,7 @@
       s.invoiceTo = mails(raw.invoiceTo);
       s.invoiceCc = mails(raw.invoiceCc);
       if (raw.invoiceSubject != null) s.invoiceSubject = t(raw.invoiceSubject, 300) || DEFAULT_INVOICE_SUBJECT;
-      if (raw.invoiceBody != null) s.invoiceBody = String(raw.invoiceBody).slice(0, 6000).trim() || DEFAULT_INVOICE_BODY;
+      if (raw.invoiceBody != null) s.invoiceBody = updateInvoiceBody(String(raw.invoiceBody).slice(0, 6000).trim()) || DEFAULT_INVOICE_BODY;
       const lead = parseInt(raw.invoiceLead, 10);
       s.invoiceLead = Number.isInteger(lead) ? Math.min(90, Math.max(0, lead)) : 7;
       // RVP directory kept by admins: name and email, picked on each project.
@@ -1368,9 +1403,15 @@
     const org = s.settings.orgName;
     const byId = new Map(s.projects.map((p) => [p.id, p]));
     for (const p of s.projects) {
-      for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
+      for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail', 'dm', 'dmEmail']) if (p[k] == null) p[k] = '';
+      // Project manager and delivery manager are one role, the operations project manager, kept in dm/dmEmail
+      // (pm/pmEmail mirror it for older flows and exports).
+      if (!String(p.dm).trim() && String(p.pm).trim()) p.dm = p.pm;
+      if (!String(p.dmEmail).trim() && String(p.pmEmail).trim()) p.dmEmail = p.pmEmail;
+      p.pm = p.dm; p.pmEmail = p.dmEmail;
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
       for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
+      if (p.invBody) p.invBody = updateInvoiceBody(p.invBody);
       p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
       p.srcDefault = !!p.srcDefault;
@@ -1807,7 +1848,7 @@
   }
 
   return {
-    pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
+    pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate, fmtDateFull, revenueToDate, revenueITD, updateInvoiceBody,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,

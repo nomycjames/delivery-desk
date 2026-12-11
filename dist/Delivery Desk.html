@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-QN0kzeYz2QYEdlM8PdmdTZMiZmLziEyfgbOU6DNgmDY=' 'sha256-3psv6Ikar4/qP/mvv6wBpL3m8YScyD8LcumDoinimc8='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-Mr1O7AI073fSRwT837hUMQI2FWhAtD41Y5/FRBGOCSc=' 'sha256-Qn1zqAkv4eJe/VRew26vCPGT1IYmXhkmLoh04Qy6QdQ='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Delivery Desk</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b6d96'/%3E%3Cpath d='M8 9h7a6 6 0 0 1 0 12H8zm4 3.2v5.6h3a2.8 2.8 0 0 0 0-5.6z' fill='%23fff'/%3E%3Ccircle cx='23.5' cy='21.5' r='2.5' fill='%2386efac'/%3E%3C/svg%3E">
 <style>
@@ -293,6 +293,8 @@ label.chk{display:inline-flex;flex-direction:row;gap:6px;align-items:center;min-
 /* billing vs revenue */
 .bvr{border-left:3px solid var(--s-grey)}.bvr-bad{border-left-color:var(--s-red)}.bvr-amb{border-left-color:var(--s-orange)}.bvr-ok{border-left-color:var(--s-green)}
 .bvr .bars{display:grid;gap:8px}
+.rtd{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 10px}.rtd>div{display:flex;flex-direction:column;gap:1px}.rtd em{font-style:normal;font-size:12px;color:var(--mut,#6b6b6b)}.rtd b{font-weight:500;font-size:18px}
+.busy{display:flex;align-items:center;gap:8px;color:var(--ink)}.busy[hidden]{display:none}.busy::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line,#ccd);border-top-color:var(--link);animation:ddspin .8s linear infinite;flex:none}@keyframes ddspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.busy::before{animation:none}}
 .bvr .verdict{margin:10px 0 2px}.bvr-bad .verdict{color:var(--acc)}.bvr-amb .verdict{color:var(--amb)}
 .bars .br{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0}
 .bars .tr{height:10px;background:color-mix(in srgb,var(--mut) 14%,transparent);border-radius:3px}
@@ -632,6 +634,11 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const d = parseDate(s);
     return d ? d.toLocaleDateString('en-CA', { day: 'numeric', month: 'short' }) : '';
   }
+  /** Full date with the year, e.g. "11 Dec 2026". */
+  function fmtDateFull(s) {
+    const d = parseDate(s);
+    return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  }
 
   /** Excel serial date -> {y, m, d}, honouring the 1904 date system. Uses SheetJS SSF when present. */
   function excelSerialToISO(v, date1904, SSF) {
@@ -818,9 +825,18 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const DEFAULT_INVOICE_BODY = [
     'Hello,', '', 'Please raise the invoice below.', '',
     'Customer: {customer}', 'Project: {project}', 'Oracle project number: {oracle}', 'Customer PO: {po}',
-    'Billing milestone: {milestone}', 'Amount: {amount}', 'Milestone date: {due}', '',
-    'Milestone evidence (acceptance / sign-off) is attached.', '', 'Thank you,', '{me}',
+    'Billing milestone: {milestone}', 'Task number: {task}', 'Event number: {event}', 'Amount: {amount}', 'Milestone date: {due}', '',
+    'Thank you,', '{me}',
   ].join('\n');
+  /**
+   * Bring a saved invoice template up to date: drop the "evidence is attached" line and add the task and event
+   * numbers after the billing milestone line when the template does not use them yet.
+   */
+  function updateInvoiceBody(body) {
+    let b = String(body || '').replace(/^[ \t]*Milestone evidence \(acceptance \/ sign-off\) is attached\.[ \t]*\r?\n(?:[ \t]*\r?\n)?/m, '');
+    if (!/\{task\}|\{event\}/.test(b)) b = b.replace(/^(Billing milestone: \{milestone\})[ \t]*$/m, '$1\nTask number: {task}\nEvent number: {event}');
+    return b;
+  }
 
   // Common words people use for each option. Only used when that option exists in the list.
   const SYNONYMS = {
@@ -1780,6 +1796,27 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return { q, fy, label: `Q${q} FY${String(fy).slice(-2)}` };
   }
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
+  /**
+   * Year-to-date (fiscal year) and inception-to-date actual revenue for each month of one project's rows.
+   * Returns a Map period -> { ytd, itd }; months without an actual recorded get nulls, since nothing is known yet.
+   */
+  function revenueToDate(rows, settings) {
+    const start = (settings || DEFAULT_FY).fyStart >= 1 && (settings || DEFAULT_FY).fyStart <= 12 ? (settings || DEFAULT_FY).fyStart : DEFAULT_FY.fyStart;
+    const fyKey = (period) => { const [y, m] = String(period).split('-').map(Number); return m >= start ? y : y - 1; };
+    const months = (rows || []).filter((r) => /^\d{4}-\d{2}$/.test(String(r.period))).slice().sort((a, b) => String(a.period).localeCompare(String(b.period)));
+    const out = new Map();
+    let itd = 0, ytd = 0, fy = null;
+    for (const r of months) {
+      const k = fyKey(r.period);
+      if (k !== fy) { fy = k; ytd = 0; }
+      const has = r.actual !== '' && r.actual != null && !isNaN(Number(r.actual));
+      if (has) { itd += Number(r.actual); ytd += Number(r.actual); }
+      out.set(r.period, has ? { ytd, itd } : { ytd: null, itd: null });
+    }
+    return out;
+  }
+  /** Inception-to-date actual revenue: everything recognized so far. */
+  const revenueITD = (rows) => (rows || []).reduce((n, r) => n + (r.actual === '' || r.actual == null || isNaN(Number(r.actual)) ? 0 : Number(r.actual)), 0);
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null, programs: [] });
@@ -1833,7 +1870,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       s.invoiceTo = mails(raw.invoiceTo);
       s.invoiceCc = mails(raw.invoiceCc);
       if (raw.invoiceSubject != null) s.invoiceSubject = t(raw.invoiceSubject, 300) || DEFAULT_INVOICE_SUBJECT;
-      if (raw.invoiceBody != null) s.invoiceBody = String(raw.invoiceBody).slice(0, 6000).trim() || DEFAULT_INVOICE_BODY;
+      if (raw.invoiceBody != null) s.invoiceBody = updateInvoiceBody(String(raw.invoiceBody).slice(0, 6000).trim()) || DEFAULT_INVOICE_BODY;
       const lead = parseInt(raw.invoiceLead, 10);
       s.invoiceLead = Number.isInteger(lead) ? Math.min(90, Math.max(0, lead)) : 7;
       // RVP directory kept by admins: name and email, picked on each project.
@@ -1932,9 +1969,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const org = s.settings.orgName;
     const byId = new Map(s.projects.map((p) => [p.id, p]));
     for (const p of s.projects) {
-      for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
+      for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail', 'dm', 'dmEmail']) if (p[k] == null) p[k] = '';
+      // Project manager and delivery manager are one role, the operations project manager, kept in dm/dmEmail
+      // (pm/pmEmail mirror it for older flows and exports).
+      if (!String(p.dm).trim() && String(p.pm).trim()) p.dm = p.pm;
+      if (!String(p.dmEmail).trim() && String(p.pmEmail).trim()) p.dmEmail = p.pmEmail;
+      p.pm = p.dm; p.pmEmail = p.dmEmail;
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
       for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
+      if (p.invBody) p.invBody = updateInvoiceBody(p.invBody);
       p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
       p.srcDefault = !!p.srcDefault;
@@ -2371,7 +2414,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   }
 
   return {
-    pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
+    pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate, fmtDateFull, revenueToDate, revenueITD, updateInvoiceBody,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
@@ -2750,7 +2793,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         : x.from || x.to ? (x.from ? (c.t === 'month' ? x.from : fmtDate(x.from)) : '…') + ' – ' + (x.to ? (c.t === 'month' ? x.to : fmtDate(x.to)) : '…') : (x.min || '…') + ' – ' + (x.max || '…');
       return `<span class="fchip on">${esc(c.l)}: ${esc(v)}<button class="cfx" data-cfclr="${esc(key)}" data-cfk="${esc(c.k)}" aria-label="Remove the ${esc(c.l)} filter">×</button></span>`;
     }).join('');
-    const pinned = cols.filter((c) => c.k === 'status' && fKind(c) === 'set');
+    // Always in view: Status on every register; on action items also owner, organization, severity and priority, combined.
+    const PIN = coll === 'actions' ? ['owner', 'org', 'status', 'severity', 'urgency'] : ['status'];
+    const pinned = PIN.map((k) => cols.find((c) => c.k === k && fKind(c) === 'set')).filter(Boolean);
     const ctlOf = (c) => {
       const kind = fKind(c), x = f[c.k] || {};
       if (kind === 'set') {
@@ -2773,8 +2818,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     };
     const ctl = cols.filter((c) => !pinned.includes(c)).map(ctlOf).join('');
     const pid0 = `cfp-${coll}-${pid}`;
-    // Status is always in view (tick several statuses); every other column is under Filter by column.
-    return `<div class="cfbar">${pinned.map(ctlOf).join('')}${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
+    // Pinned filters are always in view (tick several values in each; they combine); every other column is under Filter by column.
+    return `<div class="cfbar${pinned.length > 1 ? ' cfpin' : ''}">${pinned.map(ctlOf).join('')}${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
       + `<details class="cfp" id="${pid0}"${cfOpen.has(pid0) ? ' open' : ''}><summary>Filter by column</summary><div class="cfgrid">${ctl}</div><p class="cs">Tick one or more values in a list to show only those rows. Filters apply to this browser only.</p></details></div>`;
   }
   // A tick-box drop-down closes when you click anywhere else.
@@ -3270,12 +3315,19 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     ],
     billing: [
       { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name, r.notes) + ((r.task || r.event) && r.name !== C.billingName({ task: r.task, event: r.event }) ? cs(esc(C.billingName({ task: r.task, event: r.event }))) : '') }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
-      { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Invoiced on', h: (r) => fd(r.actual) },
+      { l: 'Plan / forecast date', cls: 'nw', h: (r) => {
+        const f = C.isDate(r.forecast) ? r.forecast : r.planned;
+        if (!C.isDate(f)) return '–';
+        return esc(C.fmtDateFull(f)) + (C.isDate(r.planned) && C.isDate(r.forecast) && r.planned !== r.forecast ? cs('Plan ' + esc(C.fmtDateFull(r.planned))) : '');
+      } }, { l: 'Invoiced on', cls: 'nw', h: (r) => (C.isDate(r.actual) ? esc(C.fmtDateFull(r.actual)) : '–') },
       { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'RAG', h: (r) => pill(healthClass(r.rag), r.rag || 'Green') }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
     ],
     revenue: [
       { l: 'Month', h: (r) => `<span class="tt">${fmtMonth(r.period)}</span>` }, { l: 'Planned', n: 1, h: (r) => fm(r.planned) }, { l: 'Forecast', n: 1, h: (r) => fm(r.forecast) },
-      { l: 'Actual', n: 1, h: (r) => fm(r.actual) }, { l: 'Status', st: 1 }, { l: 'Gap', h: (r) => calcCol('revenue', 'Gap')(r) },
+      { l: 'Actual', n: 1, h: (r) => fm(r.actual) },
+      { l: 'YTD', n: 1, h: (r) => { const t = revTD(r.pid).get(r.period); return t && t.ytd != null ? esc(money(t.ytd)) : '–'; } },
+      { l: 'ITD', n: 1, h: (r) => { const t = revTD(r.pid).get(r.period); return t && t.itd != null ? esc(money(t.itd)) : '–'; } },
+      { l: 'Status', st: 1 }, { l: 'Gap', h: (r) => calcCol('revenue', 'Gap')(r) },
     ],
     actions: [
       { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) + subBadge(r) },
@@ -3428,7 +3480,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     } catch (e) { /* invalid selector */ }
   }
   const DRAWER_TITLE = { billing: 'Billing milestone', revenue: 'Revenue month', actions: 'Action item', risks: 'Risk', milestones: 'Milestone', delays: 'Delay', contacts: 'Customer stakeholder',
-    activities: 'Activity', upgrades: 'Upgrade', handover: 'Handover checklist item' };
+    activities: 'Activity', upgrades: 'Upgrade', handover: 'Checklist item' };
   const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes', 'links']);
   /** Links to handover artifacts (https only), shown by their file or page name. */
   function artifactLinks(v) {
@@ -3525,7 +3577,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       return o;
     });
   }
-  const EXPORT_NAMES = { milestones: 'Delivery milestones', billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
+  const EXPORT_NAMES = { milestones: 'Delivery milestones', billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Checklist' };
   /* Row selection for export: ticked rows of each table, this browser only. */
   const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set(), activities: new Set() };
   const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
@@ -3836,7 +3888,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const rows = ps.map((p) => {
       const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
       const next = S.milestones.filter((m) => m.pid === p.id && visible('milestones', m) && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
-      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
+      return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Operations PM">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
     const o = cvo(), all = S.projects.filter((p) => p.customer === cust);
@@ -3892,10 +3944,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       + `<div><label for="set-invoiceLead">Remind this many days before the milestone date</label><input id="set-invoiceLead" data-set="invoiceLead" type="number" min="0" max="90" value="${esc(st.invoiceLead)}"></div></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceSubject">Subject</label><input id="set-invoiceSubject" data-set="invoiceSubject" value="${esc(st.invoiceSubject)}"></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceBody">Message</label><textarea id="set-invoiceBody" data-set="invoiceBody" rows="12">${esc(st.invoiceBody)}</textarea></div>`
-      + `<p class="cs">Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p><p><button class="x" id="set-invreset">Reset to the default template</button></p></section>`
+      + `<p class="cs">Placeholders: {project} {customer} {milestone} {task} {event} {amount} {due} {planned} {oracle} {dynamics} {po} {pm} (operations project manager) {me} {today}</p><p><button class="x" id="set-invreset">Reset to the default template</button></p></section>`
       + fiscalSettings()
-      + `<section class="pnl" id="s-hotpl"><h2>Standard handover checklist</h2><p class="cs" style="margin-top:0">One item per line. A project's Handover tab can start from this list; each project can then add, remove or adjust items.</p>`
-      + `<label class="vh" for="set-handoverItems">Standard handover checklist items, one per line</label><textarea id="set-handoverItems" data-set="handoverItems" rows="10">${esc(st.handoverItems)}</textarea></section>`
+      + `<section class="pnl" id="s-hotpl"><h2>Standard checklist</h2><p class="cs" style="margin-top:0">One item per line. A project's Checklist tab can start from this list; each project can then add, remove or adjust items.</p>`
+      + `<label class="vh" for="set-handoverItems">Standard checklist items, one per line</label><textarea id="set-handoverItems" data-set="handoverItems" rows="10">${esc(st.handoverItems)}</textarea></section>`
       + `<section class="pnl"><h2>Exports to SharePoint</h2>`
       + `<p class="cs" style="margin-top:0">Delivery Desk runs as a file on your PC, so it can't sign in to SharePoint and upload directly. <b>Save to SharePoint folder</b> writes the export into a folder that OneDrive syncs to SharePoint, and OneDrive uploads it, usually within a minute.</p>`
       + `<div class="grid2"><div><label for="set-spUrl">SharePoint folder link (opened after an export)</label><input id="set-spUrl" data-set="spUrl" type="url" placeholder="https://yourcompany.sharepoint.com/sites/Delivery/Shared Documents/Exports" value="${esc(st.spUrl)}"></div>`
@@ -4076,7 +4128,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const people = (k) => [...new Map(S.projects.filter((p) => String(p[k] || '').trim()).map((p) => [lc(p[k]).trim(), String(p[k]).trim()])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
     const fsel = (id, k, l) => `<label>${l} <select id="${id}"><option value="">Everyone</option>${people(k).map(([v, n]) => `<option value="${esc(v)}"${v === pf[k] ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
     const filtered = pf.pm || pf.rvp || pf.q.trim();
-    const filters = `<div class="up auditf fbar">${fsel('fl-pm', 'pm', 'Project manager')}${fsel('fl-rvp', 'rvp', 'RVP')}<label style="flex:1 1 14em">Find a project <input id="fl-q" type="search" value="${esc(pf.q)}" placeholder="Name, customer, PM, RVP, Oracle number…"></label>${filtered ? '<button class="x" id="fl-clear">Clear filters</button>' : ''}</div>`;
+    const filters = `<div class="up auditf fbar">${fsel('fl-pm', 'pm', 'Operations project manager')}${fsel('fl-rvp', 'rvp', 'RVP')}<label style="flex:1 1 14em">Find a project <input id="fl-q" type="search" value="${esc(pf.q)}" placeholder="Name, customer, operations PM, RVP, Oracle number…"></label>${filtered ? '<button class="x" id="fl-clear">Clear filters</button>' : ''}</div>`;
     const title = st.slipN
       ? `${moneyShort(st.slipAmt)} of billing has slipped across ${st.slipProjects} project${st.slipProjects === 1 ? '' : 's'}`
       : 'All billing is on plan';
@@ -4088,7 +4140,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const rowFor = (p) => {
       const s = stats(p.id);
       return `<tr class="click gp-${slug(p.ptype)}" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a><span class="cs-i" title="${esc(p.oracle ? 'Oracle ' + p.oracle : '')}"> · ${esc(p.customer)}</span></td>`
-        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="PM / RVP" class="nw">${tx(p.pm)}${p.rvp ? ` <span class="cs-i">· ${esc(p.rvp)}</span>` : ''}</td><td data-l="Health">${healthBtn(p)}</td>`
+        + `<td data-l="Type">${esc(p.ptype || '–')}</td><td data-l="Ops PM / RVP" class="nw">${tx(p.pm)}${p.rvp ? ` <span class="cs-i">· ${esc(p.rvp)}</span>` : ''}</td><td data-l="Health">${healthBtn(p)}</td>`
         + `<td class="n" data-l="Billing slipped">${s.slipAmt ? esc(money(s.slipAmt)) : '–'}</td><td class="n" data-l="Revenue gap">${s.gap ? esc(money(s.gap)) : '–'}</td>`
         + `<td class="n" data-l="Overdue actions">${s.actOver || '–'}</td><td class="n" data-l="High risks">${s.risk || '–'}</td>`
         + `<td class="n" data-l="Billed vs revenue">${(() => { const v = bvrFor(p.id); return v.variance == null ? '–' : `${pct(v.billPct)} / ${pct(v.revPct)} ${bvrPill(v)}`; })()}</td></tr>`;
@@ -4104,7 +4156,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div><div role="tabpanel">${figs(st, null)}`
       + glancePanel(shown.map((p) => p.id), 'portfolio')
       + (listMode.portfolio === 'widgets' ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}${projectWidgets(shown)}</section>` : '')
-      + (listMode.portfolio === 'widgets' ? '' : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`)
+      + (listMode.portfolio === 'widgets' ? '' : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>Ops PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`)
       + bvrPanel(null)
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section></div>`;
   }
@@ -4125,10 +4177,27 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       : `Revenue is ${pts} points ahead of billing: ${money(v.unbilled)} recognized but not yet billed.`;
   }
   const bvrPill = (v) => (v.variance == null ? '' : pill(v.level === 'bad' ? 'p-bad' : v.level === 'amb' ? 'p-amb' : 'p-ok', `${v.variance > 0 ? '+' : v.variance < 0 ? '−' : ''}${Math.abs(Math.round(v.variance))} pts`));
+  /** Year-to-date and inception-to-date actual revenue per month of a project (recomputed per render pass). */
+  let revTDCache = new Map(); // cleared on every render, since rows are edited in place
+  function revTD(pid) {
+    if (!revTDCache.has(pid)) revTDCache.set(pid, C.revenueToDate(S.revenue.filter((x) => x.pid === pid), S.settings));
+    return revTDCache.get(pid);
+  }
+  /** Revenue recognized so far: inception to date and this fiscal year to date (actuals only). */
+  function revToDateLine(pid) {
+    const R = S.revenue.filter(pidFilter(pid));
+    if (!R.length) return '';
+    const itd = C.revenueITD(R);
+    const fy = C.fiscalQuarter(today, S.settings);
+    const fyStartP = (() => { const st = S.settings.fyStart || 2, [y, m] = today.split('-').map(Number); const sy = m >= st ? y : y - 1; return sy + '-' + String(st).padStart(2, '0'); })();
+    const ytd = C.revenueITD(R.filter((r) => String(r.period) >= fyStartP && String(r.period) <= today.slice(0, 7)));
+    return `<div class="rtd"><div><em>Revenue ITD</em><b>${esc(money(itd))}</b><span class="cs-i">actual, inception to date</span></div><div><em>Revenue YTD</em><b>${esc(money(ytd))}</b><span class="cs-i">actual, ${esc(fy ? 'FY' + String(fy.fy).slice(-2) : 'this fiscal year')} to date</span></div></div>`;
+  }
   function bvrPanel(pid) {
     const v = bvrFor(pid);
     const bar = (label, p, detail) => `<div class="br"><span>${label}</span><div class="tr"><i style="width:${Math.min(100, p || 0).toFixed(1)}%"></i></div><span class="v"><b>${pct(p)}</b> · ${esc(detail)}</span></div>`;
     return `<section class="pnl bvr bvr-${v.level || 'none'}" id="s-bvr"><div class="ph"><h2>Billing vs revenue</h2>${bvrPill(v)}</div>`
+      + revToDateLine(pid)
       + `<div class="bars">${bar('Billing completed', v.billPct, `${money(v.billed)} of ${money(v.billTotal)} invoiced`)}${bar('Revenue recognized', v.revPct, `${money(v.recognized)} of ${money(v.revTotal)} planned`)}</div>`
       + `<p class="verdict">${esc(bvrText(v))}</p><p class="cs" style="margin:0">Variance is billing % minus revenue %; 5 points or more is amber, 10 or more is red.</p></section>`;
   }
@@ -4149,10 +4218,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${pill('p-ok', 'Linked')}</h2><div class="cs" style="overflow-wrap:anywhere">${link}</div>`
         + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)} from ${esc(p.srcFile || 'the file')}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · sample mode asks you to pick the downloaded file</div>${mapSummary(p)}</div>`
         + `<div class="up"><label class="upb">Refresh from file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><label class="upb sec">Map columns<input type="file" class="vh" id="finmapf" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button data-srcedit="${esc(p.id)}">Change path</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
-        + `<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
+        + `${busyLine(p)}<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
     }
     return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Paste the SharePoint link to this project's billing and revenue workbook. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only.</p>`
-      + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || (S.settings.finSrc && S.settings.finSrc.path) || '')}" style="flex:1 1 22em"><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}${uploadCopy(p)}</div><p id="srcmsg" class="sub" role="status"></p><p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
+      + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || (S.settings.finSrc && S.settings.finSrc.path) || '')}" style="flex:1 1 22em"><label class="upb sec" title="Choose the workbook on this PC (for example in your OneDrive-synced SharePoint folder); it is read and linked">Browse…<input type="file" class="vh" id="finbrowse" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}${uploadCopy(p)}</div><p id="srcmsg" class="sub" role="status"></p>${busyLine(p)}<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
   }
 
   /** Billing and revenue source panel, workspace mode (a synced file inside the shared folder). */
@@ -4161,15 +4230,15 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
     if (!p.srcRel && !p.srcLocal) {
       return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Choose this project's billing and revenue workbook from your synced SharePoint folder. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only and re-read whenever it changes.</p>`
-        + `<div class="up">${defFin() ? `<button class="pri" data-usedef="${esc(p.id)}">Use the finance workbook (${esc(defFin().file)})</button><button data-pickfin="${esc(p.id)}">Choose another file</button>` : `<button class="pri" data-pickfin="${esc(p.id)}">Choose Excel file</button>`}${uploadCopy(p)}${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
+        + `<div class="up">${defFin() ? `<button class="pri" data-usedef="${esc(p.id)}">Use the finance workbook (${esc(defFin().file)})</button><button data-pickfin="${esc(p.id)}">Browse for another file…</button>` : `<button class="pri" data-pickfin="${esc(p.id)}">Browse for the workbook…</button>`}${uploadCopy(p)}${finTemplateButton()}</div>${busyLine(p)}<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
     }
     return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${err ? pill('p-bad', 'Problem') : pill('p-ok', 'Linked')}</h2><div class="cs"><b style="overflow-wrap:anywhere">${esc(p.srcRel || p.srcFile)}</b>${p.srcRel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}${p.srcDefault ? ' · the default finance workbook (change it in <a href="#settings">Settings</a>)' : ''}</div>`
       + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · checked every 20 seconds</div>${mapSummary(p)}</div>`
-      + `<div class="up"><button data-readfin="${esc(p.id)}">Refresh now</button><button data-finmap="${esc(p.id)}">Map columns</button><button data-pickfin="${esc(p.id)}">Change file</button>${uploadCopy(p)}<button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
-      + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
+      + `<div class="up"><button data-readfin="${esc(p.id)}">Refresh now</button><button data-finmap="${esc(p.id)}">Map columns</button><button data-pickfin="${esc(p.id)}">Change file (browse)…</button>${uploadCopy(p)}<button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
+      + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `${busyLine(p)}<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
   }
 
-  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Handover'], ['people', 'Details & setup']];
+  const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Checklist'], ['people', 'Details & setup']];
   // Customer view: no financials, and the last tab holds only the customer stakeholders.
   const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['invoicing', 'Invoicing'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
   const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people', 's-activities': 'ops', 's-upgrades': 'ops', 's-handover': 'handover', 's-systems': 'people', 's-invoice': 'people' };
@@ -4245,7 +4314,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk,
       ops: S.activities.filter((a) => a.pid === p.id && actLateOps(a)).length, handover: S.handover.filter((h) => h.pid === p.id && hoLate(h)).length };
     const tabs = tabsList.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-ptab="${k}" data-pid="${esc(p.id)}">${l}${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}</button>`).join('');
-    const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
+    const people = [p.dm ? 'Operations PM ' + esc(p.dm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
         ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint">${modeSwitch(p.id)}<button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
@@ -4298,8 +4367,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${mails.length ? `<button data-copy="${esc(mails.join('; '))}">Copy all emails (${mails.length})</button>` : ''}${delSelBtn('contacts', p.id)}${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${colFilterBar('contacts', p.id)}${editTable('contacts', p.id)}</section>`;
       body = cust ? contacts
         : `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${select('ptype', 'Project type', O.projectType, 'Choose…')}`
-        + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${rvpField(p)}`
-        + `${field('dm', 'Delivery manager')}${field('dmEmail', 'Delivery manager email', 'email')}${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
+        + `${field('dm', 'Operations project manager')}${field('dmEmail', 'Operations project manager email', 'email')}${rvpField(p)}`
+        + `${field('oracle', 'Oracle project number')}${field('dyn', 'Dynamics ID')}`
         + `${field('value', 'Contract value', 'money')}${field('funding', 'Delivery funding', 'money')}${field('start', 'Start', 'date')}${field('end', 'End', 'date')}${field('stake', 'Stakeholder emails (digest)')}`
         + `<div><label>Health</label><div class="dval">${pill(healthClass(p.health), p.health || 'Green')} <button class="tl" data-health="${esc(p.id)}">Update with a comment</button></div></div></div></section>`
         + `<section class="pnl" id="s-groups"><h2>Responsible groups</h2><p class="cs" style="margin:0 0 10px">The teams an action item can be assigned to on this project, one per line, for example RAN integration, Core, Customer IT. Action items pick from this list.</p>`
@@ -4308,13 +4377,13 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
         + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div>`
         + `<details class="hhist"${p.invSubject || p.invBody ? ' open' : ''}><summary>Invoice email template for this project${p.invSubject || p.invBody ? ' (own template)' : ' (using the default)'}</summary>`
-        + `<p class="cs">Leave blank to use the template in Settings. Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p>`
+        + `<p class="cs">Leave blank to use the template in Settings. Placeholders: {project} {customer} {milestone} {task} {event} {amount} {due} {planned} {oracle} {dynamics} {po} {pm} (operations project manager) {me} {today}</p>`
         + `<div><label for="pf-invSubject">Subject</label><input id="pf-invSubject" data-e="projects" data-id="${esc(p.id)}" data-k="invSubject" value="${esc(p.invSubject || '')}" placeholder="${esc(S.settings.invoiceSubject)}"></div>`
         + `<div style="margin-top:10px"><label for="pf-invBody">Message</label><textarea id="pf-invBody" data-e="projects" data-id="${esc(p.id)}" data-k="invBody" rows="10" placeholder="${esc(S.settings.invoiceBody)}">${esc(p.invBody || '')}</textarea></div>`
         + `<p class="up">${p.invSubject || p.invBody ? `<button class="x" data-invtplclr="${esc(p.id)}">Use the default template again</button>` : `<button class="x" data-invtplcopy="${esc(p.id)}">Start from the default template</button>`}</p></details></section>`
         + remRulesProject(p)
         + contacts
-        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
+        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
         + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
     return body;
@@ -4368,8 +4437,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       actions: () => `<ul class="wl">${line('Open action items', openA.length)}${line('Overdue', lateA.length ? pill('p-bad', lateA.length) : 0)}${line('High priority open', cnt(openA, 'urgency', 'High'))}${line('Critical severity open', cnt(openA, 'severity', 'Critical') ? pill('p-bad', cnt(openA, 'severity', 'Critical')) : 0)}${cust && !cvo().risks ? '' : line('Open risks', `${K.filter((k) => k.status !== 'Closed').length}${hiK.length ? ' · ' + hiK.length + ' high' : ''}`)}</ul>`,
       ops: () => `<ul class="wl">${line('Activities open', V.filter((a) => a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold').length)}${line('Past their end date', V.filter(actLateOps).length ? pill('p-bad', V.filter(actLateOps).length) : 0)}${cust ? '' : line('Version changes', U.length)}${line('Environments', (p.systems || []).length)}</ul>`,
       handover: () => { const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length, pc = H.length ? Math.round(done / H.length * 100) : 0;
-        return H.length ? `<div class="bars"><div class="br"><span>${done} of ${H.length} complete</span><div class="tr"><i style="width:${pc}%"></i></div><span class="v">${pc}%</span></div></div><ul class="wl">${line('Overdue items', late ? pill('p-bad', late) : 0)}${line('Status', esc(handoverStatus(p.id)))}</ul>` : '<p class="cs-i">No handover checklist yet.</p>'; },
-      people: () => `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–')) + line('Project manager', esc(p.pm || '–')) + line('Delivery manager', esc(p.dm || '–'))}${line('Customer stakeholders', Cs.length)}</ul>`,
+        return H.length ? `<div class="bars"><div class="br"><span>${done} of ${H.length} complete</span><div class="tr"><i style="width:${pc}%"></i></div><span class="v">${pc}%</span></div></div><ul class="wl">${line('Overdue items', late ? pill('p-bad', late) : 0)}${line('Status', esc(handoverStatus(p.id)))}</ul>` : '<p class="cs-i">No checklist yet.</p>'; },
+      people: () => `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–')) + line('Operations project manager', esc(p.dm || '–'))}${line('Customer stakeholders', Cs.length)}</ul>`,
     };
     const cards = tabsList.map(([k, l]) => `<article class="wcard" role="listitem"><div class="wh"><button type="button" class="wtrig" data-wopen="${k}" data-pid="${esc(p.id)}">${esc(l)}</button>${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></div>${(body[k] || (() => ''))()}</article>`).join('');
     return `<div class="wgrid" role="list" aria-label="Project sections">${cards}</div><p class="cs">Select a widget to open that section full screen. Press Esc or ← All widgets to come back.</p>`;
@@ -4461,7 +4530,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return `<div class="head"><div><h1>${daily.length} reminder${daily.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the emails the Power Automate reminder flow sends, using the rules below.</p></div></div>`
       + (missing ? `<p class="sub err" role="alert">${missing} recipient${missing > 1 ? 's have' : ' has'} no email address, so ${missing > 1 ? 'those emails' : 'that email'} won't be sent. Add owner emails on the project pages.</p>` : '')
       + `<section class="pnl"><h2>Today's emails</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
-      + `<section class="pnl"><h2>Monday slip digest</h2><p class="sub" style="margin-top:0">Sent each Monday to the delivery manager, with stakeholders in CC.</p>${digestHtml || '<p class="empty">No billing or revenue slip.</p>'}</section>`
+      + `<section class="pnl"><h2>Monday slip digest</h2><p class="sub" style="margin-top:0">Sent each Monday to the operations project manager, with stakeholders in CC.</p>${digestHtml || '<p class="empty">No billing or revenue slip.</p>'}</section>`
       + '<section class="pnl"><h2>Rules</h2><div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>When</th><th>Who</th></tr></thead><tbody>'
       + rule('Action due', remWhen(R.actions, 'due date'), 'Owner email; manager in CC for customer-owned actions')
       + rule('Action overdue', remOver(R.actions), 'Owner email; manager in CC for customer-owned actions')
@@ -4481,6 +4550,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const d = el.dataset || {};
     if (el.type === 'radio' && el.name) return `input[type="radio"][name="${CSS.escape(el.name)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sumf) return `[data-sumf="${CSS.escape(d.sumf)}"][value="${CSS.escape(el.value)}"]`;
+    if (d.sumown) return `[data-sumown="${CSS.escape(d.sumown)}"][value="${CSS.escape(el.value)}"]`;
     if (d.sumpre) return `[data-sumpre="${CSS.escape(d.sumpre)}"]`;
     if (d.cf && d.cfk) return `[data-cf="${CSS.escape(d.cf)}"][data-cfk="${CSS.escape(d.cfk)}"]` + (d.cfr ? `[data-cfr="${CSS.escape(d.cfr)}"]` : '') + (el.type === 'checkbox' ? `[value="${CSS.escape(el.value)}"]` : '');
     if (d.sst != null) return `input[data-sst][value="${CSS.escape(el.value)}"]`;
@@ -4506,7 +4576,10 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
 
   /* ---------- summary for email or print ---------- */
 
-  const sumOpt = { pid: 'all', billing: true, revenue: true, actions: true, risks: true, delays: true };
+  const sumOpt = { pid: 'all', billing: true, revenue: true, actions: true, risks: true, delays: true, ownactions: true, ownrisks: true };
+  /* Owner summary (items per owner by severity) for actions and risks, with its own severity selection. Risks use impact. */
+  const SUM_OWN = { actions: ['severity', 'Severity', O.severity], risks: ['impact', 'Impact', O.level] };
+  const sumOwn = { actions: new Set(O.severity), risks: new Set(O.level) };
   /* Per-section filters for the summary: which statuses, severities and so on to include. All ticked = no filter. */
   const SUMF = {
     billing: [['status', 'Status', O.billingStatus]],
@@ -4551,6 +4624,26 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const d = (x) => esc(C.isDate(x) ? fmtDate(x) : x || '–');
     // Subtasks as a short list under the item's title, with owner, due date and status.
     const sumSubs = (r) => { const l = subsOf(r); return l.length ? `<ul style="margin:2px 0 0;padding-left:18px;font-size:12px;color:#333">${l.map((x) => `<li>${esc(x.title || 'Untitled')} · ${esc(x.owner || 'Unassigned')}${x.due ? ' · due ' + d(x.due) : ''} · ${subLate(x) ? red(esc(x.status) + ', late') : esc(x.status)}</li>`).join('')}</ul>` : ''; };
+    // Items per owner, one column per selected severity (impact for risks), plus a total and, for actions, how many are late.
+    const ownerSummary = (sec, rows) => {
+      if (!sumOpt['own' + sec]) return '';
+      const [k, l, levels] = SUM_OWN[sec], pick = levels.filter((x) => sumOwn[sec].has(x));
+      const lvOf = (r) => r[k] || 'Medium';
+      const by = new Map();
+      for (const r of rows.filter((x) => sumOwn[sec].has(lvOf(x)))) {
+        const owners = sec === 'actions' ? C.ownerList(r.owner) : [String(r.owner || '').trim()].filter(Boolean);
+        for (const o of owners.length ? owners : ['Unassigned']) {
+          const e = by.get(o) || { n: 0, late: 0, lv: {} };
+          e.n++; e.lv[lvOf(r)] = (e.lv[lvOf(r)] || 0) + 1; if (sec === 'actions' && actLate(r)) e.late++;
+          by.set(o, e);
+        }
+      }
+      const list = [...by.entries()].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
+      const cap = `<p style="margin:2px 0 2px;font-size:13px;color:#333">By owner${pick.length < levels.length ? ` (${l.toLowerCase()} ${esc(pick.join(', ') || 'none')})` : ''}</p>`;
+      const heads = ['Owner'].concat(pick, sec === 'actions' ? ['Overdue', 'Total'] : ['Total']);
+      return cap + table(heads, list.map(([o, e]) => [esc(o)].concat(pick.map((x) => (e.lv[x] ? (x === 'Critical' || (sec === 'risks' && x === 'High') ? red(e.lv[x]) : String(e.lv[x])) : '–')),
+        sec === 'actions' ? [e.late ? red(e.late) : '–', String(e.n)] : [String(e.n)])), heads.map((_, i) => i).slice(1));
+    };
     let out = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">${sg ? 'Program status: ' + esc(sg.name) : 'Delivery summary' + (ps.length === 1 ? ': ' + esc(ps[0].name) : '')}</h2>`
       + `<p style="margin:0 0 10px;font-size:13px;color:#555">As of ${esc(fmtDate(today))}${me ? ' · prepared by ' + esc(me.name) : ''}</p>`;
     if (sg) {
@@ -4571,26 +4664,29 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         const B = S.billing.filter((b) => b.pid === pid && sumPass('billing', b));
         const all = S.billing.filter((b) => b.pid === pid), sum = (xs) => xs.reduce((a, b) => a + (+b.amount || 0), 0);
         out += h3(`Billing (${money(sum(all.filter((b) => !C.isOpenBilling(b))))} invoiced of ${money(sum(all))})${sumFilterText('billing') ? ': ' + sumFilterText('billing') : ''}`)
-          + table(['Milestone', 'Amount', 'Planned', 'Forecast', 'Status', 'Slip'], B.map((b) => [esc(b.name), esc(money(b.amount)), d(b.planned), d(b.forecast), esc(b.status),
-            billLate(b) ? red(`Overdue ${daysBetween(b.forecast, today)}d`) : billSlip(b) > 0 ? red(`+${billSlip(b)} days`) : C.isOpenBilling(b) ? 'On plan' : 'Done']), [1]);
+          + table(['Milestone', 'Task / event', 'Amount', 'Plan / forecast date', 'Status', 'RAG', 'Slip'], B.map((b) => [esc(b.name), esc([b.task, b.event].filter(Boolean).join(' / ') || '–'), esc(money(b.amount)),
+            esc(C.fmtDateFull(C.isDate(b.forecast) ? b.forecast : b.planned) || '–') + (C.isDate(b.planned) && C.isDate(b.forecast) && b.planned !== b.forecast ? `<br><span style="color:#555;font-size:12px">Plan ${esc(C.fmtDateFull(b.planned))}</span>` : ''), esc(b.status), esc(b.rag || 'Green'),
+            billLate(b) ? red(`Overdue ${daysBetween(b.forecast, today)}d`) : billSlip(b) > 0 ? red(`+${billSlip(b)} days`) : C.isOpenBilling(b) ? 'On plan' : 'Done']), [2]);
       }
       if (sumOpt.revenue) {
         const R = S.revenue.filter((r) => r.pid === pid).sort((a, b) => String(a.period).localeCompare(String(b.period)));
         const gap = R.reduce((a, r) => a + C.revenueGap(r), 0);
         out += h3(`Revenue by month${gap ? ` (${money(gap)} below plan)` : ''}`)
-          + table(['Month', 'Planned', 'Forecast', 'Actual', 'Status', 'Gap'], R.map((r) => [esc(r.period), esc(money(r.planned)), esc(money(r.forecast)), r.actual === '' || r.actual == null ? '–' : esc(money(r.actual)), esc(r.status),
-            C.revenueGap(r) > 0 ? red('−' + esc(money(C.revenueGap(r)))) : 'None']), [1, 2, 3, 5]);
+          + `<p style="margin:2px 0 6px;font-size:13px">Revenue ITD (actual, inception to date): <b style="font-weight:500">${esc(money(C.revenueITD(R)))}</b></p>`
+          + table(['Month', 'Planned', 'Forecast', 'Actual', 'YTD', 'ITD', 'Status', 'Gap'], R.map((r) => { const t = revTD(pid).get(r.period) || {}; const mo = (v) => (v === '' || v == null ? '–' : esc(money(v)));
+            return [fmtMonth(r.period), esc(money(r.planned)), esc(money(r.forecast)), mo(r.actual), mo(t.ytd), mo(t.itd), esc(r.status),
+            C.revenueGap(r) > 0 ? red('−' + esc(money(C.revenueGap(r)))) : 'None']; }), [1, 2, 3, 4, 5, 7]);
       }
       if (sumOpt.actions) {
         const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-        out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
+        out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`) + ownerSummary('actions', A)
           + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(orgText(a.org, a.pid) || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
             actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
       }
       if (sumOpt.risks) {
         const K = S.risks.filter((k) => k.pid === pid && sumPass('risks', k));
-        out += h3(`Risks${sumFilterText('risks') ? ' (' + sumFilterText('risks') + ')' : ''}: ${K.length}`)
+        out += h3(`Risks${sumFilterText('risks') ? ' (' + sumFilterText('risks') + ')' : ''}: ${K.length}`) + ownerSummary('risks', K)
           + table(['Risk', 'Impact area', 'Probability', 'Impact', 'Mitigation', 'Owner', 'Status'], K.map((k) => [esc(k.title) + sumSubs(k), esc(k.area || '–'), esc(k.prob || ''),
             k.impact === 'High' ? red(esc(k.impact)) : esc(k.impact || ''), esc(k.mitigation || '–'), esc(k.owner || '–'), esc(k.status || '')]));
       }
@@ -4626,6 +4722,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       + Object.keys(SUMF).filter((sec) => sumOpt[sec]).map((sec) => `<div class="sfrow"><span class="sfl">${SUM_LABEL[sec]}</span>${SUMF[sec].map(([k, l, opts]) => `<div class="sfg" role="group" aria-label="${esc(SUM_LABEL[sec] + ' ' + l)}"><span class="cs-i">${l}</span>`
         + opts.map((o) => `<label class="fchip"><input type="checkbox" data-sumf="${sec}.${k}" value="${esc(o)}"${sumF[sec][k].has(o) ? ' checked' : ''}>${esc(o)}</label>`).join('')
         + (k === 'status' && SUM_OPEN[sec] ? `<button class="tl" data-sumpre="${sec}.${k}.open">Open only</button>` : '') + `<button class="tl" data-sumpre="${sec}.${k}.all">All</button></div>`).join('')}</div>`).join('')
+      + ['actions', 'risks'].filter((sec) => sumOpt[sec]).map((sec) => { const [, l, levels] = SUM_OWN[sec]; return `<div class="sfrow"><span class="sfl">${sec === 'actions' ? 'Action owners' : 'Risk owners'}</span><div class="sfg" role="group" aria-label="${esc(SUM_LABEL[sec])} owner summary"><label class="fchip"><input type="checkbox" data-sum="own${sec}"${sumOpt['own' + sec] ? ' checked' : ''}>Owner summary</label>`
+        + (sumOpt['own' + sec] ? `<span class="cs-i">${l}</span>` + levels.map((o) => `<label class="fchip"><input type="checkbox" data-sumown="${sec}" value="${esc(o)}"${sumOwn[sec].has(o) ? ' checked' : ''}>${esc(o)}</label>`).join('') + `<button class="tl" data-sumownall="${sec}">All</button>` : '') + '</div></div>'; }).join('')
       + (Object.keys(SUMF).some((sec) => sumOpt[sec]) ? '</details>' : '') + '</section>'
       + `<section class="pnl printable" id="sumdoc">${summaryHtml()}</section>`;
   }
@@ -4682,7 +4780,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     ['delays', 'Delays', (r) => [r.item, r.kind, r.reason, r.detail, r.owner, r.recovery].concat(historyOf(r).map((h) => h.note)), (r) => r.item, 's-delays'],
     ['activities', 'Activities', (r) => [r.title, r.system, r.component, r.type, r.owner, r.status, r.notes], (r) => r.title, 's-activities'],
     ['upgrades', 'Versions and upgrades', (r) => [r.component, r.system, r.fromVer, r.version, r.by, r.notes], (r) => (r.component ? r.component + ' ' + r.version : r.version), 's-upgrades'],
-    ['handover', 'Handover checklist', (r) => [r.item, r.owner, r.status, r.notes], (r) => r.item, 's-handover'],
+    ['handover', 'Checklist', (r) => [r.item, r.owner, r.status, r.notes], (r) => r.item, 's-handover'],
     ['contacts', 'Customer stakeholders', (r) => [r.name, r.designation, r.email, r.phone, r.tz], (r) => r.name, 's-contacts'],
   ];
   function keywordResults() {
@@ -4858,6 +4956,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
     if (!cust) purgeTrash();
+    revTDCache = new Map();
     const g = h.startsWith('prog-') ? prog(h.slice(5)) : null;
     if (g) h = 'prog';
     if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted', 'programs', 'prog'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
@@ -5038,6 +5137,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (ok.length < raw.length) say('Only links that start with https:// are kept.');
     }
     if (coll === 'upgrades' && ['component', 'system', 'date', 'version'].includes(k)) chainUpgrades(r.pid);
+    if (coll === 'projects' && (k === 'dm' || k === 'dmEmail')) { r.pm = r.dm; r.pmEmail = r.dmEmail; } // one role: operations project manager
     if (coll === 'actions' && k === 'org') r.side = r.org === orgName() ? 'Internal' : 'Customer'; // the reminder flow CCs the manager on customer-owned actions
     if (coll === 'projects' && k === 'customer') {
       // Keep customer-owned actions pointing at the renamed customer.
@@ -5196,9 +5296,11 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (!vals.includes(m.revLabel)) m.revLabel = vals.find((v) => /rev/i.test(v)) || '';
     }
     if (m.projCol) {
-      const ids = [p.oracle, p.dyn, p.name, p.customer].map((x) => C.norm(x)).filter(Boolean);
+      // The project's value in that column is its Oracle project number; other names are only a fallback for projects without one.
+      const ora = C.norm(p.oracle), ids = [p.dyn, p.name, p.customer].map((x) => C.norm(x)).filter(Boolean);
       const vals = C.distinctValues(t.rows, m.projCol, 2000);
-      m.projVal = vals.find((v) => ids.includes(C.norm(v))) || vals.find((v) => ids.some((id) => id.length > 3 && C.norm(v).includes(id))) || '';
+      m.projVal = (ora && (vals.find((v) => C.norm(v) === ora) || vals.find((v) => C.norm(v).includes(ora))))
+        || (!ora && (vals.find((v) => ids.includes(C.norm(v))) || vals.find((v) => ids.some((id) => id.length > 3 && C.norm(v).includes(id))))) || '';
     }
     if (p.finMap && p.finMap.sheet === sheet) Object.assign(m, p.finMap);
     return C.normalizeFinMap(m);
@@ -5257,7 +5359,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       + `<p class="cs-i" style="margin:2px 0 10px">${esc(file.name)} for ${esc(p.name)}. The file is read in this browser only and never leaves your PC. Your choices are saved on the project and used each time the file is read.</p>`
       + `<div class="grid2"><div><label for="mp-sheet">Sheet</label><select id="mp-sheet" data-mp="sheet">${wb.SheetNames.map((n) => opt(n, m.sheet)).join('')}</select></div>`
       + `<div><label for="mp-headerRow">Header row</label><select id="mp-headerRow" data-mp="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(m.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div>`
-      + colSel('projCol', 'Project column', 'The whole sheet is this project') + (m.projCol ? valSel('projVal', m.projCol, 'This project’s value in that column') : '<div></div>') + '</div>'
+      + colSel('projCol', 'Project column', 'The whole sheet is this project') + (m.projCol ? valSel('projVal', m.projCol, p.oracle ? `Oracle project number (${p.oracle})` : 'Oracle project number in that column') : '<div></div>') + '</div>'
       + `<fieldset class="mpl"><legend>Layout</legend><label><input type="radio" name="mp-layout" data-mp="layout" value="rows"${m.layout === 'rows' ? ' checked' : ''}> One row per month</label><label><input type="radio" name="mp-layout" data-mp="layout" value="columns"${m.layout === 'columns' ? ' checked' : ''}> Months across the columns</label><label><input type="radio" name="mp-layout" data-mp="layout" value="periods"${m.layout === 'periods' ? ' checked' : ''}> One row per project, months or quarters across the columns (finance revenue sheets)</label></fieldset>`
       + (m.layout === 'periods' ? periodPicker(t, m)
         : m.layout === 'rows'
@@ -5293,7 +5395,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       for (const c of ['projCol', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol']) if (!t.headers.includes(m[c])) m[c] = '';
       m.qCols = null;
     }
-    if (k === 'projCol') m.projVal = '';
+    if (k === 'projCol') {
+      // Pre-select this project's Oracle project number in the newly chosen column.
+      const pr = proj(mapper.pid), ora = C.norm(pr && pr.oracle);
+      const vals = m.projCol && ora ? C.distinctValues(C.sheetTable(sheetArrays(mapper.ctx.wb, m.sheet), Number(m.headerRow)).rows, m.projCol, 2000) : [];
+      m.projVal = (ora && (vals.find((v) => C.norm(v) === ora) || vals.find((v) => C.norm(v).includes(ora)))) || '';
+    }
     if (k === 'labelCol') { m.billLabel = ''; m.revLabel = ''; }
     mapper.map = C.normalizeFinMap(m);
     rerender();
@@ -5309,6 +5416,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     try {
       const note = await importFin(ctx.file, pid);
       S.settings.lastFinMap = Object.assign({}, map, { projVal: '' });
+      if (map.projCol && map.projVal && !String(p.oracle || '').trim()) p.oracle = String(map.projVal).trim(); // the value picked is this project's Oracle number
       audit('Changed', `Billing and revenue columns mapped: sheet “${map.sheet}”, ${map.projCol ? map.projCol + ' = ' + map.projVal : 'whole sheet'}`, pid);
       mapper = null; dialogBack = null;
       if (onDone) await onDone(note); else { pendingToast = note; save(); }
@@ -5360,7 +5468,20 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     audit('Downloaded', 'billing and revenue change log', pid);
   }
   /** Read a project's financials workbook and apply it in one step. Throws on any problem, changing nothing. */
+  /** While a workbook is read, its project's Financials tab says so (the page can be busy for a few seconds). */
+  const srcBusy = {};
+  function setBusy(pid, text) {
+    if (text) srcBusy[pid] = text; else delete srcBusy[pid];
+    const el = document.getElementById('finbusy');
+    if (el && Number(el.dataset.pid) === Number(pid)) { el.textContent = text || ''; el.hidden = !text; }
+  }
+  const busyLine = (p) => `<p id="finbusy" class="sub busy" role="status" data-pid="${esc(p.id)}"${srcBusy[p.id] ? '' : ' hidden'}>${esc(srcBusy[p.id] || '')}</p>`;
   async function importFin(file, pid) {
+    setBusy(pid, `Reading ${file.name}… a large workbook can take a few seconds.`);
+    await new Promise((r) => setTimeout(r, 40)); // let the status paint before the page gets busy
+    try { return await importFinNow(file, pid); } finally { setBusy(pid, ''); }
+  }
+  async function importFinNow(file, pid) {
     const p = proj(pid);
     if (!p) throw new Error('That project no longer exists');
     const { wb, opts, rows } = await readWorkbook(file, 'billing and revenue source');
@@ -6137,7 +6258,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     const missing = stdHandover().filter((x) => !H.some((h) => lc(h.item).trim() === lc(x).trim())).length;
     const pctDone = H.length ? Math.round((done / H.length) * 100) : 0;
     const hst = handoverStatus(p.id);
-    const head = `<div class="ph"><h2>Sales to operations handover ${pill(hst === 'Complete' ? 'p-ok' : hst === 'In progress' ? 'p-amb' : 'p-mut', hst)}</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
+    const head = `<div class="ph"><h2>Checklist ${pill(hst === 'Complete' ? 'p-ok' : hst === 'In progress' ? 'p-amb' : 'p-mut', hst)}</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
     if (!H.length) {
       return `<section class="pnl" id="s-handover">${head}<p class="cs" style="margin:0 0 10px">Track what sales hands over to delivery before kick-off. Start from the standard checklist (set in Settings) and adjust it for this project, or add your own items.</p>`
         + `<p class="up"><button class="pri" id="ho-std" data-pid="${esc(p.id)}">Start from the standard checklist (${stdHandover().length} items)</button><button data-add="handover" data-pid="${esc(p.id)}">+ Add item</button></p></section>`;
@@ -6161,7 +6282,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (have.has(lc(item).trim())) return;
       S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '', links: '' }); n++;
     });
-    save(); audit('Added', `${plural(n, 'handover checklist item')}`, pid);
+    save(); audit('Added', `${plural(n, 'checklist item')}`, pid);
     pendingToast = `Added ${plural(n, 'checklist item')}. Set owners and due dates, then tick them off as sales hands over.`;
     rerender();
   }
@@ -6199,8 +6320,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const invDraft = {};       // billing id -> { to, cc, subject, body } edited in the window
   function invoiceVars(b) {
     const p = proj(b.pid) || {};
-    return { project: p.name || '', customer: p.customer || '', milestone: b.name || '', amount: money(b.amount), due: fmtDate(b.forecast), planned: fmtDate(b.planned),
-      oracle: p.oracle || '', dynamics: p.dyn || '', po: p.po || '', dm: p.dm || '', pm: p.pm || '', me: byName() || p.dm || '', today: fmtDate(today) };
+    return { project: p.name || '', customer: p.customer || '', milestone: b.name || '', task: b.task || '', event: b.event || '', amount: money(b.amount),
+      due: C.fmtDateFull(b.forecast || b.planned), planned: C.fmtDateFull(b.planned),
+      oracle: p.oracle || '', dynamics: p.dyn || '', po: p.po || '', dm: p.dm || '', pm: p.dm || '', me: byName() || p.dm || '', today: C.fmtDateFull(today) };
   }
   function invoiceEmail(b) {
     if (invDraft[b.id]) return invDraft[b.id];
@@ -6778,6 +6900,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       if (e.name !== 'AbortError' && msg) msg.textContent = 'Could not open the file picker: ' + e.message;
       return;
     }
+    setBusy(pid, `Linking ${fh.name}…`);
     await locked(async () => {
       // Look the project up again: another manager's save may have replaced the data while the picker was open.
       const p = proj(pid);
@@ -6812,6 +6935,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         srcErr[pid] = 'Could not read the file: ' + e.message + '. Details are in Settings → Diagnostics.';
       }
     });
+    setBusy(pid, '');
     queueRender();
   }
 
@@ -7099,6 +7223,24 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if ((el.dataset.im || el.dataset.imcol) && importer) { importerChange(el); return; }
     if (el.id === 'finmapf' && el.files[0]) { const f = el.files[0]; el.value = ''; remapFin(Number(el.dataset.pid), f); return; }
     if (el.id === 'findefup' && el.files[0]) { const f = el.files[0]; el.value = ''; uploadDefault(f); return; }
+    if (el.id === 'finbrowse' && el.files[0]) {
+      const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('srcmsg');
+      el.value = '';
+      const typed = (document.getElementById('srcpath') || {}).value || '';
+      const link = () => {
+        const q = proj(pid); if (!q) return;
+        q.src = C.safeSharePointUrl(typed.trim()) ? typed.trim() : f.name; q.srcFile = f.name; q.srcEdit = false;
+        q.srcDefault = !!(S.settings.finSrc && S.settings.finSrc.path && S.settings.finSrc.path === q.src);
+        audit('Linked workbook', q.src, pid);
+      };
+      if (msg) msg.textContent = '';
+      importFin(f, pid).then((m) => { link(); pendingToast = 'Linked ' + f.name + '. ' + m; save(); queueRender(); }, (err) => {
+        if (err.needMap) { openMapper(pid, err.needMap, async (n) => { link(); pendingToast = 'Linked ' + f.name + '. ' + n; save(); }); return; }
+        diagErr('Browse workbook', err);
+        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '. Details are in Settings → Diagnostics.';
+      });
+      return;
+    }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
       el.value = ''; // so picking the same file again after fixing it still works
@@ -7117,6 +7259,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (el.id === 's-owner' || el.id === 's-org' || el.id === 's-group' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
     if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : /^g\d+$/.test(el.value) ? el.value : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
+    if (el.dataset.sumown) { const set = sumOwn[el.dataset.sumown]; if (el.checked) set.add(el.value); else set.delete(el.value); rerender(); return; }
     if (el.dataset.sumf) { const [sec, k] = el.dataset.sumf.split('.'); if (el.checked) sumF[sec][k].add(el.value); else sumF[sec][k].delete(el.value); rerender(); return; }
     if (el.dataset.subk) { onSubChange(el); return; }
     if (el.dataset.k) onFieldChange(el);
@@ -7465,6 +7608,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       setTimeout(() => { const t = document.getElementById(sec); if (t) t.scrollIntoView(); }, 50);
       return;
     }
+    if (d.sumownall) { sumOwn[d.sumownall] = new Set(SUM_OWN[d.sumownall][2]); rerender(); return; }
     if (d.sumpre) {
       const [sec, k, which] = d.sumpre.split('.');
       const opts = SUMF[sec].find((f) => f[0] === k)[2];

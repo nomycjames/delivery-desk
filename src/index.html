@@ -299,6 +299,8 @@ label.chk{display:inline-flex;flex-direction:row;gap:6px;align-items:center;min-
 /* billing vs revenue */
 .bvr{border-left:3px solid var(--s-grey)}.bvr-bad{border-left-color:var(--s-red)}.bvr-amb{border-left-color:var(--s-orange)}.bvr-ok{border-left-color:var(--s-green)}
 .bvr .bars{display:grid;gap:8px}
+.rtd{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0 0 10px}.rtd>div{display:flex;flex-direction:column;gap:1px}.rtd em{font-style:normal;font-size:12px;color:var(--mut,#6b6b6b)}.rtd b{font-weight:500;font-size:18px}
+.busy{display:flex;align-items:center;gap:8px;color:var(--ink)}.busy[hidden]{display:none}.busy::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line,#ccd);border-top-color:var(--link);animation:ddspin .8s linear infinite;flex:none}@keyframes ddspin{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.busy::before{animation:none}}
 .bvr .verdict{margin:10px 0 2px}.bvr-bad .verdict{color:var(--acc)}.bvr-amb .verdict{color:var(--amb)}
 .bars .br{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 0}
 .bars .tr{height:10px;background:color-mix(in srgb,var(--mut) 14%,transparent);border-radius:3px}
