@@ -1175,6 +1175,12 @@
     }
     for (const k of ['risks', 'delays', 'activities']) for (const r of s[k]) if (!OPTIONS.share.includes(r.share)) r.share = 'Internal only';
     for (const k of ['actions', 'risks']) for (const r of s[k]) r.subs = normalizeSubs(r.subs);
+    // Comments and change history on every tracked item; created and closed dates on action items and risks.
+    for (const k of ['actions', 'risks', 'milestones', 'billing', 'activities', 'handover', 'delays']) for (const r of s[k]) {
+      r.history = (Array.isArray(r.history) ? r.history : []).filter((h) => h && typeof h === 'object')
+        .map((h) => { const o = { at: String(h.at || ''), what: String(h.what || '') }; for (const f of ['from', 'to']) if (h[f] !== undefined) o[f] = h[f]; o.note = String(h.note || ''); o.by = String(h.by || ''); return o; });
+    }
+    for (const k of ['actions', 'risks']) for (const r of s[k]) { if (r.closed == null || (r.closed && !isDate(r.closed))) r.closed = ''; if (r.created == null) r.created = ''; }
     for (const k of ['actions', 'risks', 'billing']) for (const r of s[k]) if ('xc' in r) { const x = normalizeExtras(r.xc); if (x) r.xc = x; else delete r.xc; }
     for (const a of s.activities) if (a.component == null) a.component = '';
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');

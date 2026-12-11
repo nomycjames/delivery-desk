@@ -395,7 +395,7 @@
     auditFilter.user = ''; auditFilter.action = ''; auditFilter.text = '';
     pf.pm = ''; pf.rvp = ''; pf.q = '';
     srch.mode = 'actions'; srch.q = ''; srch.owner = ''; srch.org = ''; srch.group = ''; srch.pid = ''; srch.st = OPEN_SETS.actions.slice(); srch.late = false; srch.kq = ''; srch.kpid = '';
-    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen]) for (const k of Object.keys(o)) delete o[k];
+    for (const o of [actF, delF, healthDraft, invDraft, subCmDraft, attnOpen, colF, cmDraft, reopenDraft]) for (const k of Object.keys(o)) delete o[k];
     for (const s of [openHistory, resetOpen, resetOrig, upgOpen, subCmOpen, askLater, invLater, ...Object.values(sel)]) s.clear();
     try { sessionStorage.removeItem('dd-later'); sessionStorage.removeItem('dd-invlater'); } catch (e) { /* storage blocked */ }
     document.body.classList.remove('menu-open');
@@ -574,7 +574,7 @@
       { k: 'urgency', l: 'Priority', o: O.urgency },
       { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid), lab: (o, r) => orgText(o, r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
       { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' },
-      { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
+      { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus }, { k: 'closed', l: 'Closed on', t: 'date' },
       { k: 'share', l: 'Customer view', o: O.share },
       { l: '', c: (a) => (actLate(a) ? pill('p-bad', `${daysBetween(a.due, today)}d late`)
         : C.isOpenAction(a) && a.due === today ? pill('p-amb', 'Due today') : '') },
@@ -582,7 +582,7 @@
     risks: [
       { k: 'title', l: 'Risk' }, { k: 'area', l: 'Impact area', o: O.riskArea, multi: true }, { k: 'prob', l: 'Probability', o: O.level },
       { k: 'impact', l: 'Impact', o: O.level }, { k: 'mitigation', l: 'Mitigation' }, { k: 'owner', l: 'Owner' },
-      { k: 'status', l: 'Status', o: O.riskStatus }, { k: 'share', l: 'Customer view', o: O.share },
+      { k: 'status', l: 'Status', o: O.riskStatus }, { k: 'created', l: 'Created', t: 'date' }, { k: 'closed', l: 'Closed on', t: 'date' }, { k: 'share', l: 'Customer view', o: O.share },
     ],
     contacts: [
       { k: 'name', l: 'Name' }, { k: 'designation', l: 'Designation' }, { k: 'email', l: 'Email', t: 'email' },
@@ -635,7 +635,7 @@
     billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
-    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only', subs: [] }),
+    risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', created: today, closed: '', share: 'Internal only', subs: [] }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '' }),
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
@@ -684,7 +684,83 @@
 
   const openHistory = new Set();   // delay ids whose history is expanded (this browser only)
   const resetOpen = new Set();     // delay ids showing the reset-forecast form
-  const fmtAt = (a) => { a = String(a || ''); return C.isDate(a.slice(0, 10)) ? fmtDate(a.slice(0, 10)) + (a.length > 10 ? ',' + a.slice(10) : '') : a; };
+  const fmtAt = (a) => { a = String(a || ''); return /^\d{4}-\d\d-\d\dT/.test(a) ? when(a) : C.isDate(a.slice(0, 10)) ? fmtDate(a.slice(0, 10)) + (a.length > 10 ? ',' + a.slice(10) : '') : a; };
+
+  /* ---------- comments, change history and reopening ----------
+   * Action items, risks, milestones, billing, activities, handover items and delays keep a history: every field change
+   * and every comment, each stamped with the date and time and who made it. A closed item can be reopened with a
+   * comment, which is recorded too. History and comments are internal: never shown in customer view. */
+  const HIST_COLLS = new Set(['actions', 'risks', 'milestones', 'billing', 'activities', 'handover', 'delays']);
+  /** Whether an item counts as closed, per register. */
+  const CLOSED = {
+    actions: (r) => !C.isOpenAction(r), risks: (r) => r.status === 'Closed', milestones: (r) => !C.isOpenMilestone(r), billing: (r) => !C.isOpenBilling(r),
+    activities: (r) => r.status === 'Done' || r.status === 'Cancelled', handover: (r) => r.status === 'Done' || r.status === 'Complete' || r.status === 'Not applicable',
+  };
+  const isClosedRow = (e, r) => !!(CLOSED[e] && CLOSED[e](r));
+  /** Statuses a closed item can go back to, the first one suggested. */
+  const REOPEN_TO = { actions: ['Work in progress', 'New', 'On hold'], risks: ['Open', 'Mitigating'], milestones: ['In progress', 'Not started', 'Delayed'],
+    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
+  const reopenDraft = {};   // 'coll|id' -> { status, note }
+  const cmDraft = {};       // 'coll|id' -> comment typed but not added yet
+  const addHist = (r, h) => { historyOf(r).push(Object.assign({ at: new Date().toISOString(), by: byName() }, h)); };
+  /** Comments and change history of an item, newest first, with a box to add a comment and, when closed, to reopen it. */
+  function histBlock(e, r) {
+    const key = e + '|' + r.id, h = historyOf(r);
+    const ro = e === 'billing' && linked(proj(r.pid));
+    let reopen = '';
+    if (isClosedRow(e, r) && !ro) {
+      const dr = reopenDraft[key] || { status: REOPEN_TO[e][0], note: '' };
+      reopen = `<div class="reopen" id="reopen"><label for="ro-st">Reopen this ${esc(ADD_LABEL[e])}</label><div class="reset"><select id="ro-st" data-rokey="${esc(key)}">${REOPEN_TO[e].map((s) => `<option${s === dr.status ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>`
+        + `<textarea id="ro-note" data-rokey="${esc(key)}" rows="2" placeholder="Why it is being reopened (required)" aria-label="Reason for reopening">${esc(dr.note || '')}</textarea><button class="pri" data-reopen="${esc(key)}">Reopen</button></div><p id="ro-msg" class="cs err" role="alert"></p></div>`;
+    }
+    const items = h.slice().reverse().map((x) => {
+      const isC = x.what === 'Comment';
+      return `<li class="${isC ? 'hc' : x.what === 'Reopened' ? 'hr' : ''}"><span class="cs-i nw">${esc(fmtAt(x.at))}${x.by ? ' · ' + esc(x.by) : ''}</span> `
+        + (isC ? `<div class="cmt">${esc(x.note || '')}</div>` : `<span>${esc(x.what || '')}</span>${x.from !== undefined || x.to !== undefined ? ` ${esc(histVal(x.from))} → ${esc(histVal(x.to))}` : ''}${x.note ? `<div class="cmt">${esc(x.note)}</div>` : ''}`) + '</li>';
+    }).join('');
+    const nC = h.filter((x) => x.what === 'Comment').length;
+    return reopen + `<div class="df full"><label for="cm-new">Comments and history <span class="cs-i">· ${plural(nC, 'comment')}, ${plural(h.length - nC, 'change')}</span></label>`
+      + `<div class="cmadd"><textarea id="cm-new" rows="2" data-cmkey="${esc(key)}" placeholder="Add a comment: an update, a decision, a next step">${esc(cmDraft[key] || '')}</textarea><button data-cmadd="${esc(key)}">Add comment</button></div>`
+      + `<ul class="hlist hcm">${items || '<li class="cs-i">No comments or changes yet.</li>'}</ul><span class="cs">Internal: comments and history never show in customer view.</span></div>`;
+  }
+  /** Set the closed date when an item closes and clear it when it opens again. */
+  function syncClosed(e, r, wasClosed) {
+    if (!CLOSED[e] || !('closed' in r || e === 'actions' || e === 'risks')) return;
+    const now = isClosedRow(e, r);
+    if (now && !wasClosed && !r.closed) r.closed = today;
+    if (!now && wasClosed) r.closed = '';
+  }
+  function reopenItem(key) {
+    const [e, id] = key.split('|'), r = (S[e] || []).find((x) => x.id === Number(id));
+    if (!r || !visible(e, r) || !isClosedRow(e, r)) return;
+    const st = (document.getElementById('ro-st') || {}).value || REOPEN_TO[e][0];
+    const note = ((document.getElementById('ro-note') || {}).value || '').trim();
+    if (note.length < 3) { const m = document.getElementById('ro-msg'); if (m) m.textContent = 'Add a comment that says why it is being reopened.'; const t = document.getElementById('ro-note'); if (t) t.focus(); return; }
+    if (!REOPEN_TO[e].includes(st)) return;
+    const from = r.status;
+    r.status = st;
+    if ((e === 'milestones' || e === 'billing') && r.actual) { addHist(r, { what: (e === 'billing' ? 'Invoiced on' : 'Actual') + ' cleared', from: r.actual, to: '' }); r.actual = ''; }
+    if (e === 'handover') r.completed = '';
+    if ('closed' in r || e === 'actions' || e === 'risks') r.closed = '';
+    addHist(r, { what: 'Reopened', from, to: st, note });
+    delete reopenDraft[key];
+    save();
+    audit('Reopened', `${ADD_LABEL[e]} “${rowLabel(e, r)}”: ${from} → ${st}. ${note}`, r.pid);
+    pendingToast = `Reopened: ${rowLabel(e, r)} is ${st} again.`;
+    rerender();
+  }
+  function addComment(key) {
+    const [e, id] = key.split('|'), r = (S[e] || []).find((x) => x.id === Number(id));
+    if (!r || !visible(e, r) || cust) return;
+    const t = document.getElementById('cm-new'), c = C.newComment(t ? t.value : cmDraft[key], byName());
+    if (!c) { if (t) t.focus(); return; }
+    historyOf(r).push({ at: c.at, what: 'Comment', note: c.text, by: c.by });
+    delete cmDraft[key];
+    save();
+    audit('Comment added', `${ADD_LABEL[e]} “${rowLabel(e, r)}”: ${c.text.length > 200 ? c.text.slice(0, 200) + '…' : c.text}`, r.pid);
+    rerender();
+    const t2 = document.getElementById('cm-new'); if (t2) t2.focus();
+  }
   const histVal = (v) => (C.isDate(v) ? fmtDate(v) : v === '' || v == null ? '–' : typeof v === 'number' ? String(v) : v);
 
   /* Tables show formatted, wrapping text. Status stays editable in the row (and Reset forecast on delays);
@@ -732,14 +808,15 @@
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
       { l: 'Owner organization', h: (r) => orgChip(r.org, r.pid) },
       { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
-      { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) },
+      { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) + (r.closed && !C.isOpenAction(r) ? cs('Closed ' + fd(r.closed)) : '') + lastCm(r) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
       { l: 'Severity / priority', cls: 'nw', h: prio },
     ],
     risks: [
-      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) + subBadge(r) },
+      { l: 'Risk', cls: 'wide', h: (r) => tt(r.title, r.area ? r.area + ' impact' : '') + shareTag(r) + subBadge(r) + lastCm(r) },
       { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => tx(r.owner) },
       { l: 'Prob. / impact', h: (r) => `<span class="pi">${lvl(r.prob)}<span class="cs-i">/</span>${lvl(r.impact)}</span>` },
+      { l: 'Created / closed', cls: 'nw', h: (r) => fd(r.created) + (r.closed ? cs('Closed ' + fd(r.closed)) : '') },
       { l: 'Mitigation', cls: 'wide', h: (r) => tx(r.mitigation) },
     ],
     activities: [
@@ -797,6 +874,9 @@
   const cpyFrom = (id, what) => `<button type="button" class="cpy" data-copyfrom="${esc(id)}" title="Copy ${esc(what || 'email')}" aria-label="Copy ${esc(what || 'email')}">${ICON_COPY}</button>`;
   /** Fields that hold email addresses. */
   const EMAIL_KEYS = new Set(['email', 'ownerEmail', 'pmEmail', 'dmEmail', 'rvpEmail', 'stake', 'invTo', 'invCc']);
+
+  /** A small note of the latest comment, with the comment on hover. Internal only. */
+  const lastCm = (r) => { if (cust) return ''; const c = (r.history || []).filter((x) => x.what === 'Comment').pop(); return c ? ` <span class="cmn" title="${esc('Latest: ' + fmtAt(c.at) + (c.by ? ' · ' + c.by : '') + ': ' + c.note)}">${plural((r.history || []).filter((x) => x.what === 'Comment').length, 'comment')}</span>` : ''; };
 
   /** Outside customer view, a small tag marks rows the customer can see. */
   const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Shared</span>' : '');
@@ -896,7 +976,7 @@
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
       extra = `<div class="df full"><label>Current forecast</label><div class="dval">${fd(r.to)} ${isFinite(n) ? pill(n > 0 ? 'p-bad' : 'p-ok', `${n} day${Math.abs(n) === 1 ? '' : 's'} delay`) : ''} <span class="cs-i">· logged ${fd(r.logged)}</span></div>`
         + (resetOpen.has(r.id) ? resetForm(r) : `<button class="tl" data-rsopen="${esc(r.id)}">Reset forecast</button>`) + '</div>'
-        + `<div class="df full"><label>Change history</label>${histList(r)}</div>`;
+        + `<div class="df full"><label>Change history</label>${cust ? '<p class="cs-i">Kept internal.</p>' : histList(r)}</div>`;
     }
     if (SUB_COLLS.has(e)) extra = subEditor(e, r);
     if (!cust && r.xc && Object.keys(r.xc).length) extra = xcList(p, e, r) + extra;
@@ -904,6 +984,7 @@
     if (e === 'activities') extra = compList(r.pid) + (r.system ? `<div class="df full"><label>Environment type</label><div class="dval">${esc(sysType(r.pid, r.system) || 'Not in this project\u2019s environments list')}</div></div>` : '');
     if (e === 'upgrades') extra = compList(r.pid)
       + `<div class="df full"><label>Upgrade history of this component</label>${upgradeHist(r.pid, r.component, r.system, r.id)}</div>`;
+    if (HIST_COLLS.has(e) && !cust) extra += e === 'delays' ? histBlock(e, r).replace(/<ul class="hlist hcm">[\s\S]*$/, '</div>') : histBlock(e, r);
     return `<div class="scrim" data-drclose="1"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drh-title">`
       + `<div class="drh"><div><div class="cs">${esc(p.name)} · ${esc(DRAWER_TITLE[e])}</div><h2 id="drh-title">${esc(rowLabel(e, r) || 'Untitled')}</h2></div><button class="ic" data-drclose="1" aria-label="Close">×</button></div>`
       + `<div class="drb">${fields}${extra}</div>`
@@ -1011,6 +1092,16 @@
           ws['!cols'] = [{ wch: 24 }, { wch: 36 }, { wch: 28 }, { wch: 17 }, { wch: 18 }, { wch: 70 }];
           ws['!autofilter'] = { ref: ws['!ref'] };
           XLSX.utils.book_append_sheet(wb, ws, 'Subtask comments');
+        }
+      }
+      if (HIST_COLLS.has(coll) && coll !== 'delays' && !histOnly && !cust) {
+        const hist = [];
+        for (const r of list) for (const x of historyOf(r)) hist.push({ Project: (proj(r.pid) || {}).name || '', Item: rowLabel(coll, r), When: /T/.test(x.at || '') ? new Date(x.at) : x.at || '',
+          Kind: x.what === 'Comment' ? 'Comment' : x.what === 'Reopened' ? 'Reopened' : 'Change', Change: x.what === 'Comment' ? '' : x.what || '', From: x.from == null ? '' : x.from, To: x.to == null ? '' : x.to, Comment: x.note || '', By: x.by || '' });
+        if (hist.length) {
+          const ws = XLSX.utils.json_to_sheet(hist, { cellDates: true, dateNF: 'yyyy-mm-dd hh:mm' });
+          ws['!cols'] = [{ wch: 24 }, { wch: 36 }, { wch: 17 }, { wch: 10 }, { wch: 22 }, { wch: 16 }, { wch: 16 }, { wch: 60 }, { wch: 18 }];
+          XLSX.utils.book_append_sheet(wb, ws, 'Comments and history');
         }
       }
       if (coll === 'delays') {
@@ -1810,7 +1901,7 @@
       && (!q || lc([a.title, a.owner, a.ownerEmail, a.org, a.group, a.type, a.severity, a.status, (proj(a.pid) || {}).name].join(' ')).includes(q)))
       .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   }
-  const subSearchText = (r) => (r.subs || []).flatMap((x) => [x.title, x.owner].concat((x.comments || []).map((c) => c.text)));
+  const subSearchText = (r) => (r.subs || []).flatMap((x) => [x.title, x.owner].concat((x.comments || []).map((c) => c.text))).concat((r.history || []).filter((h) => h.what === 'Comment' || h.what === 'Reopened').map((h) => h.note));
   const SEARCH_AREAS = [
     ['projects', 'Project details', (r) => [r.name, r.customer, r.pm, r.pmEmail, r.rvp, r.rvpEmail, r.dm, r.dmEmail, r.oracle, r.dyn, r.po, r.ptype, r.stake].concat(r.groups || [], (r.systems || []).map((s) => s.name), (r.healthLog || []).map((h) => h.note)), (r) => r.name, 's-details'],
     ['milestones', 'Milestones', (r) => [r.phase, r.name, r.status, r.owner, r.ownerEmail], (r) => r.name, 's-milestones'],
@@ -2086,6 +2177,18 @@
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    const wasClosed = isClosedRow(coll, r);
+    if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
+      && !(coll === 'billing' && linked(proj(r.pid)))) {
+      // Reopening a closed item asks why: put the status back and open the reopen box in its drawer.
+      reopenDraft[coll + '|' + r.id] = { status: REOPEN_TO[coll].includes(el.value) ? el.value : REOPEN_TO[coll][0], note: '' };
+      el.value = r.status;
+      if (cust) { say('Reopen it outside customer view.'); return; }
+      openDrawer(coll, r.id);
+      const t2 = document.getElementById('ro-note'); if (t2) { t2.focus(); t2.scrollIntoView({ block: 'center' }); }
+      say('Add a comment to reopen it.');
+      return;
+    }
     if (el.dataset.multi) {
       const picked = [...document.querySelectorAll(`input[data-multi][data-e="${CSS.escape(coll)}"][data-id="${CSS.escape(String(r.id))}"][data-k="${CSS.escape(k)}"]:checked`)].map((x) => x.value);
       if (!picked.length) { el.checked = true; say('Keep at least one ticked.'); return; }
@@ -2124,6 +2227,12 @@
       const lab = document.querySelector(`label[for="${el.id}"]`);
       const field = col ? col.l : lab ? lab.textContent : el.getAttribute('aria-label') || k;
       if (coll === 'delays') historyOf(r).push({ at: stamp(), what: field + ' changed', from: old == null ? '' : old, to: r[k], by: byName() });
+      else if (HIST_COLLS.has(coll)) addHist(r, { what: field + ' changed', from: old == null ? '' : old, to: r[k] });
+      if (k === 'status' || k === 'actual') {
+        const c0 = r.closed;
+        syncClosed(coll, r, wasClosed);
+        if ((r.closed || '') !== (c0 || '') && HIST_COLLS.has(coll) && coll !== 'delays') addHist(r, { what: 'Closed on ' + (r.closed ? 'set' : 'cleared'), from: c0 || '', to: r.closed || '' });
+      }
       audit('Changed', `${coll === 'projects' ? 'Project details' : ADD_LABEL[coll] + ' “' + rowLabel(coll, r) + '”'}: ${field} ${auditVal(old)} → ${auditVal(now)}`, coll === 'projects' ? r.id : r.pid);
     }
     if (k === 'forecast' && (coll === 'milestones' || coll === 'billing')) {
@@ -3486,6 +3595,8 @@
     if (el.id === 'xl' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('actions', f, Number(el.dataset.pid)); return; }
     if (el.id === 'xlr' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('risks', f, Number(el.dataset.pid)); return; }
     if (el.dataset.cf) { cfChange(el); rerender(); return; }
+    if (el.id === 'ro-st') { const k2 = el.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { status: el.value }); return; }
+    if (el.id === 'ro-note' || el.id === 'cm-new') return;
     if (el.dataset.sst != null) { srch.st = [...document.querySelectorAll('input[data-sst]:checked')].map((i) => i.value); rerender(); return; }
     if (el.dataset.sel) { const set = sel[el.dataset.sel], id = Number(el.dataset.id); if (el.checked) set.add(id); else set.delete(id); queueRender(); return; }
     if (el.dataset.selall) {
@@ -3618,6 +3729,8 @@
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.cmkey) { cmDraft[e.target.dataset.cmkey] = e.target.value; return; }
+    if (id === 'ro-note') { const k2 = e.target.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { note: e.target.value }); return; }
     if (e.target.dataset && e.target.dataset.cf && (e.target.dataset.cft || e.target.inputMode === 'decimal')) { cfChange(e.target); clearTimeout(app._cfTimer); app._cfTimer = setTimeout(rerender, 250); return; }
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
@@ -3655,6 +3768,8 @@
       if (d.go) location.hash = d.go; else openDrawer(d.edit, Number(d.id));
       return;
     }
+    if (d.reopen) { reopenItem(d.reopen); return; }
+    if (d.cmadd) { addComment(d.cmadd); return; }
     if (el.id === 'undo-imp') { if (confirmed(el, 'Click again to undo')) undoImport(Number(d.pid)); return; }
     if (el.id === 'undo-keep') { const p = proj(d.pid); if (p) { p.lastImport = null; save(); rerender(); } return; }
     if (d.delsel) {
