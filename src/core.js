@@ -1056,8 +1056,23 @@
   const DEFAULT_ORG = 'Mavenir';
   /** Owner organization value for items owned jointly by the internal organization and the customer. */
   const BOTH = 'Both';
+  /** Fiscal year: the month Q1 starts (1-12) and whether FY27 is the year that ends or starts in 2027. Mavenir: Q1 Feb-Apr ... Q4 Nov-Jan. */
+  const DEFAULT_FY = { fyStart: 2, fyName: 'end' };
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  /** Fiscal quarter of an ISO date: { q, fy, label: 'Q4 FY27' }, or null for no date. */
+  function fiscalQuarter(date, settings) {
+    if (!isDate(date)) return null;
+    const st = settings || DEFAULT_FY, start = st.fyStart >= 1 && st.fyStart <= 12 ? st.fyStart : DEFAULT_FY.fyStart;
+    const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7));
+    const startYear = m >= start ? y : y - 1;
+    const q = Math.floor(((m - start + 12) % 12) / 3) + 1;
+    const fy = st.fyName === 'start' || start === 1 ? startYear : startYear + 1;
+    return { q, fy, label: `Q${q} FY${String(fy).slice(-2)}` };
+  }
+  /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
+  const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {} });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
   /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
   const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
   const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
@@ -1102,6 +1117,9 @@
           for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
         }
       }
+      const fs = parseInt(raw.fyStart, 10);
+      if (fs >= 1 && fs <= 12) s.fyStart = fs;
+      if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1202,6 +1220,11 @@
     for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
     for (const c of s.contacts) if (!OPTIONS.report.includes(c.report)) c.report = 'Not included';
+    // "Value at risk" became the revenue and the billing amounts affected (billing delays count as billing).
+    for (const d of s.delays) {
+      if (d.revAmt == null && d.billAmt == null) { const v = Number(d.impact) || 0; d.billAmt = d.kind === 'Billing' ? v : 0; d.revAmt = d.kind === 'Billing' ? 0 : v; }
+      d.revAmt = Number(d.revAmt) || 0; d.billAmt = Number(d.billAmt) || 0; delete d.impact;
+    }
     return s;
   }
 
@@ -1295,7 +1318,7 @@
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,

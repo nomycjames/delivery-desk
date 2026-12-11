@@ -608,3 +608,22 @@ test('customer view options default per customer and survive normalizing', () =>
   const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], contacts: [{ id: 2, pid: 1, name: 'A', report: 'bcc' }, { id: 3, pid: 1, name: 'B', report: 'CC' }] });
   assert.deepEqual(st.contacts.map((c) => c.report), ['Not included', 'CC']);
 });
+
+test('fiscal quarters follow the Mavenir default and can be changed', () => {
+  const st = C.normalizeSettings({});
+  assert.equal(st.fyStart, 2); assert.equal(st.fyName, 'end');
+  assert.equal(C.fiscalQuarter('2026-02-01', st).label, 'Q1 FY27');
+  assert.equal(C.fiscalQuarter('2026-07-31', st).label, 'Q2 FY27');
+  assert.equal(C.fiscalQuarter('2026-12-11', st).label, 'Q4 FY27');
+  assert.equal(C.fiscalQuarter('2027-01-31', st).label, 'Q4 FY27');
+  assert.deepEqual(C.quarterMonths(st), ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']);
+  const cal = C.normalizeSettings({ fyStart: 1, fyName: 'end' });
+  assert.equal(C.fiscalQuarter('2026-12-11', cal).label, 'Q4 FY26');
+  assert.equal(C.fiscalQuarter('2026-12-11', C.normalizeSettings({ fyStart: 2, fyName: 'start' })).label, 'Q4 FY26');
+  assert.equal(C.fiscalQuarter('', st), null);
+});
+
+test('delay value at risk moves to revenue or billing amount', () => {
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], delays: [{ id: 2, pid: 1, kind: 'Billing', impact: 500 }, { id: 3, pid: 1, kind: 'Milestone', impact: 70 }] });
+  assert.deepEqual(st.delays.map((d) => [d.billAmt, d.revAmt, 'impact' in d]), [[500, 0, false], [0, 70, false]]);
+});
