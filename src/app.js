@@ -466,7 +466,7 @@
         try {
           const dir = await WS.getDirectoryHandle(AUDIT_DIR, { create: true });
           for await (const [name, h] of dir.entries()) {
-            if (h.kind === 'file' && name.endsWith('.jsonl')) list = list.concat(C.parseAudit(await (await h.getFile()).text()));
+            if (h.kind === 'file' && name.endsWith('.jsonl') && (isAdmin() || (me && name === C.auditFile(me.email)))) list = list.concat(C.parseAudit(await (await h.getFile()).text()));
           }
         } catch (err) { /* folder not synced yet */ }
       });
@@ -1843,6 +1843,7 @@
     if (e.target.id === 'obk') obkOpen = e.target.open;
     if (e.target.id === 'sumfd') sumFOpen = e.target.open;
     if (e.target.id === 'upg-all') upgAllOpen = e.target.open;
+    if (e.target.id && /^sg-/.test(e.target.id)) { if (e.target.open) sOpen.add(e.target.id); else sOpen.delete(e.target.id); }
     if (e.target.id && /^(cf|cfp|sst)-/.test(e.target.id)) { if (e.target.open) cfOpen.add(e.target.id); else cfOpen.delete(e.target.id); }
     if (e.target.dataset && e.target.dataset.attnd) attnOpen[e.target.dataset.attnd] = e.target.open;
   }, true);
@@ -1929,6 +1930,21 @@
     }
     return out;
   }
+  /* Keyword results fold into groups: one per project when matches come from several projects (with its count per
+   * part, e.g. "Action items 13 · Risks 4"), and inside it one per part of the project. Folded until opened. */
+  const sOpen = new Set();
+  function searchGroups(res, q) {
+    if (!res.length) return '<p class="sub">Nothing found.</p>';
+    const pids = [...new Set(res.map((r) => r.pid))];
+    const det = (id, sum, body) => `<details class="sgrp" id="${esc(id)}"${sOpen.has(id) ? ' open' : ''}><summary><i class="chev" aria-hidden="true"></i>${sum}</summary>${body}</details>`;
+    const areas = (xs, pre, showProj) => SEARCH_AREAS.map(([coll, label]) => [coll, label, xs.filter((r) => r.coll === coll)]).filter(([, , l]) => l.length)
+      .map(([coll, label, l]) => det(`sg-${pre}-${coll}`, `${esc(label)} <span class="sgn">${l.length}</span>`, `<ul class="hits">${l.map((r) => `<li><a class="rowlink" href="#p-${esc(r.pid)}" data-goto-sec="${esc(r.sec)}" data-pid="${esc(r.pid)}">${esc(r.title)}</a>${showProj ? ` <span class="sub">· ${esc(proj(r.pid).name)}</span>` : ''}<div>${hl(r.hit, q)}</div></li>`).join('')}</ul>`)).join('');
+    const counts = (xs) => SEARCH_AREAS.map(([coll, label]) => [label, xs.filter((r) => r.coll === coll).length]).filter(([, n]) => n).map(([l, n]) => `${esc(l)} ${n}`).join(' · ');
+    const tools = `<p class="up sgt"><span class="sub">${plural(res.length, 'match', 'matches')}${pids.length > 1 ? ' in ' + plural(pids.length, 'project') : ''}</span><button class="tl" data-sgall="1">Expand all</button><button class="tl" data-sgall="">Collapse all</button></p>`;
+    if (pids.length === 1) return tools + `<div class="sgl">${areas(res, 'p' + pids[0], false)}</div>`;
+    const byProj = pids.map((pid) => [pid, res.filter((r) => r.pid === pid)]).sort((a, b) => b[1].length - a[1].length || proj(a[0]).name.localeCompare(proj(b[0]).name));
+    return tools + `<div class="sgl">${byProj.map(([pid, xs]) => det(`sg-p${pid}`, `${esc(proj(pid).name)} <span class="sgn">${plural(xs.length, 'match', 'matches')}</span> <span class="cs-i">${counts(xs)}</span>`, `<div class="sgin">${areas(xs, 'p' + pid, false)}</div>`)).join('')}</div>`;
+  }
   /** A filter select of the distinct values of one action field, across the projects in view. */
   function distinctSel(id, label, allLabel, k, withBlank) {
     const vals = new Map();
@@ -1960,9 +1976,7 @@
       const res = keywordResults(), q = lc(srch.kq).trim();
       let list = '<p class="sub">Type at least 2 characters.</p>';
       if (res) {
-        const groups = SEARCH_AREAS.map(([coll, label]) => [label, res.filter((r) => r.coll === coll)]).filter(([, xs]) => xs.length);
-        list = `<p class="sub">${plural(res.length, 'match', 'matches')}</p>` + (groups.map(([label, xs]) => `<h2>${esc(label)} <span class="sub">(${xs.length})</span></h2><ul class="hits">`
-          + xs.map((r) => `<li><a class="rowlink" href="#p-${esc(r.pid)}" data-goto-sec="${esc(r.sec)}" data-pid="${esc(r.pid)}">${esc(r.title)}</a> <span class="sub">· ${esc(proj(r.pid).name)}</span><div>${hl(r.hit, q)}</div></li>`).join('') + '</ul>').join('') || '<p class="sub">Nothing found.</p>');
+        list = searchGroups(res, q);
       }
       body = `<section class="pnl"><div class="up auditf"><label style="flex:1 1 18em">Search for <input id="s-kq" type="search" value="${esc(srch.kq)}" placeholder="Any word: a name, an email, a milestone, a version, a root cause…"></label>`
         + `<label>In <select id="s-kpid">${projOpt(srch.kpid)}</select></label></div>${list}</section>`;
@@ -1989,7 +2003,9 @@
   }
 
   function auditView() {
-    const all = auditCache || [];
+    // Admins see everyone's actions; everyone else sees only their own.
+    const admin = isAdmin(), mine = (e) => admin || (me && lc(e.user) === lc(me.email));
+    const all = (auditCache || []).filter(mine);
     const f = auditFilter, q = f.text.trim().toLowerCase();
     const rows = all.filter((e) => (!f.user || e.user === f.user) && (!f.action || e.action === f.action)
       && (!q || (e.name + ' ' + e.user + ' ' + e.action + ' ' + e.project + ' ' + e.detail).toLowerCase().includes(q)));
@@ -2005,14 +2021,14 @@
     const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
       + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
       + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
-    return `<div class="head"><div><h1>Audit log</h1><p class="sub">Every sign-in and change, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
-      + `<section class="pnl"><div class="up auditf"><label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>`
+    return `<div class="head"><div><h1>Audit log</h1><p class="sub">${admin ? 'Every sign-in and change by everyone' : 'Your own sign-ins and changes. Admins see everyone’s'}, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
+      + `<section class="pnl"><div class="up auditf">${admin ? `<label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>` : ''}`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
       + `<label style="flex:1 1 16em">Search <input id="af-text" type="search" value="${esc(f.text)}" placeholder="Project, field, value…"></label></div>`
       + `<p class="sub">${rows.length > shown.length ? `Showing the newest 500 of ${rows.length} entries. Download CSV for all of them.` : plural(rows.length, 'entry', 'entries')}</p>`
       + `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Project</th><th>Detail</th></tr></thead><tbody>${table}</tbody></table></div></section>`
-      + `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Only admins see this page. Removing an account signs that person out; they can create a new one, for example to reset a forgotten PIN. There is always at least one admin.</p>`
-      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`;
+      + (!admin ? '' : `<section class="pnl"><h2>People with an account</h2><p class="sub" style="margin-top:0">Only admins see this section. Removing an account signs that person out; they can create a new one, for example to reset a forgotten PIN. There is always at least one admin.</p>`
+      + `<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Account created</th><th>Last sign-in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${userRows}</tbody></table></div></section>`);
   }
 
   /** 15 px outline icons for the sidebar and top bar. */
@@ -2057,7 +2073,6 @@
       sumOpt.pid = Number(h.slice(8)) || 'all'; h = 'summary';
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
-    if (h === 'audit' && !isAdmin()) h = 'portfolio'; // the audit log is for admins only
     if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
     // Customer view: only the customer's home and their own projects can be reached.
     if (cust && !custProjects().length) setCust('');
@@ -2069,7 +2084,7 @@
     nav.innerHTML = (cust
       ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
       : navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
-        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + (isAdmin() ? navLink('audit', 'Audit log') : ''))
+        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + navLink('audit', isAdmin() ? 'Audit log' : 'My audit log'))
       + `<hr><div class="navh">Projects</div>`
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}"><b class="pj-ini" aria-hidden="true">${esc(projIni(x.name))}</b>${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
@@ -3783,6 +3798,7 @@
       recordUndo(pid, snap, what, '');
       save(); audit('Deleted', what, pid); rerender(); return;
     }
+    if (d.sgall != null) { for (const x of document.querySelectorAll('details.sgrp')) { x.open = !!d.sgall; if (d.sgall) sOpen.add(x.id); else sOpen.delete(x.id); } return; }
     if (d.sstpre != null) { srch.st = d.sstpre === 'open' ? OPEN_SETS.actions.slice() : []; rerender(); return; }
     if (d.cfclr) { const f = colF[d.cfclr]; if (f) delete f[d.cfk]; rerender(); return; }
     if (d.cfall) { delete colF[d.cfall]; rerender(); return; }
@@ -3809,6 +3825,7 @@
     if (el.id === 'au-refresh') { auditCache = null; refreshAudit(); rerender(); return; }
     if (el.id === 'au-csv') {
       loadAudit().then((list) => {
+        if (!isAdmin()) list = list.filter((x) => me && lc(x.user) === lc(me.email)); // only your own entries unless you are an admin
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob(['\ufeff' + C.auditCsv(list)], { type: 'text/csv' }));
         a.download = 'delivery-desk-audit-' + today + '.csv';
