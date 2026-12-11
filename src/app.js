@@ -1034,7 +1034,7 @@
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
-    if (LONG_K.has(c.k)) return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
+    if (LONG_K.has(c.k) && e !== 'contacts') return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
   }
   function drawerHtml() {
@@ -1045,7 +1045,7 @@
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
     const inp = (c) => (EMAIL_KEYS.has(c.k) ? `<div class="cpw">${drawerInput(e, r, c)}${cpyFrom('dr-' + c.k, c.l.toLowerCase())}</div>` : drawerInput(e, r, c));
-    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) || c.multi ? ' full' : ''}"><label for="dr-${esc(c.k)}" id="dr-${esc(c.k)}-l">${esc(c.l)}${c.multi ? ' <span class="cs-i">(tick all that apply)</span>' : ''}</label>${inp(c)}${hint(c)}</div>`).join('');
+    const fields = cols.map((c) => `<div class="df${(LONG_K.has(c.k) && e !== 'contacts') || c.multi ? ' full' : ''}"><label for="dr-${esc(c.k)}" id="dr-${esc(c.k)}-l">${esc(c.l)}${c.multi ? ' <span class="cs-i">(tick all that apply)</span>' : ''}</label>${inp(c)}${hint(c)}</div>`).join('');
     let extra = '';
     if (e === 'delays') {
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
@@ -2342,6 +2342,7 @@
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    if (coll === 'projects' && k === 'name' && !el.value.trim()) { el.value = r.name; return; } // a project always has a name
     const wasClosed = isClosedRow(coll, r);
     if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
       && !(coll === 'billing' && linked(proj(r.pid)))) {
@@ -3225,10 +3226,10 @@
     const used = (n) => S.activities.concat(S.upgrades).filter((r) => r.pid === p.id && r.system === n).length;
     const rows = (p.systems || []).map((x, i) => `<tr><td data-l="Name"><input id="sys-name-${i}" data-sysname="${i}" data-pid="${esc(p.id)}" value="${esc(x.name)}" aria-label="Environment name"></td>`
       + `<td data-l="Type"><select id="sys-type-${i}" data-systype="${i}" data-pid="${esc(p.id)}" aria-label="Environment type">${C.SYSTEM_TYPES.map((t) => `<option${t === x.type ? ' selected' : ''}>${t}</option>`).join('')}</select></td>`
-      + `<td data-l="Used by" class="n">${used(x.name) || '–'}</td><td data-l=""><button class="ic" data-sysdel="${i}" data-pid="${esc(p.id)}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`).join('')
-      || '<tr><td class="empty" colspan="4">No environments yet.</td></tr>';
+      + `<td data-l=""><button class="ic" data-sysdel="${i}" data-pid="${esc(p.id)}" aria-label="Remove ${esc(x.name)}" title="Remove${used(x.name) ? ` (${plural(used(x.name), 'activity or upgrade', 'activities and upgrades')} use it)` : ''}">×</button></td></tr>`).join('')
+      || '<tr><td class="empty" colspan="3">No environments yet.</td></tr>';
     return `<section class="pnl" id="s-systems"><h2>Environments</h2><p class="cs" style="margin:0 0 10px">Name each environment this project works on and give it a type, for example Lab 1 and Lab 2 (Lab), Pre-prod (Staging), Prod-East and Prod-West (Production). Activities and upgrades pick from this list; renaming one updates them too.</p>`
-      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Type</th><th class="n">Used by</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Type</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
       + `<p><button data-sysadd="${esc(p.id)}">+ Add environment</button></p></section>`;
   }
   function sysChange(el) {
@@ -4202,6 +4203,9 @@
     rerender();
   });
 
+  // A new project's placeholder name clears when you click into it, so you can type the real name straight away.
+  app.addEventListener('focusin', (e) => { if (e.target.id === 'pf-name' && e.target.value === 'New project') e.target.value = ''; });
+  app.addEventListener('focusout', (e) => { if (e.target.id === 'pf-name' && !e.target.value.trim()) { const p = proj(e.target.dataset.id); if (p) e.target.value = p.name; } });
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (id === 'au-name') { authDraft.name = e.target.value; return; }
@@ -4592,10 +4596,12 @@
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users, settings: S.settings }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
-      S.projects.push({ id, name: 'New project', customer: '', pm: '', pmEmail: '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
+      // The person creating the project starts as its project manager (and delivery manager); both can be changed.
+      S.projects.push({ id, name: 'New project', customer: '', pm: me ? me.name : '', pmEmail: me ? me.email : '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
         oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], systems: C.DEFAULT_SYSTEMS.map((x) => Object.assign({}, x)), createdBy: me ? me.email : '', po: '', invTo: '', invCc: '', value: '', start: today, end: t(180), stake: '' });
       projTab[id] = 'people'; // open on Details & setup
-      save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
+      save(); audit('Added project', 'New project', id); location.hash = 'p-' + id;
+      setTimeout(() => { const f = document.getElementById('pf-name'); if (f) f.focus(); }, 50); return;
     }
     if (el.id === 'reset' && !WS) {
       if (!confirmed(el, 'Click again to replace all data with the samples')) return;
