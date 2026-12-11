@@ -221,7 +221,7 @@
     health: ['Green', 'Amber', 'Red'],
     activityType: ['Installation', 'Configuration', 'Integration', 'Testing', 'Upgrade', 'Migration', 'Maintenance', 'Support', 'Other'],
     activityStatus: ['Planned', 'In progress', 'Done', 'On hold', 'Cancelled'],
-    handoverStatus: ['Not started', 'In progress', 'Done', 'Not applicable'],
+    handoverStatus: ['Not started', 'In progress', 'Complete'],
     subStatus: ['Open', 'In progress', 'Done', 'Cancelled'],
   };
   const SYSTEM_TYPES = ['Lab', 'Staging', 'Production', 'DR', 'Other'];
@@ -1066,18 +1066,33 @@
   }
 
   /** Reminder schedule rules. Returns a reminder kind or ''. */
-  function actionReminder(daysToDue) {
-    if (!isFinite(daysToDue)) return '';
-    if (daysToDue === 2 || daysToDue === 0) return 'due';
-    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
+  /**
+   * Reminder rules: for action items, billing and milestones, the days before the date to send a "due" email and how
+   * often to repeat while overdue (0 = never); and whether the Monday slip digest goes out. An admin sets the
+   * workspace default; a project can use its own.
+   */
+  const REM_DEFAULT = { actions: { on: true, before: [2, 0], every: 3 }, billing: { on: true, before: [7, 2], every: 3 }, milestones: { on: true, before: [7, 2], every: 3 }, digest: { on: true } };
+  function normalizeRules(raw, base) {
+    const b = base || REM_DEFAULT, out = {};
+    for (const k of ['actions', 'billing', 'milestones']) {
+      const r = (raw && raw[k]) || {}, d = b[k];
+      const days = Array.isArray(r.before) ? r.before : r.before != null ? String(r.before).split(/[\s,;]+/) : d.before;
+      const before = [...new Set(days.map((x) => parseInt(x, 10)).filter((x) => Number.isInteger(x) && x >= 0 && x <= 90))].sort((x, y) => y - x).slice(0, 6);
+      const ev = parseInt(r.every, 10);
+      out[k] = { on: r.on == null ? d.on : !!r.on, before: r.before == null ? d.before.slice() : before, every: Number.isInteger(ev) && ev >= 0 && ev <= 60 ? ev : d.every };
+    }
+    out.digest = { on: raw && raw.digest && raw.digest.on != null ? !!raw.digest.on : b.digest.on };
+    return out;
+  }
+  /** 'due', 'overdue' or '' for an item `daysToDue` days from its date, under one kind's rule. */
+  function ruleReminder(daysToDue, rule) {
+    if (!isFinite(daysToDue) || !rule || !rule.on) return '';
+    if (daysToDue >= 0 && rule.before.includes(daysToDue)) return 'due';
+    if (daysToDue < 0 && rule.every > 0 && daysToDue % rule.every === 0) return 'overdue';
     return '';
   }
-  function dueReminder(daysToDue) {
-    if (!isFinite(daysToDue)) return '';
-    if (daysToDue === 7 || daysToDue === 2) return 'due';
-    if (daysToDue < 0 && daysToDue % 3 === 0) return 'overdue';
-    return '';
-  }
+  const actionReminder = (daysToDue, rules) => ruleReminder(daysToDue, (rules || REM_DEFAULT).actions);
+  const dueReminder = (daysToDue, rule) => ruleReminder(daysToDue, rule || REM_DEFAULT.billing);
 
   /** Join recipients without dangling commas. */
   const recipients = (...xs) => xs.map((x) => String(x || '').trim()).filter(Boolean).join(', ');
@@ -1105,12 +1120,12 @@
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
   /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
   const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
   const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
-    users: [], settings: blankSettings(), next: 1, rev: 0 });
+    users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
   /** Shared settings: internal organization name, SharePoint export link and the export subfolder name. */
   /** Saved sheet layouts by collection (actions, risks, billing). */
@@ -1149,6 +1164,14 @@
           s.custView[name] = {};
           for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
         }
+      }
+      s.remRules = normalizeRules(raw.remRules);
+      const td = parseInt(raw.trashDays, 10);
+      if (td >= 1 && td <= 3650) s.trashDays = td;
+      if (raw.spSplit != null) s.spSplit = !!raw.spSplit;
+      if (raw.spSub && typeof raw.spSub === 'object') for (const [k, v] of Object.entries(raw.spSub)) {
+        const n = t(v, 60).replace(/[\\/:*?"<>|]+/g, ' ').replace(/^\.+/, '').trim();
+        if (COLLECTIONS.includes(k) && n) s.spSub[k] = n;
       }
       const fs = parseInt(raw.fyStart, 10);
       if (fs >= 1 && fs <= 12) s.fyStart = fs;
@@ -1217,7 +1240,8 @@
     for (const p of s.projects) {
       for (const k of ['pm', 'pmEmail', 'rvp', 'rvpEmail']) if (p[k] == null) p[k] = '';
       p.systems = normalizeSystems(p.systems == null ? DEFAULT_SYSTEMS : p.systems);
-      for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
+      for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
+      p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
       p.layouts = normalizeLayouts(p.layouts);
       // Project plan import choices, kept so an updated plan re-syncs the same way.
@@ -1256,7 +1280,14 @@
     for (const a of s.activities) if (!OPTIONS.activityStatus.includes(a.status)) a.status = pick(a.status, OPTIONS.activityStatus, 'Planned');
     for (const h of s.handover) if (h.completed == null) h.completed = '';
     for (const d of s.delays) if (LEGACY_REASON[d.reason]) d.reason = LEGACY_REASON[d.reason]; else if (d.reason && !OPTIONS.delayReason.includes(d.reason)) d.reason = pick(d.reason, OPTIONS.delayReason, 'Not set');
-    for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
+    for (const h of s.handover) {
+      // Done and Not applicable became Complete; Not applicable is kept as a note.
+      if (h.status === 'Done') h.status = 'Complete';
+      else if (h.status === 'Not applicable') { h.status = 'Complete'; h.notes = ('Not applicable. ' + (h.notes || '')).trim(); }
+      else if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
+      if (h.links == null) h.links = '';
+      else h.links = String(h.links).split(/\s+/).map(safeUrl).filter(Boolean).slice(0, 20).join('\n');
+    }
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
     for (const c of s.contacts) if (!OPTIONS.report.includes(c.report)) c.report = 'Not included';
     // "Value at risk" became the revenue and the billing amounts affected (billing delays count as billing).
@@ -1322,6 +1353,18 @@
    * Make loaded data safe to use: integer ids, known collections only, child rows pointing at real projects,
    * and a `next` id above every existing id (so edits from other tools can't cause id collisions).
    */
+  /** Deleted projects: { at, by, byEmail, project, rows: { coll: [rows] } }, newest first. */
+  function normalizeTrash(raw) {
+    return (Array.isArray(raw) ? raw : []).filter((t) => t && typeof t === 'object' && t.project && Number.isInteger(Number(t.project.id)) && typeof t.at === 'string')
+      .map((t) => {
+        const rows = {};
+        for (const k of COLLECTIONS) if (k !== 'projects' && t.rows && Array.isArray(t.rows[k])) rows[k] = t.rows[k].filter((x) => x && typeof x === 'object' && Number.isInteger(Number(x.id)));
+        return { at: t.at, by: String(t.by || ''), byEmail: String(t.byEmail || '').toLowerCase(), project: Object.assign({}, t.project, { id: Number(t.project.id) }), rows };
+      }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
+  }
+  /** Deleted projects still inside the retention period (days) at `nowIso`. */
+  const keptTrash = (trash, nowIso, days) => (trash || []).filter((t) => (Date.parse(nowIso) - Date.parse(t.at)) / 86400000 < days);
+
   function normalizeState(raw) {
     const s = blankState();
     if (raw && typeof raw === 'object') {
@@ -1330,6 +1373,7 @@
       if (typeof raw.wsId === 'string' && /^[a-z0-9-]{4,64}$/i.test(raw.wsId)) s.wsId = raw.wsId;
       s.users = normalizeUsers(raw.users);
       s.settings = normalizeSettings(raw.settings);
+      s.trash = normalizeTrash(raw.trash);
     }
     let max = 0;
     for (const k of COLLECTIONS) {
@@ -1346,6 +1390,8 @@
     }
     const pids = new Set(s.projects.map((p) => p.id));
     for (const k of COLLECTIONS) if (k !== 'projects') s[k] = s[k].filter((x) => pids.has(x.pid));
+    // Deleted projects keep their ids, so new rows never reuse them.
+    for (const t of s.trash) { max = Math.max(max, t.project.id); for (const rows of Object.values(t.rows)) for (const r of rows) max = Math.max(max, Number(r.id) || 0); }
     const n = raw && Number.isInteger(raw.next) ? raw.next : 1;
     s.next = Math.max(n, max + 1);
     return migrate(s);
@@ -1357,7 +1403,7 @@
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,

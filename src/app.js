@@ -173,7 +173,7 @@
     const items = C.DEFAULT_HANDOVER.split('\n');
     const HO = [];
     [[1, 10], [2, 7], [3, 13]].forEach(([pid, done]) => items.forEach((item, k) => HO.push({
-      id: i++, pid, item, status: k < done ? 'Done' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), completed: k < done ? t(-32 + k) : '', notes: '',
+      id: i++, pid, item, status: k < done ? 'Complete' : k === done ? 'In progress' : 'Not started', owner: k < 4 ? 'Sales' : dm(pid), due: t(k < done ? -30 : k - done - 2), completed: k < done ? t(-32 + k) : '', notes: '',
     })));
     return { rows: { activities: AC, upgrades: UP, handover: HO }, next: i };
   }
@@ -643,7 +643,8 @@
     { k: 'fromVer', l: 'From version' }, { k: 'version', l: 'Version' }, { k: 'date', l: 'Upgraded on', t: 'date' }, { k: 'by', l: 'By' }, { k: 'notes', l: 'Notes' },
   ];
   SCHEMA.handover = [
-    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'completed', l: 'Completed', t: 'date' }, { k: 'notes', l: 'Notes' },
+    { k: 'item', l: 'Checklist item' }, { k: 'status', l: 'Status', o: O.handoverStatus }, { k: 'owner', l: 'Owner' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'completed', l: 'Date closed', t: 'date' }, { k: 'notes', l: 'Comments' },
+    { k: 'links', l: 'Links to artifacts', nofilter: true },
   ];
   /** Systems (Lab, Production…) are defined per project, under Details & setup. */
   const sysNames = (pid) => ((proj(pid) || {}).systems || []).map((x) => x.name);
@@ -653,7 +654,7 @@
   /** Components named in this project's upgrades and activities, offered while typing. */
   const compList = (pid) => `<datalist id="complist">${[...new Set(S.upgrades.concat(S.activities).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
-  const hoOpen = (h) => h.status !== 'Done' && h.status !== 'Not applicable';
+  const hoOpen = (h) => h.status !== 'Complete';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
   /** Owner organization: the internal organization or the project's customer. */
   const orgOptions = (pid) => { const c = (proj(pid) || {}).customer; return [orgName(), c, c ? C.BOTH : ''].filter((x, i, a) => x && a.indexOf(x) === i); };
@@ -678,7 +679,7 @@
   };
   BLANK.activities = () => ({ title: 'New activity', system: '', component: '', type: 'Configuration', owner: '', start: today, end: t(7), status: 'Planned', notes: '', share: 'Internal only' });
   BLANK.upgrades = () => ({ component: '', system: '', fromVer: '', version: '', date: today, by: byName(), notes: '' });
-  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), completed: '', notes: '' });
+  BLANK.handover = () => ({ item: 'New checklist item', status: 'Not started', owner: '', due: t(7), completed: '', notes: '', links: '' });
   const ADD_LABEL = { billing: 'billing milestone', revenue: 'month', actions: 'action', risks: 'risk', milestones: 'milestone', delays: 'delay', contacts: 'stakeholder',
     activities: 'activity', upgrades: 'upgrade', handover: 'checklist item' };
   /** Current time in a contact's time zone, e.g. "Tue 9:05 AM". */
@@ -862,8 +863,9 @@
     handover: [
       { l: 'Checklist item', cls: 'wide', h: (r) => tt(r.item, r.notes) }, { l: 'Status', st: 1 }, { l: 'Owner', h: (r) => person(r.owner) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (hoLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : '') },
-      { l: 'Completed', cls: 'nw', h: (r) => (r.completed ? fd(r.completed) : '–') },
-      { l: 'Notes', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') },
+      { l: 'Date closed', cls: 'nw', h: (r) => (r.completed ? fd(r.completed) : '–') },
+      { l: 'Comments', h: (r) => (r.notes ? `<span class="cs-i">${esc(r.notes)}</span>` : '') + lastCm(r) },
+      { l: 'Links', h: (r) => artifactLinks(r.links) },
     ],
     contacts: [
       { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
@@ -988,7 +990,12 @@
   }
   const DRAWER_TITLE = { billing: 'Billing milestone', revenue: 'Revenue month', actions: 'Action item', risks: 'Risk', milestones: 'Milestone', delays: 'Delay', contacts: 'Customer stakeholder',
     activities: 'Activity', upgrades: 'Upgrade', handover: 'Handover checklist item' };
-  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes']);
+  const LONG_K = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes', 'links']);
+  /** Links to handover artifacts (https only), shown by their file or page name. */
+  function artifactLinks(v) {
+    const l = String(v || '').split(/\s+/).map(C.safeUrl).filter(Boolean);
+    return l.map((u) => { let n = u; try { const x = new URL(u); n = decodeURIComponent(x.pathname.split('/').filter(Boolean).pop() || x.hostname); } catch (e) { /* keep the link */ } return `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}" class="alink">${esc(n.length > 40 ? n.slice(0, 38) + '…' : n)}</a>`; }).join('<br>') || '–';
+  }
   function drawerInput(e, r, c) {
     const a = `id="dr-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
@@ -1079,7 +1086,7 @@
       return o;
     });
   }
-  const EXPORT_NAMES = { billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
+  const EXPORT_NAMES = { milestones: 'Delivery milestones', billing: 'Billing milestones', actions: 'Action items', risks: 'Risks', delays: 'Delay tracker', contacts: 'Customer stakeholders', activities: 'Activity tracker', upgrades: 'Versions and upgrades', handover: 'Handover checklist' };
   /* Row selection for export: ticked rows of each table, this browser only. */
   const sel = { actions: new Set(), risks: new Set(), delays: new Set(), contacts: new Set(), activities: new Set() };
   const selCell = (coll, r) => `<td data-l="Select" class="selc"><input type="checkbox" data-sel="${coll}" data-id="${esc(r.id)}" aria-label="Select ${esc(rowLabel(coll, r))}"${sel[coll].has(r.id) ? ' checked' : ''}></td>`;
@@ -1158,7 +1165,7 @@
       const safe = (x) => String(x).replace(/[\\/:*?"<>|]+/g, ' ').trim();
       const name = safe(`${histOnly ? 'Delay change history' : EXPORT_NAMES[coll]} - ${label || (p ? p.name : 'All projects')} - ${today}.xlsx`);
       if (dest === 'sp' && !cust) {
-        const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }));
+        const where = await saveToSharePoint(name, XLSX.write(wb, { type: 'array', bookType: 'xlsx', cellDates: true }), coll);
         if (!where) return;
         say(`Saved ${name} to ${where}. OneDrive uploads it to SharePoint within a minute or so.`, S.settings.spUrl ? { href: S.settings.spUrl, text: 'Open the SharePoint folder' } : null);
         audit('Exported', `${EXPORT_NAMES[coll]} (${plural(list.length, 'row')}) to ${where}`, p ? p.id : null);
@@ -1192,12 +1199,16 @@
     await kvSet(exportKey(), h);
     return { dir: h, where: `the ${h.name} folder` };
   }
-  async function saveToSharePoint(name, bytes) {
+  /** The subfolder for a kind of export, when exports are split by type. */
+  const spSubOf = (coll) => (S.settings.spSplit && EXPORT_NAMES[coll] ? S.settings.spSub[coll] || EXPORT_NAMES[coll] : '');
+  async function saveToSharePoint(name, bytes, coll) {
     let target;
     try { target = await exportDir(false); } catch (e) {
       if (e.name === 'AbortError') return '';
       throw e;
     }
+    const sub = spSubOf(coll);
+    if (sub) target = { dir: await target.dir.getDirectoryHandle(sub, { create: true }), where: target.where + '/' + sub };
     const fh = await target.dir.getFileHandle(name, { create: true });
     const w = await fh.createWritable();
     try { await w.write(bytes); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
@@ -1440,7 +1451,10 @@
       + `<div><label for="set-exportDir">Export folder inside the shared workspace folder</label><input id="set-exportDir" data-set="exportDir" value="${esc(st.exportDir)}"></div></div>`
       + `<p class="cs">On this laptop exports go to: <b id="exp-where">${esc(expWhere || (WS ? wsName + '/' + st.exportDir : 'a folder you choose on the first export'))}</b></p>`
       + `<p class="up"><button id="exp-pick">Choose a different synced folder</button>${expWhere ? '<button class="x" id="exp-reset">Use the default</button>' : ''}</p>`
-      + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p></section>`;
+      + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p>`
+      + `<p><label class="fchip"><input type="checkbox" id="set-spSplit"${st.spSplit ? ' checked' : ''}> Put each kind of export in its own subfolder</label></p>`
+      + (st.spSplit ? `<div class="grid2">${Object.entries(EXPORT_NAMES).map(([k, l]) => `<div><label for="sp-sub-${k}">${esc(l)} folder</label><input id="sp-sub-${k}" data-spsub="${k}" value="${esc(st.spSub[k] || l)}"></div>`).join('')}</div><p class="cs">Folders are created inside the export folder the first time something is saved there.</p>` : '')
+      + '</section>' + remRulesSettings();
   }
   /** Fiscal quarters: the month Q1 starts and how the fiscal year is named. Default: Mavenir (Q1 Feb-Apr, FY named by the year it ends). */
   function fiscalSettings() {
@@ -1695,9 +1709,15 @@
         + `<textarea id="pf-groups" data-e="projects" data-id="${esc(p.id)}" data-k="groups" rows="4" aria-label="Responsible groups, one per line">${esc((p.groups || []).join('\n'))}</textarea></section>`
         + sysEditor(p)
         + `<section class="pnl" id="s-invoice"><h2>Invoicing</h2><p class="cs" style="margin:0 0 10px">Used in this project's invoice emails. Leave the recipients blank to use the defaults in Settings.</p><div class="grid2">`
-        + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div></section>`
+        + `${field('po', 'Customer PO number')}${field('invTo', 'Invoice email to', 'email')}${field('invCc', 'Invoice email CC')}</div>`
+        + `<details class="hhist"${p.invSubject || p.invBody ? ' open' : ''}><summary>Invoice email template for this project${p.invSubject || p.invBody ? ' (own template)' : ' (using the default)'}</summary>`
+        + `<p class="cs">Leave blank to use the template in Settings. Placeholders: {project} {customer} {milestone} {amount} {due} {planned} {oracle} {dynamics} {po} {dm} {pm} {me} {today}</p>`
+        + `<div><label for="pf-invSubject">Subject</label><input id="pf-invSubject" data-e="projects" data-id="${esc(p.id)}" data-k="invSubject" value="${esc(p.invSubject || '')}" placeholder="${esc(S.settings.invoiceSubject)}"></div>`
+        + `<div style="margin-top:10px"><label for="pf-invBody">Message</label><textarea id="pf-invBody" data-e="projects" data-id="${esc(p.id)}" data-k="invBody" rows="10" placeholder="${esc(S.settings.invoiceBody)}">${esc(p.invBody || '')}</textarea></div>`
+        + `<p class="up">${p.invSubject || p.invBody ? `<button class="x" data-invtplclr="${esc(p.id)}">Use the default template again</button>` : `<button class="x" data-invtplcopy="${esc(p.id)}">Start from the default template</button>`}</p></details></section>`
+        + remRulesProject(p)
         + contacts
-        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Deletes the project and all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist.</p>`
+        + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
         + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
     return head + `<div role="tabpanel">${body}</div>`;
@@ -1751,24 +1771,24 @@
     const add = (kind, cls, to, cc, subject) => daily.push({ kind, cls, to, cc: ccList(to, cc || ''), subject });
     for (const a of S.actions.filter(C.isActiveAction)) {
       const p = proj(a.pid); if (!p) continue;
-      const d = daysBetween(today, a.due), r = C.actionReminder(d);
+      const d = daysBetween(today, a.due), r = C.ruleReminder(d, rulesFor(p).actions);
       if (!r) continue;
       add(r === 'overdue' ? 'Overdue action' : 'Action due', r === 'overdue' ? 'p-bad' : 'p-amb', who(a.ownerEmail || p.dmEmail, a.owner || p.dm),
         a.side === 'Customer' ? p.dmEmail : '', `${r === 'overdue' ? 'Overdue ' + -d + 'd' : d ? 'Due in ' + d + ' days' : 'Due today'}: ${a.title} (${p.name})`);
     }
     for (const b of S.billing.filter(C.isOpenBilling)) {
       const p = proj(b.pid); if (!p) continue;
-      const d = daysBetween(today, b.forecast), r = C.dueReminder(d);
+      const d = daysBetween(today, b.forecast), r = C.ruleReminder(d, rulesFor(p).billing);
       if (r === 'due') add('Billing due', 'p-amb', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), p.dmEmail, `Billing in ${d} days: ${b.name} (${p.name}) ${money(b.amount)}`);
       if (r === 'overdue') add('Billing overdue', 'p-bad', who(b.ownerEmail || p.dmEmail, b.owner || p.dm), C.recipients(p.dmEmail, p.stake), `OVERDUE billing: ${b.name} (${p.name}) ${money(b.amount)}`);
     }
     for (const m of S.milestones.filter(C.isOpenMilestone)) {
       const p = proj(m.pid); if (!p) continue;
-      const d = daysBetween(today, m.forecast), r = C.dueReminder(d);
+      const d = daysBetween(today, m.forecast), r = C.ruleReminder(d, rulesFor(p).milestones);
       if (r === 'due') add('Milestone due', 'p-amb', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), '', `Milestone in ${d} days: ${m.name} (${p.name})`);
       if (r === 'overdue') add('Milestone overdue', 'p-bad', who(m.ownerEmail || p.dmEmail, m.owner || p.dm), p.stake, `OVERDUE milestone: ${m.name} (${p.name})`);
     }
-    const digests = S.projects.map((p) => {
+    const digests = S.projects.filter((p) => rulesFor(p).digest.on).map((p) => {
       const lines = [];
       for (const b of S.billing.filter((x) => x.pid === p.id && billSlip(x) > 0)) lines.push(`Billing slip: ${b.name} moved ${billSlip(b)} days (${money(b.amount)})`);
       for (const r of S.revenue.filter((x) => x.pid === p.id && x.status !== 'Recognized' && C.revenueGap(x) > 0)) lines.push(`Revenue slip: ${r.period} down ${money(C.revenueGap(r))}`);
@@ -1777,19 +1797,28 @@
     const queue = daily.map((r) => `<div class="rem">${pill(r.cls, r.kind)}<div><span class="tt">${esc(r.subject)}</span><div class="to">To ${esc(r.to)}${r.cc ? ' · CC ' + esc(r.cc) : ''}</div></div></div>`).join('');
     const digestHtml = digests.map((g) => `<div class="rem">${pill('p-bad', 'Slip digest')}<div><span class="tt">${esc(g.p.name)}: ${g.lines.length} item${g.lines.length > 1 ? 's' : ''} below plan</span><div class="to">To ${esc(g.to)}${ccList(g.to, g.p.stake || '') ? ' · CC ' + esc(ccList(g.to, g.p.stake || '')) : ''}</div><div class="to">${g.lines.map(esc).join('<br>')}</div></div></div>`).join('');
     const rule = (a, b, c) => `<tr><td data-l="Reminder">${a}</td><td data-l="When">${b}</td><td data-l="Who">${c}</td></tr>`;
+    const R = S.settings.remRules, own = S.projects.filter((p) => p.remRules).length;
+    const remWhen = (r, d) => {
+      if (!r.on) return 'Off';
+      if (!r.before.length) return 'No due reminders';
+      const pos = r.before.filter((n) => n > 0), list = pos.length > 1 ? pos.slice(0, -1).join(', ') + ' and ' + pos[pos.length - 1] : String(pos[0] || '');
+      const before = pos.length ? `${list} ${pos.length === 1 && pos[0] === 1 ? 'day' : 'days'} before` : '';
+      return r.before.includes(0) ? (before ? `${before} and on the ${d}` : `On the ${d}`) : `${before} the ${d}`;
+    };
+    const remOver = (r) => (!r.on || !r.every ? 'Off' : `Every ${plural(r.every, 'day')} while overdue`);
     return `<div class="head"><div><h1>${daily.length} reminder${daily.length === 1 ? '' : 's'} due today</h1><p class="sub">A preview of the emails the Power Automate reminder flow sends, using the rules below.</p></div></div>`
       + (missing ? `<p class="sub err" role="alert">${missing} recipient${missing > 1 ? 's have' : ' has'} no email address, so ${missing > 1 ? 'those emails' : 'that email'} won't be sent. Add owner emails on the project pages.</p>` : '')
       + `<section class="pnl"><h2>Today's emails</h2>${queue || '<p class="empty">Nothing due today.</p>'}</section>`
       + `<section class="pnl"><h2>Monday slip digest</h2><p class="sub" style="margin-top:0">Sent each Monday to the delivery manager, with stakeholders in CC.</p>${digestHtml || '<p class="empty">No billing or revenue slip.</p>'}</section>`
       + '<section class="pnl"><h2>Rules</h2><div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>When</th><th>Who</th></tr></thead><tbody>'
-      + rule('Action due', '2 days before and on the due date', 'Owner email; manager in CC for customer-owned actions')
-      + rule('Action overdue', 'Every 3 days while overdue', 'Owner email; manager in CC for customer-owned actions')
-      + rule('Billing due', '7 and 2 days before the forecast date', 'Billing owner email, manager in CC')
-      + rule('Billing overdue', 'Every 3 days past the forecast date, until invoiced', 'Billing owner email, manager and stakeholders in CC')
-      + rule('Milestone due', '7 and 2 days before the forecast date', 'Milestone owner email (or the manager)')
-      + rule('Milestone overdue', 'Every 3 days past the forecast date', 'Milestone owner email, stakeholders in CC')
-      + rule('Slip digest', 'Mondays, for any billing slip or revenue below plan', 'Manager, stakeholders in CC')
-      + `</tbody></table></div>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
+      + rule('Action due', remWhen(R.actions, 'due date'), 'Owner email; manager in CC for customer-owned actions')
+      + rule('Action overdue', remOver(R.actions), 'Owner email; manager in CC for customer-owned actions')
+      + rule('Billing due', remWhen(R.billing, 'forecast date'), 'Billing owner email, manager in CC')
+      + rule('Billing overdue', remOver(R.billing) + (R.billing.on && R.billing.every ? ', until invoiced' : ''), 'Billing owner email, manager and stakeholders in CC')
+      + rule('Milestone due', remWhen(R.milestones, 'forecast date'), 'Milestone owner email (or the manager)')
+      + rule('Milestone overdue', remOver(R.milestones), 'Milestone owner email, stakeholders in CC')
+      + rule('Slip digest', R.digest.on ? 'Mondays, for any billing slip or revenue below plan' : 'Off', 'Manager, stakeholders in CC')
+      + `</tbody></table></div><p class="cs">Workspace rules${own ? `; ${plural(own, 'project')} use${own === 1 ? 's' : ''} its own (see Details &amp; setup)` : ''}. ${isAdmin() ? '<a href="#settings">Change the rules</a>' : 'An admin can change them in Settings.'}</p>${WS ? '' : '<p><button id="reset">Reset sample data</button></p>'}</section>`;
   }
 
   /* ---------- rendering, keeping keyboard focus ---------- */
@@ -2145,7 +2174,8 @@
       sumOpt.pid = Number(h.slice(8)) || 'all'; h = 'summary';
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
-    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
+    if (!cust) purgeTrash();
+    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
     // Customer view: only the customer's home and their own projects can be reached.
     if (cust && !custProjects().length) setCust('');
     if (cust && (p ? p.customer !== cust : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
@@ -2156,13 +2186,15 @@
     nav.innerHTML = (cust
       ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
       : navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
-        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + navLink('audit', isAdmin() ? 'Audit log' : 'My audit log'))
+        + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + navLink('audit', isAdmin() ? 'Audit log' : 'My audit log')
+        + ((S.trash || []).length ? navLink('deleted', `Deleted projects (${S.trash.length})`) : ''))
       + `<hr><div class="navh">Projects</div>`
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}"><b class="pj-ini" aria-hidden="true">${esc(projIni(x.name))}</b>${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     document.body.classList.toggle('custmode', !!cust);
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
     else if (h === 'customer') app.innerHTML = customerPicker();
+    else if (h === 'deleted') app.innerHTML = trashView();
     else if (h === 'settings') { refreshExpWhere(); app.innerHTML = settingsView(); }
     else if (h === 'summary') app.innerHTML = summaryView();
     else if (h === 'search') app.innerHTML = searchView();
@@ -2301,8 +2333,13 @@
       r[k] = el.classList.contains('money') ? (el.value.trim() === '' ? '' : C.parseNumber(el.value))
         : el.type === 'number' ? (el.value === '' ? '' : Number(el.value)) : el.value;
     }
-    if (coll === 'handover' && k === 'status') { if (r.status === 'Done' && !r.completed) r.completed = today; if (r.status !== 'Done') r.completed = ''; }
-    if (coll === 'handover' && k === 'completed' && r.completed && r.status !== 'Done') r.status = 'Done';
+    if (coll === 'handover' && k === 'status') { if (r.status === 'Complete' && !r.completed) r.completed = today; if (r.status !== 'Complete') r.completed = ''; }
+    if (coll === 'handover' && k === 'completed' && r.completed && r.status !== 'Complete') r.status = 'Complete';
+    if (coll === 'handover' && k === 'links') {
+      const raw = String(r.links || '').split(/\s+/).filter(Boolean), ok = raw.map(C.safeUrl).filter(Boolean);
+      r.links = ok.join('\n');
+      if (ok.length < raw.length) say('Only links that start with https:// are kept.');
+    }
     if (coll === 'upgrades' && ['component', 'system', 'date', 'version'].includes(k)) chainUpgrades(r.pid);
     if (coll === 'actions' && k === 'org') r.side = r.org === orgName() ? 'Internal' : 'Customer'; // the reminder flow CCs the manager on customer-owned actions
     if (coll === 'projects' && k === 'customer') {
@@ -3132,6 +3169,82 @@
   }
   let upgAllOpen = false;
 
+  /* ---------- reminder rules ----------
+   * When reminder emails go out. An admin sets the workspace rules in Settings (the original schedule is the default);
+   * a project can use its own rules under Details & setup. The Reminders page and the flow follow them. */
+  const REM_KINDS = [['actions', 'Action items', 'due date'], ['billing', 'Billing milestones', 'forecast date'], ['milestones', 'Delivery milestones', 'forecast date']];
+  const rulesFor = (p) => (p && p.remRules) || S.settings.remRules;
+  function rulesTable(rules, scope, editable) {
+    const a = (k, f) => `data-rr="${scope}" data-rk="${k}" data-rf="${f}"${editable ? '' : ' disabled'}`;
+    return `<div class="scroll"><table class="stack"><thead><tr><th>Reminder</th><th>On</th><th>Days before the date</th><th>Repeat while overdue, every</th></tr></thead><tbody>`
+      + REM_KINDS.map(([k, l, d]) => { const r = rules[k]; return `<tr><td data-l="Reminder">${l}<div class="cs">before the ${d}</div></td><td data-l="On"><input type="checkbox" ${a(k, 'on')} aria-label="${l} reminders on"${r.on ? ' checked' : ''}></td>`
+        + `<td data-l="Days before"><input ${a(k, 'before')} value="${esc(r.before.join(', '))}" aria-label="${l}: days before the ${d}" placeholder="e.g. 7, 2, 0" style="max-width:10em"></td>`
+        + `<td data-l="Repeat every"><input type="number" min="0" max="60" ${a(k, 'every')} value="${esc(r.every)}" aria-label="${l}: repeat every so many days while overdue" style="max-width:6em"> days <span class="cs-i">(0 = no overdue emails)</span></td></tr>`; }).join('')
+      + `<tr><td data-l="Reminder">Monday slip digest</td><td data-l="On"><input type="checkbox" ${a('digest', 'on')} aria-label="Monday slip digest on"${rules.digest.on ? ' checked' : ''}></td><td colspan="2" class="cs-i">Billing slip and revenue below plan, each Monday</td></tr></tbody></table></div>`;
+  }
+  function remRulesSettings() {
+    const ed = isAdmin(), def = JSON.stringify(S.settings.remRules) === JSON.stringify(C.normalizeRules(null));
+    return `<section class="pnl" id="s-rules"><h2>Reminder rules</h2><p class="cs" style="margin-top:0">The default for every project in this workspace. ${ed ? 'Projects can use their own rules under Details &amp; setup.' : 'Only an admin can change the default; a project can use its own rules under Details &amp; setup.'}</p>`
+      + rulesTable(S.settings.remRules, 'ws', ed) + (ed && !def ? '<p><button class="x" id="rr-reset">Reset to the original schedule</button></p>' : '') + '</section>';
+  }
+  function remRulesProject(p) {
+    const own = !!p.remRules;
+    return `<section class="pnl" id="s-prules"><h2>Reminder rules</h2><p class="up"><label class="fchip"><input type="checkbox" id="rr-own" data-pid="${esc(p.id)}"${own ? ' checked' : ''}> Use rules for this project only</label></p>`
+      + (own ? rulesTable(p.remRules, String(p.id), true) : `<p class="cs">Using the workspace rules from Settings: ${esc(REM_KINDS.map(([k, l]) => { const r = S.settings.remRules[k]; return l.toLowerCase() + ' ' + (r.on ? (r.before.join(', ') || 'no') + ' days before' + (r.every ? ', every ' + r.every + ' days overdue' : '') : 'off'); }).join('; '))}.</p>`) + '</section>';
+  }
+  function remRuleChange(el) {
+    const scope = el.dataset.rr, k = el.dataset.rk, f = el.dataset.rf;
+    const p = scope === 'ws' ? null : proj(scope);
+    if (scope === 'ws' ? !isAdmin() : !p) return;
+    const cur = JSON.parse(JSON.stringify(rulesFor(p)));
+    cur[k][f] = f === 'on' ? el.checked : el.value;
+    const next = C.normalizeRules(cur, rulesFor(p));
+    if (p) p.remRules = next; else S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: next }));
+    save(); audit('Changed', `Reminder rules${p ? '' : ' (workspace default)'}: ${k} ${f} → ${f === 'on' ? (el.checked ? 'on' : 'off') : f === 'before' ? next[k].before.join(', ') : next[k].every}`, p ? p.id : null);
+    rerender();
+  }
+
+  /* ---------- deleted projects ----------
+   * Deleting a project moves it, with all its rows, to S.trash. It can be restored until the retention period (days,
+   * set by an admin) runs out; then it is removed for good the next time anyone opens the workspace. */
+  function purgeTrash() {
+    const t = S.trash || [], kept = C.keptTrash(t, new Date().toISOString(), S.settings.trashDays);
+    if (kept.length === t.length) return;
+    const gone = t.filter((x) => !kept.includes(x));
+    S.trash = kept; save();
+    for (const x of gone) audit('Removed deleted project', `${x.project.name} (kept ${S.settings.trashDays} days)`, x.project.id);
+  }
+  const trashKey = (x) => x.at + '|' + x.project.id;
+  const canPurge = (x) => !!me && (isAdmin() || lc(x.byEmail) === lc(me.email) || lc(x.project.createdBy || '') === lc(me.email));
+  function trashView() {
+    const days = S.settings.trashDays, now = Date.now();
+    const rows = (S.trash || []).map((x) => {
+      const n = Object.values(x.rows).reduce((a, l) => a + l.length, 0);
+      const left = Math.max(0, Math.ceil(days - (now - Date.parse(x.at)) / 86400000));
+      return `<tr><td data-l="Project">${esc(x.project.name)}${cs(esc(x.project.customer || ''))}</td><td data-l="Deleted">${esc(fmtAt(x.at))}${x.by ? cs('by ' + esc(x.by)) : ''}</td>`
+        + `<td class="n" data-l="Rows">${n}</td><td data-l="Removed for good in">${left <= 3 ? pill('p-bad', plural(left, 'day')) : plural(left, 'day')}</td>`
+        + `<td data-l=""><div class="up nw"><button data-trrest="${esc(trashKey(x))}">Restore</button>${canPurge(x) ? `<button class="x" data-trdel="${esc(trashKey(x))}">Delete now</button>` : ''}</div></td></tr>`;
+    }).join('');
+    return `<div class="head"><div><h1>Deleted projects</h1><p class="sub">Deleted projects stay here for ${plural(days, 'day')} and can be restored with everything they had. After that they are removed for good.</p></div></div>`
+      + `<section class="pnl"><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Deleted</th><th class="n">Rows</th><th>Removed for good in</th><th><span class="vh">Actions</span></th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">Nothing deleted.</td></tr>'}</tbody></table></div></section>`
+      + `<section class="pnl"><h2>How long to keep deleted projects</h2>${isAdmin()
+        ? `<div class="grid2"><div><label for="set-trashDays">Days</label><input id="set-trashDays" data-set="trashDays" type="number" min="1" max="3650" value="${esc(days)}"></div></div><p class="cs">Applies to everyone in this workspace.</p>`
+        : `<p class="cs">${plural(days, 'day')}. An admin can change this.</p>`}</section>`;
+  }
+  function restoreTrash(key) {
+    const x = (S.trash || []).find((t) => trashKey(t) === key);
+    if (!x) return;
+    const pr = Object.assign({}, x.project);
+    if (S.projects.some((q) => q.id === pr.id)) { say('A project with the same id is already here.'); return; }
+    S.projects.push(pr);
+    for (const [k, list] of Object.entries(x.rows)) if (C.COLLECTIONS.includes(k)) for (const r of list) if (!S[k].some((y) => y.id === r.id)) S[k].push(r);
+    S.trash = S.trash.filter((t) => t !== x);
+    S = C.normalizeState(S);
+    save(); audit('Restored project', pr.name, pr.id);
+    pendingToast = `“${pr.name}” restored.`;
+    location.hash = 'p-' + pr.id;
+  }
+
   /* ---------- sales to operations handover ---------- */
   const stdHandover = () => String(S.settings.handoverItems || '').split('\n').map((x) => x.trim()).filter(Boolean);
   function handoverPanel(p) {
@@ -3139,23 +3252,30 @@
     const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length;
     const missing = stdHandover().filter((x) => !H.some((h) => lc(h.item).trim() === lc(x).trim())).length;
     const pctDone = H.length ? Math.round((done / H.length) * 100) : 0;
-    const head = `<div class="ph"><h2>Sales to operations handover</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
+    const hst = handoverStatus(p.id);
+    const head = `<div class="ph"><h2>Sales to operations handover ${pill(hst === 'Complete' ? 'p-ok' : hst === 'In progress' ? 'p-amb' : 'p-mut', hst)}</h2><div class="up">${H.length ? exportMenu('handover', p.id) : ''}</div></div>`;
     if (!H.length) {
       return `<section class="pnl" id="s-handover">${head}<p class="cs" style="margin:0 0 10px">Track what sales hands over to delivery before kick-off. Start from the standard checklist (set in Settings) and adjust it for this project, or add your own items.</p>`
         + `<p class="up"><button class="pri" id="ho-std" data-pid="${esc(p.id)}">Start from the standard checklist (${stdHandover().length} items)</button><button data-add="handover" data-pid="${esc(p.id)}">+ Add item</button></p></section>`;
     }
     return `<section class="pnl" id="s-handover">${head}`
-      + `<div class="bars"><div class="br"><span>${done} of ${H.length} done${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
+      + `<div class="bars"><div class="br"><span>${done} of ${H.length} complete${late ? ' · ' + pill('p-bad', late + ' overdue') : ''}</span><div class="tr"><i style="width:${pctDone}%"></i></div><span class="v">${pctDone}%</span></div></div>`
       + colFilterBar('handover', p.id) + editTable('handover', p.id)
       + (missing ? `<p class="lowp"><button class="tl" id="ho-std" data-pid="${esc(p.id)}">Add the ${plural(missing, 'missing standard item')}</button></p>` : '')
       + '</section>';
+  }
+  /** The project's handover as a whole: Not started, In progress, or Complete when every item is complete. */
+  function handoverStatus(pid) {
+    const H = S.handover.filter((h) => h.pid === pid);
+    if (H.length && H.every((h) => h.status === 'Complete')) return 'Complete';
+    return H.some((h) => h.status !== 'Not started') ? 'In progress' : 'Not started';
   }
   function addStdHandover(pid) {
     const p = proj(pid), have = new Set(S.handover.filter((h) => h.pid === pid).map((h) => lc(h.item).trim()));
     let n = 0;
     stdHandover().forEach((item, k) => {
       if (have.has(lc(item).trim())) return;
-      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '' }); n++;
+      S.handover.push({ id: nextId(), pid, item, status: 'Not started', owner: k < 4 ? 'Sales' : (p || {}).dm || '', due: t(7), completed: '', notes: '', links: '' }); n++;
     });
     save(); audit('Added', `${plural(n, 'handover checklist item')}`, pid);
     pendingToast = `Added ${plural(n, 'checklist item')}. Set owners and due dates, then tick them off as sales hands over.`;
@@ -3201,7 +3321,7 @@
   function invoiceEmail(b) {
     if (invDraft[b.id]) return invDraft[b.id];
     const p = proj(b.pid) || {}, st = S.settings, v = invoiceVars(b);
-    return { to: p.invTo || st.invoiceTo || '', cc: p.invCc || st.invoiceCc || '', subject: C.fillTemplate(st.invoiceSubject, v), body: C.fillTemplate(st.invoiceBody, v) };
+    return { to: p.invTo || st.invoiceTo || '', cc: p.invCc || st.invoiceCc || '', subject: C.fillTemplate(String(p.invSubject || '').trim() || st.invoiceSubject, v), body: C.fillTemplate(String(p.invBody || '').trim() || st.invoiceBody, v) };
   }
   function invoiceModalHtml() {
     if (!invm) return '';
@@ -3812,6 +3932,17 @@
     if (el.id === 'dl-share' || el.id === 'dl-reason') { const f = delF[el.dataset.pid] || (delF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; startImport('milestones', f, Number(el.dataset.pid)); return; }
     if (el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
+    if (el.id === 'rr-own') {
+      const p = proj(el.dataset.pid); if (!p) return;
+      p.remRules = el.checked ? JSON.parse(JSON.stringify(S.settings.remRules)) : null;
+      save(); audit('Changed', `Reminder rules: ${el.checked ? 'own rules for this project' : 'workspace rules'}`, p.id); rerender(); return;
+    }
+    if (el.id === 'set-spSplit') { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSplit: el.checked })); save(); audit('Changed', `Settings: exports ${el.checked ? 'split into subfolders by type' : 'in one folder'}`); rerender(); return; }
+    if (el.dataset.spsub) {
+      const sub = Object.assign({}, S.settings.spSub, { [el.dataset.spsub]: el.value });
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSub: sub })); save(); audit('Changed', `Settings: ${EXPORT_NAMES[el.dataset.spsub]} export folder → ${S.settings.spSub[el.dataset.spsub] || EXPORT_NAMES[el.dataset.spsub]}`); rerender(); return;
+    }
+    if (el.dataset.rr) { remRuleChange(el); return; }
     if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
     if (el.dataset.cvo) {
       const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
@@ -4117,6 +4248,7 @@
       }
       list.splice(Number(d.rvpdel), 1); save(); audit('Deleted', `RVP ${x.name}`); rerender(); return;
     }
+    if (el.id === 'rr-reset' && isAdmin()) { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: C.normalizeRules(null) })); save(); audit('Changed', 'Reminder rules reset to the original schedule'); rerender(); return; }
     if (el.id === 'set-fyreset') {
       S.settings = C.normalizeSettings(Object.assign({}, S.settings, C.DEFAULT_FY));
       save(); audit('Changed', 'Settings: fiscal quarters reset to the default'); rerender(); return;
@@ -4247,12 +4379,25 @@
       if (gone) audit('Deleted', `${ADD_LABEL[d.del] || d.del} “${rowLabel(d.del, gone)}”`, gone.pid);
       rerender(); return;
     }
+    if (d.trrest) { restoreTrash(d.trrest); rerender(); return; }
+    if (d.trdel) {
+      const x = (S.trash || []).find((t) => trashKey(t) === d.trdel);
+      if (!x || !canPurge(x)) return;
+      if (!confirmed(el, 'Click again to remove it for good')) return;
+      S.trash = S.trash.filter((t) => t !== x); save(); audit('Removed deleted project', x.project.name, x.project.id); rerender(); return;
+    }
+    if (d.invtplclr) { const p = proj(d.invtplclr); if (p) { p.invSubject = ''; p.invBody = ''; save(); audit('Changed', 'Invoice email template: back to the default', p.id); rerender(); } return; }
+    if (d.invtplcopy) { const p = proj(d.invtplcopy); if (p) { p.invSubject = S.settings.invoiceSubject; p.invBody = S.settings.invoiceBody; save(); audit('Changed', 'Invoice email template: own copy for this project', p.id); rerender(); } return; }
     if (d.delp) {
       if (!canDeleteProject(proj(d.delp))) { say('Only the person who created this project, or an admin, can delete it.'); return; }
       if (!confirmed(el, 'Click again to delete this project and all its rows')) return;
-      const id = Number(d.delp);
-      audit('Deleted project', (proj(id) || {}).name || '', id);
+      const id = Number(d.delp), dp = proj(id);
+      audit('Deleted project', (dp || {}).name || '', id);
+      const rows = {};
+      for (const k of C.COLLECTIONS) if (k !== 'projects') rows[k] = S[k].filter((x) => x.pid === id);
+      S.trash = [{ at: new Date().toISOString(), by: byName(), byEmail: me ? me.email : '', project: dp, rows }].concat(S.trash || []);
       for (const k of C.COLLECTIONS) S[k] = S[k].filter((x) => (k === 'projects' ? x.id : x.pid) !== id);
+      pendingToast = `“${dp.name}” moved to Deleted projects. It can be restored for ${plural(S.settings.trashDays, 'day')}.`;
       delete srcErr[id];
       idb('readwrite', (st) => st.delete(handleKey(id))).catch(() => {});
       save(); location.hash = 'portfolio'; return;

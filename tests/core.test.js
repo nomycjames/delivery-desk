@@ -323,7 +323,7 @@ test('settings and projects get invoicing, handover and systems defaults', () =>
     [{ name: 'Lab 2', type: 'Lab' }, { name: 'Prod-East', type: 'Production' }, { name: 'Customer UAT', type: 'Staging' }, { name: 'X', type: 'Other' }]);
   assert.equal(s.activities.length, 1);
   assert.equal(s.activities[0].status, 'In progress');
-  assert.equal(s.handover[0].status, 'Done');
+  assert.equal(s.handover[0].status, 'Complete');
 });
 
 test('emailList and ownerList split several people', () => {
@@ -644,4 +644,25 @@ test('a project plan re-syncs by task ID, then name, and reports milestones no l
   assert.equal(m.updates[0].changes.name, 'Code complete (renamed)');
   assert.deepEqual(m.adds.map((x) => x.name), ['New gate']);
   assert.deepEqual(m.missing.map((x) => x.id), [3]);
+});
+
+test('reminder rules default to the original schedule and can be changed', () => {
+  const r = C.normalizeRules(null);
+  assert.deepEqual([2, 0, -3, -6, 1, -1].map((d) => C.ruleReminder(d, r.actions)), ['due', 'due', 'overdue', 'overdue', '', '']);
+  assert.deepEqual([7, 2, -3].map((d) => C.ruleReminder(d, r.billing)), ['due', 'due', 'overdue']);
+  const c = C.normalizeRules({ actions: { before: '5, 1', every: 0 }, billing: { on: false } });
+  assert.deepEqual(c.actions, { on: true, before: [5, 1], every: 0 });
+  assert.equal(C.ruleReminder(-3, c.actions), '');
+  assert.equal(C.ruleReminder(7, c.billing), '');
+  assert.deepEqual(c.milestones, { on: true, before: [7, 2], every: 3 });
+});
+
+test('deleted projects keep their ids reserved and expire after the retention days', () => {
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'A' }], trash: [{ at: '2026-12-01T00:00:00Z', by: 'N', project: { id: 40, name: 'Old' }, rows: { actions: [{ id: 41, pid: 40 }] } }] });
+  assert.equal(st.trash.length, 1);
+  assert.ok(st.next > 41);
+  assert.equal(C.keptTrash(st.trash, '2026-12-20T00:00:00Z', 30).length, 1);
+  assert.equal(C.keptTrash(st.trash, '2027-01-05T00:00:00Z', 30).length, 0);
+  const h = C.normalizeState({ projects: [{ id: 1, name: 'A' }], handover: [{ id: 2, pid: 1, status: 'Not applicable', links: 'https://x.sharepoint.com/a javascript:alert(1)' }] }).handover[0];
+  assert.equal(h.status, 'Complete'); assert.match(h.notes, /Not applicable/); assert.equal(h.links, 'https://x.sharepoint.com/a');
 });
