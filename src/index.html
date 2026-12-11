@@ -338,6 +338,26 @@ main:focus{outline:none}
 .hmodal{position:fixed;left:50%;top:10vh;transform:translateX(-50%);width:min(560px,94vw);max-height:82vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 20px 60px #0f172a4d;z-index:22;padding:16px 20px}
 .upb.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
 .upb.sec:hover{border-color:var(--pri);color:var(--pri)}
+.pmseg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.pmseg button{border:0;border-radius:0;padding:5px 11px;background:var(--panel);color:var(--mut)}
+.pmseg button+button{border-left:1px solid var(--line)}
+.pmseg button.on{background:var(--row-hover);color:var(--ink)}
+.wgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin:4px 0 10px}
+.wcard{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;cursor:pointer;color:var(--ink);font:inherit;min-height:150px}
+.wcard:hover{border-color:var(--pri);box-shadow:0 2px 10px rgba(15,23,42,.08)}
+.wcard .wh{display:flex;align-items:center;gap:8px;font-size:14.5px;margin-bottom:8px}
+.wcard .wgo{margin-left:auto;font-size:12px}
+.wcard p{margin:0 0 8px;font-size:13px}
+.wl{list-style:none;margin:0;padding:0;font-size:13px}
+.wl li{display:flex;justify-content:space-between;gap:10px;padding:3px 0;border-top:1px solid var(--line)}
+.wl li:first-child{border-top:0}
+.wl .n{color:var(--ink);text-align:right}
+.wcard .bars{margin-bottom:6px}
+.wfbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.wfbar h1{margin:0;font-size:19px;flex:1}
+.wfbar select{width:auto;min-width:180px}
+body.wfull .side{display:none!important}
+body.wfull main,body.wfull.navmin main{margin-left:0;max-width:none}
 .obk{margin:10px 0 4px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--panel)}
 .obk>summary{cursor:pointer;font-size:13px;color:var(--ink)}
 .obk-g{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 24px;margin-top:8px}

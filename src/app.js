@@ -1673,7 +1673,7 @@
       + `<div><h3>By priority</h3><ul class="mini">${pri.map(([v, n]) => cell('urgency', v, (v === 'High' ? pill('p-bad', v) : v === 'Medium' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
       + `<div><h3>By severity</h3><ul class="mini">${sev.map(([v, n]) => cell('severity', v, (v === 'Critical' ? pill('p-bad', v) : v === 'High' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
       + `<div><h3>By owner</h3><ul class="mini">${ownerCounts.map(([k, [name, n]]) => cell('owner', k, esc(name), n)).join('')}</ul></div>`
-      + `</div><p class="cs">Select a count to list those open items below; select it again to clear.</p></details>`;
+      + `</div><p class="cs">Select a count to list those open items in the action register; select it again to clear.</p></details>`;
   }
   let obkOpen = true;
 
@@ -1681,6 +1681,9 @@
     const st = stats(p.id);
     const tabsList = cust ? PTABS_CUST.filter(([k]) => k !== 'invoicing' || cvo().invoicing) : PTABS;
     const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
+    const useWidgets = projMode === 'widgets';
+    const wid = useWidgets && tabsList.some(([k]) => k === projWid[p.id]) ? projWid[p.id] : null;
+    document.body.classList.toggle('wfull', !!wid);
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
       : EMAIL_KEYS.has(k) ? `<div class="cpw"><input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">${cpyFrom('pf-' + k, l.toLowerCase())}</div>`
@@ -1692,12 +1695,13 @@
     const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
-        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint"><button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
+        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint">${modeSwitch(p.id)}<button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
-          + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
+          + `<div class="up">${modeSwitch(p.id)}<a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
           + undoBar(p) + attnBar(p) + invoiceBar(p) + figs(st, p.id))
-      + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
+      + (useWidgets ? '' : `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`);
+    const bodyFor = (tab) => {
     let body = '';
     if (tab === 'overview') {
       const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
@@ -1705,7 +1709,9 @@
       const li = (e, r, right) => `<li><button class="rowbtn" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
       const o = cust ? cvo() : { runway: true, invoicing: true, risks: true, callout: false };
       const callout = cust && o.risks && o.callout ? S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed') : [];
+      const allA = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
       body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
+        + (allA.some(C.isOpenAction) ? `<section class="pnl" id="s-openitems">${openBreakdown(p, allA)}</section>` : '')
         + (callout.length ? `<section class="pnl callout" id="s-callout"><h2>Risks we're calling out</h2><ul class="mini">${callout.map((k) => li('risks', k, `<span class="cs-i">${esc(k.mitigation || k.owner || '')}</span> <span class="cs-i">Impact</span> ${lvl(k.impact)}`)).join('')}</ul></section>` : '')
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
         + (o.risks && !callout.length ? `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section>` : '') + '</div>'
@@ -1758,7 +1764,62 @@
         + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
         + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
-    return head + `<div role="tabpanel">${body}</div>`;
+    return body;
+    };
+    if (useWidgets && wid) {
+      // One widget opened full screen: the sidebar and project header step aside; Esc or the back button returns.
+      const label = (tabsList.find(([k]) => k === wid) || [])[1];
+      const others = tabsList.map(([k, l]) => `<option value="${k}"${k === wid ? ' selected' : ''}>${esc(l)}</option>`).join('');
+      return `<div class="wfbar"><button class="pri" data-wback="${esc(p.id)}" title="Back to all widgets (Esc)">← All widgets</button><h1>${esc(p.name)} <span class="cs-i">· ${esc(label)}</span></h1>`
+        + `<label class="vh" for="wf-sw">Show another section</label><select id="wf-sw" data-pid="${esc(p.id)}">${others}</select></div>`
+        + undoBar(p) + `<div role="region" aria-label="${esc(label)}">${bodyFor(wid)}</div>`;
+    }
+    return head + (useWidgets ? widgetGrid(p, st, tabsList, badge) : `<div role="tabpanel">${bodyFor(tab)}</div>`);
+  }
+
+  /* ---------- project page as widgets ---------- */
+
+  let projMode = 'tabs';
+  try { projMode = localStorage.getItem('dd-pmode') === 'widgets' ? 'widgets' : 'tabs'; } catch (e) { /* storage blocked */ }
+  const projWid = {}; // project id -> widget open full screen (this browser only)
+  /** Leave a full-screen widget and return focus to its card. */
+  function closeWidget(pid) {
+    const k = projWid[pid]; delete projWid[pid]; drawer = null; render();
+    const c = document.querySelector(`[data-wopen="${k}"]`); if (c) { c.scrollIntoView({ block: 'center' }); c.focus({ preventScroll: true }); }
+  }
+  const setProjMode = (m) => { projMode = m; try { localStorage.setItem('dd-pmode', m); } catch (e) { /* storage blocked */ } };
+  const modeSwitch = (pid) => `<div class="pmseg" role="group" aria-label="Project page layout"><button data-pmode="tabs" data-pid="${esc(pid)}" aria-pressed="${projMode !== 'widgets'}" class="${projMode !== 'widgets' ? 'on' : ''}">Tabs</button><button data-pmode="widgets" data-pid="${esc(pid)}" aria-pressed="${projMode === 'widgets'}" class="${projMode === 'widgets' ? 'on' : ''}">Widgets</button></div>`;
+
+  /** A quick summary card for each project section; selecting one opens that section full screen. */
+  function widgetGrid(p, st, tabsList, badge) {
+    const mine = (coll) => S[coll].filter((x) => x.pid === p.id && visible(coll, x));
+    const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
+    const nextOf = (rows, open) => rows.filter((r) => open(r) && C.isDate(r.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+    const M = mine('milestones'), A = mine('actions'), K = mine('risks'), D = mine('delays'), V = mine('activities'), U = mine('upgrades'), H = S.handover.filter((h) => h.pid === p.id), Cs = mine('contacts');
+    const nm = nextOf(M, C.isOpenMilestone);
+    const openA = A.filter(C.isOpenAction), lateA = A.filter(actLate);
+    const hiK = K.filter((k) => k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High'));
+    const cnt = (xs, key, v) => xs.filter((a) => a[key] === v).length;
+    const body = {
+      overview: () => {
+        const last = (p.healthLog || [])[p.healthLog ? p.healthLog.length - 1 : 0];
+        return (cust ? '' : `<p>${pill(healthClass(p.health), p.health || 'Green')} ${last ? esc(String(last.note || '').length > 90 ? String(last.note).slice(0, 90) + '…' : String(last.note || '')) : '<span class="cs-i">No health updates yet.</span>'}</p>`)
+          + `<ul class="wl">${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${line('Open action items', openA.length)}${line('Overdue action items', lateA.length ? pill('p-bad', lateA.length) : 0)}${cust && !cvo().risks ? '' : line('Open high risks', hiK.length)}</ul>`;
+      },
+      financials: () => {
+        const v = bvrFor(p.id);
+        return `<ul class="wl">${line('Billing slipped', st.slipN ? esc(moneyShort(st.slipAmt)) + ' · ' + plural(st.slipN, 'milestone') : 'On plan')}${line('Billing overdue', st.ovN ? pill('p-bad', moneyShort(st.ovAmt)) : '–')}${line('Due in 30 days', esc(moneyShort(st.next30)))}${line('Revenue gap', st.gap ? esc(moneyShort(st.gap)) : 'None')}${line('Billed vs recognized', v.variance == null ? '–' : `${pct(v.billPct)} vs ${pct(v.revPct)}`)}</ul>`;
+      },
+      delivery: () => `<ul class="wl">${line('Milestones late', M.filter((m) => msSlip(m) > 0 || msLate(m)).length ? pill('p-bad', `${M.filter((m) => msSlip(m) > 0 || msLate(m)).length} of ${M.filter(C.isOpenMilestone).length}`) : `0 of ${M.filter(C.isOpenMilestone).length}`)}${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${cust && !cvo().delays ? '' : line('Delays logged', D.length ? `${plural(D.length, 'entry', 'entries')} · ${D.reduce((s, d) => s + C.delayDays(d), 0)}d` : 'None')}</ul>`,
+      invoicing: () => { const B = mine('billing'), nb = nextOf(B, C.isOpenBilling); return `<ul class="wl">${line('Billing milestones', B.length)}${line('Next', nb ? esc(nb.name) + ' · ' + fd(nb.forecast) : '–')}</ul>`; },
+      actions: () => `<ul class="wl">${line('Open action items', openA.length)}${line('Overdue', lateA.length ? pill('p-bad', lateA.length) : 0)}${line('High priority open', cnt(openA, 'urgency', 'High'))}${line('Critical severity open', cnt(openA, 'severity', 'Critical') ? pill('p-bad', cnt(openA, 'severity', 'Critical')) : 0)}${cust && !cvo().risks ? '' : line('Open risks', `${K.filter((k) => k.status !== 'Closed').length}${hiK.length ? ' · ' + hiK.length + ' high' : ''}`)}</ul>`,
+      ops: () => `<ul class="wl">${line('Activities open', V.filter((a) => a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold').length)}${line('Past their end date', V.filter(actLateOps).length ? pill('p-bad', V.filter(actLateOps).length) : 0)}${cust ? '' : line('Version changes', U.length)}${line('Environments', (p.systems || []).length)}</ul>`,
+      handover: () => { const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length, pc = H.length ? Math.round(done / H.length * 100) : 0;
+        return H.length ? `<div class="bars"><div class="br"><span>${done} of ${H.length} complete</span><div class="tr"><i style="width:${pc}%"></i></div><span class="v">${pc}%</span></div></div><ul class="wl">${line('Overdue items', late ? pill('p-bad', late) : 0)}${line('Status', esc(handoverStatus(p.id)))}</ul>` : '<p class="cs-i">No handover checklist yet.</p>'; },
+      people: () => `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–')) + line('Project manager', esc(p.pm || '–')) + line('Delivery manager', esc(p.dm || '–'))}${line('Customer stakeholders', Cs.length)}</ul>`,
+    };
+    const cards = tabsList.map(([k, l]) => `<button class="wcard" data-wopen="${k}" data-pid="${esc(p.id)}"><span class="wh"><span>${esc(l)}</span>${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span>${(body[k] || (() => ''))()}</button>`).join('');
+    return `<div class="wgrid" role="list" aria-label="Project sections">${cards}</div><p class="cs">Select a widget to open that section full screen. Press Esc or ← All widgets to come back.</p>`;
   }
 
   function delaysView() {
@@ -2243,6 +2304,7 @@
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}"><b class="pj-ini" aria-hidden="true">${esc(projIni(x.name))}</b>${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     document.body.classList.toggle('custmode', !!cust);
+    document.body.classList.remove('wfull'); // a project widget opened full screen sets it again
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
     else if (h === 'customer') app.innerHTML = customerPicker();
     else if (h === 'deleted') app.innerHTML = trashView();
@@ -4050,6 +4112,8 @@
       if (invm) { e.preventDefault(); closeInvoice(); return; }
       if (crm) { e.preventDefault(); closeCrm(); return; }
       if (drawer) { e.preventDefault(); closeDrawer(); return; }
+      const wb = document.querySelector('[data-wback]');
+      if (wb && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); closeWidget(wb.dataset.wback); return; }
       if (document.body.classList.contains('menu-open')) {
         e.preventDefault(); document.body.classList.remove('menu-open'); syncMenuAria();
         const b = document.getElementById('menu'); if (b) b.focus();
@@ -4099,6 +4163,7 @@
       for (const r of S[coll].filter((x) => x.pid === pid && shownRow(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
       queueRender(); return;
     }
+    if (el.id === 'wf-sw') { projWid[el.dataset.pid] = el.value; projTab[el.dataset.pid] = el.value; drawer = null; render(); window.scrollTo(0, 0); const f = document.getElementById('wf-sw'); if (f) f.focus(); return; }
     if (el.id === 'ai-org' || el.id === 'ai-group' || el.id === 'ai-owner') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-q' || el.id === 'hm-note' || /^inv-/.test(el.id)) return;
@@ -4351,6 +4416,9 @@
     if (d.look) { setLook(d.look); rerender(); return; }
     if (d.theme) { setTheme(d.theme); rerender(); return; }
     if (d.edit) { openDrawer(d.edit, Number(d.id)); return; }
+    if (d.pmode) { setProjMode(d.pmode); delete projWid[d.pid]; drawer = null; rerender(); const b = document.querySelector(`[data-pmode="${d.pmode}"]`); if (b) b.focus(); return; }
+    if (d.wopen) { projWid[d.pid] = d.wopen; projTab[d.pid] = d.wopen; drawer = null; render(); window.scrollTo(0, 0); const b = document.querySelector('[data-wback]'); if (b) b.focus(); return; }
+    if (d.wback) { closeWidget(d.wback); return; }
     if (d.ptab) {
       projTab[d.pid] = d.ptab; drawer = null; rerender();
       const sec = d.goSys && document.getElementById('s-systems');
@@ -4518,6 +4586,7 @@
     if (d.aik) {
       const f = actF[d.pid] || (actF[d.pid] = { org: '', group: '' }), k = d.aik, v = d.aiv || '';
       if (f[k] === v && f.open) { f[k] = ''; f.open = !!(f.owner || f.severity || f.urgency); } else { f[k] = v; f.open = true; }
+      projTab[d.pid] = 'actions'; if (projMode === 'widgets') projWid[d.pid] = 'actions'; // counts on Overview open the register
       rerender(); const s2 = document.getElementById('s-actions'); if (s2) s2.scrollIntoView({ block: 'start' }); return;
     }
     if (d.sysadd) {
