@@ -2462,6 +2462,7 @@
     else if (h === 'prog') app.innerHTML = programView(g);
     else if (p) app.innerHTML = project(p);
     else app.innerHTML = portfolio();
+    if (!cust) app.insertAdjacentHTML('afterbegin', mergeBar());
     app.insertAdjacentHTML('beforeend', drawerHtml());
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     app.insertAdjacentHTML('beforeend', invoiceModalHtml());
@@ -3937,6 +3938,9 @@
   let WS = null;            // directory handle of the open workspace
   let wsName = '';
   let wsRev = 0;            // revision of the data file we last loaded or wrote
+  let wsBase = '';          // the data file as we last loaded or wrote it: the common ancestor for merging
+  let mergeNote = null;     // { clashes, at }: fields that both this person and another manager changed
+  let copyNote = [];        // OneDrive conflict copies of the data file waiting for a decision
   let wsSaved = '';
   let dirty = false;        // local edits not yet written
   let editSeq = 0;          // bumped on every edit, so a save only clears `dirty` for the edits it wrote
@@ -4003,7 +4007,9 @@
 
   /**
    * Write local changes. The file carries a revision number: if someone else saved since we last read it,
-   * their version wins, it is loaded, and this person is asked to redo their last edit.
+   * both sets of changes are merged field by field against the version this tab last read. Where both people
+   * changed the same field, this person's value (the latest change) is kept and the clash is listed in a bar
+   * so they can switch to the other value.
    */
   async function writeWS() {
     if (!WS || !dirty) return;
@@ -4014,10 +4020,16 @@
         if (e.name !== 'NotFoundError') throw e; // unreadable (for example mid-sync): keep edits and retry
       }
       if (current && current.rev !== wsRev) {
-        S = current; wsRev = current.rev; dirty = false;
-        pendingToast = 'Another manager saved changes first. Their version is loaded, so please redo your last edit.';
-        hdr(); queueRender();
-        return;
+        let base = null;
+        try { base = wsBase ? JSON.parse(wsBase) : null; } catch (e) { base = null; }
+        const { state, clashes } = C.mergeStates(base || current, S, current);
+        S = state; wsRev = current.rev;
+        const shown = clashes.filter((c) => c.path[0] !== 'users' || c.deleted); // sign-in details are not shown
+        if (shown.length) mergeNote = { clashes: shown.slice(0, 50), more: Math.max(0, shown.length - 50), at: clock() };
+        diag('merge', `Merged with a save by another manager; ${clashes.length} field clashes`);
+        audit('Merged', `Saved together with changes from another manager${clashes.length ? ` (${plural(clashes.length, 'field')} changed by both; mine kept)` : ''}`);
+        pendingToast = shown.length ? '' : 'Merged your edits with changes another manager saved.';
+        queueRender();
       }
       S.wsId = S.wsId || (current && current.wsId) || newWsId();
       S.rev = wsRev + 1;
@@ -4032,7 +4044,7 @@
         await w.abort().catch(() => {});
         throw e;
       }
-      wsRev = S.rev; wsSaved = clock();
+      wsRev = S.rev; wsSaved = clock(); wsBase = text;
       // An edit made while the file was being written is still unsaved: keep it dirty so the next write picks it up.
       if (editSeq === seq) dirty = false;
       else if (!writeTimer) writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, SAVE_DEBOUNCE_MS);
@@ -4042,6 +4054,101 @@
       clearTimeout(writeTimer);
       writeTimer = setTimeout(() => { writeTimer = null; locked(writeWS); }, 5000);
     }
+  }
+
+  /* ---------- merging with other managers' saves ---------- */
+
+  const fieldName = (coll, k) => {
+    const f = (SCHEMA[coll] || []).find((x) => x.k === k);
+    return f ? f.l : String(k).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+  };
+  const shortVal = (v) => {
+    if (v == null || v === '') return '(empty)';
+    if (typeof v === 'object') return Array.isArray(v) ? plural(v.length, 'entry', 'entries') : '(several fields)';
+    const t = String(v);
+    return t.length > 60 ? t.slice(0, 57) + '…' : t;
+  };
+  /** Where a clash is, in words: the item and the field. */
+  function clashWhere(c) {
+    const coll = c.path[0];
+    if (coll === 'settings') return { item: 'Settings', field: c.path.slice(1).filter((x) => typeof x === 'string').map((x) => fieldName('', x)).join(' › ') || 'Settings' };
+    const row = c.path.length > 1 ? C.atPath(S, c.path.slice(0, 2)) || c.mine || c.theirs : null;
+    const pr = row && coll !== 'projects' && row.pid != null ? proj(row.pid) : null;
+    const label = row ? rowLabel(coll, row) : coll;
+    const item = (coll === 'projects' ? 'Project ' : (ADD_LABEL[coll] || coll) + ' ') + '“' + label + '”' + (pr ? ' in ' + pr.name : '');
+    const rest = c.path.slice(2).filter((x) => typeof x === 'string');
+    return { item, field: rest.length ? rest.map((x, i) => fieldName(i ? '' : coll, x)).join(' › ') : '' };
+  }
+  function mergeBar() {
+    let h = '';
+    if (mergeNote && mergeNote.clashes.length) {
+      const rows = mergeNote.clashes.map((c, i) => {
+        const w = clashWhere(c);
+        if (c.deleted) {
+          const what = c.deleted === 'mine' ? 'You deleted it; another manager changed it. It is kept.' : 'Another manager deleted it; you changed it. It is kept.';
+          return `<li><span>${esc(w.item)}</span> <span class="cs-i">${esc(what)}</span> <button class="rowbtn" data-clash="${i}" data-how="del">Delete it</button></li>`;
+        }
+        return `<li><span>${esc(w.item)}${w.field ? ' · ' + esc(w.field) : ''}</span> <span class="cs-i">yours: ${esc(shortVal(c.mine))} · theirs: ${esc(shortVal(c.theirs))}</span> <button class="rowbtn" data-clash="${i}" data-how="theirs">Use their value</button></li>`;
+      }).join('');
+      h += `<section class="attn noprint" id="mergebar" aria-labelledby="mg-h"><div class="attn-t"><div><h2 id="mg-h">Merged with changes another manager saved at the same time</h2>`
+        + `<p class="cs-i">${plural(mergeNote.clashes.length + mergeNote.more, 'field')} changed by both of you (${esc(mergeNote.at)}). Your change was kept${mergeNote.more ? `; the first ${mergeNote.clashes.length} are listed` : ''}. Everything else from both of you is saved.</p></div>`
+        + `<div class="up"><button class="x" data-clashok>Keep mine for all</button></div></div><ul class="attn-l">${rows}</ul></section>`;
+    }
+    for (const c of copyNote) {
+      h += `<section class="attn noprint" aria-label="Conflict copy"><div class="attn-t"><div><h2>OneDrive kept a conflict copy: ${esc(c.name)}</h2>`
+        + `<p class="cs-i">This happens when two laptops saved before syncing (saved ${esc(new Date(c.mod).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }))}). Merging adds the items and comments it has that the main file lacks; values already in the main file are not changed. The copy itself is left in the folder.</p></div>`
+        + `<div class="up"><button class="pri" data-copymerge="${esc(c.key)}">Merge it in</button><button class="x" data-copyskip="${esc(c.key)}">Ignore</button></div></div></section>`;
+    }
+    return h;
+  }
+  async function useClash(i, how) {
+    const c = mergeNote && mergeNote.clashes[i];
+    if (!c) return;
+    const w = clashWhere(c);
+    if (how === 'del') C.atPath(S, c.path, null);
+    else C.atPath(S, c.path, c.theirs);
+    S = C.normalizeState(S);
+    mergeNote.clashes.splice(i, 1);
+    if (!mergeNote.clashes.length) mergeNote = null;
+    audit('Changed', how === 'del' ? `Deleted ${w.item} after a merge` : `Used the other manager's value for ${w.item}${w.field ? ' · ' + w.field : ''}`);
+    pendingToast = how === 'del' ? 'Deleted.' : 'Their value is used.';
+    save();
+  }
+
+  // OneDrive names a conflict copy after the laptop, e.g. "delivery-desk-data-LAPTOP-12.json".
+  const COPY_RE = /^delivery-desk-data[-\s(].+\.json$/i;
+  const copySkipped = () => { try { return JSON.parse(localStorage.getItem('dd-copyskip') || '[]'); } catch (e) { return []; } };
+  async function findCopies() {
+    if (!WS || !WS.entries) return;
+    const found = [];
+    try {
+      for await (const [name, h] of WS.entries()) {
+        if (h.kind !== 'file' || !COPY_RE.test(name) || name === DATA_FILE) continue;
+        const f = await h.getFile();
+        const key = name + '|' + f.lastModified;
+        if (!copySkipped().includes(key)) found.push({ name, mod: f.lastModified, key, h });
+      }
+    } catch (e) { return; }
+    const was = copyNote.map((c) => c.key).join(), now = found.map((c) => c.key).join();
+    copyNote = found;
+    if (was !== now) queueRender();
+  }
+  function skipCopy(key) {
+    const k = copySkipped().filter((x) => x !== key).concat(key).slice(-50);
+    try { localStorage.setItem('dd-copyskip', JSON.stringify(k)); } catch (e) { /* private mode */ }
+    copyNote = copyNote.filter((c) => c.key !== key);
+  }
+  async function mergeCopyIn(key) {
+    const c = copyNote.find((x) => x.key === key);
+    if (!c) return;
+    let copy;
+    try { copy = C.normalizeState(JSON.parse(await (await c.h.getFile()).text())); } catch (e) { say('Could not read ' + c.name + ': ' + e.message); return; }
+    const r = C.mergeCopy(S, copy);
+    S = r.state;
+    skipCopy(key);
+    audit('Changed', `Merged conflict copy ${c.name}: ${r.added} items added, ${r.joined} comments or history entries added`);
+    pendingToast = r.added || r.joined ? `Merged ${c.name}: ${plural(r.added, 'item')} and ${plural(r.joined, 'comment or history entry', 'comments or history entries')} added.` : `${c.name} had nothing the main file lacks.`;
+    save();
   }
 
   async function openWS(dir) {
@@ -4060,7 +4167,7 @@
       }
       resetUiState();
       WS = dir; wsName = dir.name; pendingWS = null; auditQ = [];
-      S = state; wsRev = state.rev; dirty = !state.rev; wsSaved = '';
+      S = state; wsRev = state.rev; dirty = !state.rev; wsSaved = ''; wsBase = JSON.stringify(state); mergeNote = null; copyNote = [];
       for (const k of Object.keys(srcErr)) delete srcErr[k];
       await kvSet('ws', dir);
       if (dirty) await writeWS();
@@ -4295,13 +4402,14 @@
         try {
           const state = await readDataFile(WS);
           if (state.rev !== wsRev) {
-            S = state; wsRev = state.rev;
+            S = state; wsRev = state.rev; wsBase = JSON.stringify(state);
             pendingToast = 'Loaded changes saved by another manager.';
             queueRender();
           }
         } catch (e) { /* file mid-sync or missing: try again next round */ }
       }
       await syncSources();
+      await findCopies();
     });
   }, POLL_MS);
 
@@ -4704,6 +4812,10 @@
     if (d.go && el.tagName === 'BUTTON') { location.hash = d.go; return; }
     if (d.chart) { chartMode = d.chart; try { localStorage.setItem('dd-chart', d.chart); } catch (e2) { /* storage blocked */ } rerender(); return; }
     if (d.lmode) { const [pg, m] = d.lmode.split(':'); listMode[pg] = m; try { localStorage.setItem('dd-lmode', JSON.stringify(listMode)); } catch (e2) { /* storage blocked */ } rerender(); return; }
+    if (d.clash != null) { useClash(Number(d.clash), d.how); rerender(); return; }
+    if (d.clashok != null) { mergeNote = null; rerender(); return; }
+    if (d.copymerge) { mergeCopyIn(d.copymerge).then(rerender); return; }
+    if (d.copyskip) { skipCopy(d.copyskip); rerender(); return; }
     if (d.newprog) {
       const list = programs().slice(); let id = 1; while (list.some((g) => g.id === id)) id++;
       list.push({ id, name: 'New program', owner: me ? me.name : '', notes: '', pids: [], health: 'Green', healthLog: [] });

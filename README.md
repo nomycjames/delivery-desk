@@ -13,7 +13,17 @@ Firefox and Safari can't open local folders, so they run in sample mode only.
 
 ### When two people save at once
 
-The data file carries a revision number. If someone else saved after you last loaded it, **the first save wins**. Your copy reloads with their changes, and you're asked to redo your last edit. Edits are written 0.4 seconds after you make them, and the browser warns you if you try to close the tab before that write finishes.
+The data file carries a revision number. If someone else saved after you last loaded it, the tool **merges both sets of changes field by field** before writing, using the version you last loaded to see who changed what:
+
+- Different fields, different rows or new rows from both people: everything is kept.
+- Comments, health updates and history entries from both people are all kept, in time order.
+- The same field changed by both people: your change (the latest) is kept, and a bar at the top lists each one with your value and theirs. **Use their value** switches that field; **Keep mine for all** closes the bar.
+- A row one person deleted while the other changed it is kept, and the bar offers **Delete it**.
+- Two new rows that got the same number are renumbered, so neither is lost.
+
+**OneDrive conflict copies:** if two laptops saved before OneDrive synced, OneDrive keeps a second file such as `delivery-desk-data-LAPTOP-12.json`. The tool notices it within 20 seconds and offers **Merge it in** (adds the items, comments and history entries the main file lacks; values in the main file are not changed) or **Ignore**. The copy is left in the folder; delete it in File Explorer once merged.
+
+Edits are written 0.4 seconds after you make them, and the browser warns you if you try to close the tab before that write finishes.
 
 ## Billing and revenue from Excel
 
@@ -268,7 +278,7 @@ The offline file uses SheetJS 0.20.3, which is pinned in `src/vendor/SHA256SUMS`
 
 - Reminder emails are previewed in the app but sent by a Power Automate flow that reads `delivery-desk-data.json`. Its action filter must use the statuses New and Work in progress.
 - Exports reach SharePoint through OneDrive sync, not a direct upload.
-- Edits are not merged: when two people save at the same moment, the second person redoes their edit.
+- When two people change the same field at the same moment, the latest change is kept and the other person's value is offered in a bar; it is not a live co-editing session.
 - Copilot is not used. Copilot in Excel can help tidy a sheet, but it cannot be called from this page, and the column mapping and plan import already read the files locally without sending them anywhere.
 
 SheetJS Community Edition is used under the Apache 2.0 licence.

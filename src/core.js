@@ -1522,6 +1522,147 @@
   /** Deleted projects still inside the retention period (days) at `nowIso`. */
   const keptTrash = (trash, nowIso, days) => (trash || []).filter((t) => (Date.parse(nowIso) - Date.parse(t.at)) / 86400000 < days);
 
+/* ---------- merging two people's saves ----------
+   * Three-way merge of the shared data file: base is the version this browser last read or wrote, mine is this
+   * browser's copy, theirs is the file as someone else saved it since. A field changed on one side only takes that
+   * side; a field both changed differently keeps mine (the newer save) and is reported as a clash, with their value,
+   * so the person can switch to it. Rows are matched by id (accounts by email); new rows from both sides are kept,
+   * renumbered when both picked the same id. Comments and history entries from both sides are kept.
+   */
+  const jeq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  function mergeValue(base, mine, theirs, path, clashes) {
+    if (jeq(mine, theirs)) return mine;
+    if (jeq(mine, base)) return theirs;
+    if (jeq(theirs, base)) return mine;
+    if (isObj(mine) && isObj(theirs)) {
+      const b = isObj(base) ? base : {}, out = {};
+      for (const k of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+        if (UNSAFE_KEYS.has(k)) continue;
+        const inM = hasOwn(mine, k), inT = hasOwn(theirs, k), inB = hasOwn(b, k);
+        if (inM && inT) out[k] = mergeValue(b[k], mine[k], theirs[k], path.concat(k), clashes);
+        else if (inM) { if (!inB || !jeq(b[k], mine[k])) out[k] = mine[k]; } // they removed a key I did not change: drop it
+        else if (!inB || !jeq(b[k], theirs[k])) out[k] = theirs[k];
+      }
+      return out;
+    }
+    if (Array.isArray(mine) && Array.isArray(theirs)) {
+      const all = mine.concat(theirs, Array.isArray(base) ? base : []);
+      const objs = all.length && all.every(isObj);
+      if (objs && all.every((x) => x.id != null)) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => String(x.id));
+      if (objs && all.every((x) => typeof x.email === 'string')) return mergeRows(Array.isArray(base) ? base : [], mine, theirs, path, clashes, (x) => x.email.toLowerCase());
+      if (objs && all.every((x) => x.at != null)) {
+        // Logs (history, comments, health updates): everything from both sides, in time order, without repeats.
+        const seen = new Set(), out = [];
+        const gone = new Set((Array.isArray(base) ? base : []).map((x) => JSON.stringify(x)).filter((k) => !mine.some((x) => JSON.stringify(x) === k) || !theirs.some((x) => JSON.stringify(x) === k)));
+        for (const x of theirs.concat(mine)) { const k = JSON.stringify(x); if (!seen.has(k) && !gone.has(k)) { seen.add(k); out.push(x); } }
+        return out.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+      }
+      if (all.every((x) => typeof x !== 'object')) {
+        // Plain lists (groups, project ids): keep additions from both sides, drop what either side removed.
+        const b = new Set(Array.isArray(base) ? base : []), out = [];
+        for (const x of mine.concat(theirs)) if (!out.includes(x) && !(b.has(x) && (!mine.includes(x) || !theirs.includes(x)))) out.push(x);
+        return out;
+      }
+    }
+    clashes.push({ path, mine, theirs });
+    return mine;
+  }
+  function mergeRows(base, mine, theirs, path, clashes, key) {
+    const B = new Map(base.map((x) => [key(x), x])), M = new Map(mine.map((x) => [key(x), x])), T = new Map(theirs.map((x) => [key(x), x]));
+    const out = [];
+    const order = [...theirs.map(key), ...mine.map(key).filter((k) => !T.has(k))];
+    for (const k of order) {
+      const b = B.get(k), m = M.get(k), t = T.get(k);
+      if (m && t) out.push(mergeValue(b, m, t, path.concat({ key: k }), clashes));
+      else if (t) { if (!b) out.push(t); else if (!jeq(b, t)) { out.push(t); clashes.push({ path: path.concat({ key: k }), mine: null, theirs: t, deleted: 'mine' }); } } // I deleted it; they changed it: keep theirs
+      else if (m) { if (!b) out.push(m); else if (!jeq(b, m)) { out.push(m); clashes.push({ path: path.concat({ key: k }), mine: m, theirs: null, deleted: 'theirs' }); } }
+    }
+    return out;
+  }
+  const MERGE_LISTS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
+  function mergeStates(base, mine, theirs) {
+    base = base || blankState(); mine = JSON.parse(JSON.stringify(mine)); theirs = theirs || blankState();
+    const clashes = [];
+    // New rows on both sides with the same id: renumber mine (and, for new projects, the rows that point to them).
+    let next = Math.max(Number(mine.next) || 1, Number(theirs.next) || 1);
+    for (const k of MERGE_LISTS) for (const r of [...(mine[k] || []), ...(theirs[k] || [])]) if (Number(r.id) >= next) next = Number(r.id) + 1;
+    const remapP = new Map();
+    for (const k of MERGE_LISTS) {
+      const inB = new Set((base[k] || []).map((r) => r.id)), inT = new Map((theirs[k] || []).map((r) => [r.id, r]));
+      for (const r of mine[k] || []) {
+        if (inB.has(r.id) || !inT.has(r.id) || jeq(inT.get(r.id), r)) continue;
+        const nid = next++;
+        if (k === 'projects') remapP.set(r.id, nid);
+        r.id = nid;
+      }
+    }
+    if (remapP.size) for (const k of MERGE_LISTS) for (const r of mine[k] || []) if (k !== 'projects' && remapP.has(r.pid) && !(base[k] || []).some((x) => x.id === r.id)) r.pid = remapP.get(r.pid);
+    const out = {};
+    for (const k of MERGE_LISTS) out[k] = mergeRows(base[k] || [], mine[k] || [], theirs[k] || [], [k], clashes, (x) => String(x.id));
+    out.users = mergeRows(base.users || [], mine.users || [], theirs.users || [], ['users'], clashes, (x) => String(x.email || '').toLowerCase());
+    out.trash = mergeRows(base.trash || [], mine.trash || [], theirs.trash || [], ['trash'], clashes, (x) => String((x.project && x.project.id) || x.id || JSON.stringify(x).slice(0, 80)));
+    out.settings = mergeValue(base.settings || {}, mine.settings || {}, theirs.settings || {}, ['settings'], clashes);
+    out.wsId = theirs.wsId || mine.wsId;
+    out.rev = Number(theirs.rev) || 0;
+    out.next = next;
+    return { state: normalizeState(out), clashes };
+  }
+/**
+   * Bring in a conflicting copy (for example the one OneDrive keeps when two laptops saved at once). Its values are
+   * older than the current file, so only what the current file lacks is taken: rows it does not have (for projects
+   * that still exist) and comments or history entries missing from rows it does have.
+   */
+  function mergeCopy(current, copy) {
+    const out = JSON.parse(JSON.stringify(current));
+    let added = 0, joined = 0;
+    const trashIds = new Set((out.trash || []).map((t) => t.project && t.project.id));
+    const pids = new Set(out.projects.map((p) => p.id));
+    const allIds = new Set(MERGE_LISTS.flatMap((k) => out[k].map((r) => r.id)));
+    const logs = (a, b) => {
+      let n = 0;
+      for (const k of Object.keys(b)) {
+        if (!Array.isArray(b[k]) || !b[k].length || !b[k].every((x) => isObj(x) && x.at != null)) continue;
+        const have = new Set((Array.isArray(a[k]) ? a[k] : []).map((x) => JSON.stringify(x)));
+        const extra = b[k].filter((x) => !have.has(JSON.stringify(x)));
+        if (extra.length) { a[k] = (Array.isArray(a[k]) ? a[k] : []).concat(extra).sort((x, y) => String(x.at).localeCompare(String(y.at))); n += extra.length; }
+      }
+      return n;
+    };
+    for (const k of MERGE_LISTS) {
+      const by = new Map(out[k].map((r) => [r.id, r]));
+      for (const r of (copy && copy[k]) || []) {
+        const mine = by.get(r.id);
+        if (mine) { joined += logs(mine, r); continue; }
+        if (k === 'projects' ? trashIds.has(r.id) : !pids.has(r.pid)) continue;
+        if (allIds.has(r.id)) continue; // the id now belongs to something else
+        out[k].push(r); allIds.add(r.id); added++;
+        if (k === 'projects') pids.add(r.id);
+      }
+    }
+    out.next = Math.max(Number(out.next) || 1, Number(copy && copy.next) || 1);
+    return { state: normalizeState(out), added, joined };
+  }
+  /** Read or replace the value at a merge clash path (keys and {key: id} row steps). */
+  function atPath(state, path, value) {
+    let cur = state;
+    for (let i = 0; i < path.length; i++) {
+      const step = path[i], last = i === path.length - 1;
+      if (isObj(step)) {
+        if (!Array.isArray(cur)) return undefined;
+        const idx = cur.findIndex((x) => String(x.id != null ? x.id : String(x.email || '').toLowerCase()) === step.key);
+        if (idx < 0) return undefined;
+        if (last && arguments.length > 2) { if (value == null) cur.splice(idx, 1); else cur[idx] = value; return value; }
+        cur = cur[idx];
+      } else {
+        if (!cur || typeof cur !== 'object' || UNSAFE_KEYS.has(step)) return undefined;
+        if (last && arguments.length > 2) { cur[step] = value; return value; }
+        cur = cur[step];
+      }
+    }
+    return cur;
+  }
+
   function normalizeState(raw) {
     const s = blankState();
     if (raw && typeof raw === 'object') {
@@ -1561,7 +1702,7 @@
     ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizePrograms, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv, diffRows, changeLogCsv, normalizeChangeLog,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv, mergeStates, mergeCopy, atPath, diffRows, changeLogCsv, normalizeChangeLog,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, finReads, periodOfHeader, periodColumns, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
     emailList, ownerList, billingName, billingKey, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,

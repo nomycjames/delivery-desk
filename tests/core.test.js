@@ -707,3 +707,40 @@ test('change log: changed fields, added and removed rows', () => {
   assert.deepEqual(d.map((x) => [x.item, x.what, x.field, x.from, x.to]), [['2027-01', 'Changed', 'forecast', 5, 6], ['2027-03', 'Added', '', '', ''], ['2027-02', 'Removed', '', '', '']]);
   assert.match(C.changeLogCsv([{ at: 'x', by: 'y', file: 'f', coll: 'Revenue', item: '=bad', what: 'Changed', field: 'forecast', from: 1, to: 2 }], 'P'), /'=bad/);
 });
+
+test('merging two saves: different fields both kept, same field clashes keep mine, new rows renumbered, logs joined', () => {
+  const base = C.normalizeState({ projects: [{ id: 1, name: 'P' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'New', owner: 'X', history: [{ at: '2026-01-01', what: 'c1' }] }], next: 3 });
+  const mine = JSON.parse(JSON.stringify(base)), theirs = JSON.parse(JSON.stringify(base));
+  mine.actions[0].status = 'Closed'; theirs.actions[0].owner = 'Y';
+  mine.actions[0].history.push({ at: '2026-01-03', what: 'mine' }); theirs.actions[0].history.push({ at: '2026-01-02', what: 'theirs' });
+  mine.actions.push({ id: 3, pid: 1, title: 'Mine new' }); theirs.actions.push({ id: 3, pid: 1, title: 'Their new' });
+  mine.projects[0].name = 'Mine name'; theirs.projects[0].name = 'Their name';
+  theirs.rev = 5;
+  const { state, clashes } = C.mergeStates(base, mine, theirs);
+  const a = state.actions.find((x) => x.id === 2);
+  assert.equal(a.status, 'Closed'); assert.equal(a.owner, 'Y');
+  assert.deepEqual(a.history.map((h) => h.what), ['c1', 'theirs', 'mine']);
+  assert.deepEqual(state.actions.map((x) => x.title).sort(), ['A', 'Mine new', 'Their new']);
+  assert.equal(new Set(state.actions.map((x) => x.id)).size, 3);
+  assert.equal(state.projects[0].name, 'Mine name');
+  assert.equal(clashes.length, 1); assert.equal(clashes[0].theirs, 'Their name');
+  assert.equal(C.atPath(state, clashes[0].path), 'Mine name');
+  C.atPath(state, clashes[0].path, 'Their name'); assert.equal(state.projects[0].name, 'Their name');
+  assert.equal(state.rev, 5);
+  // a row I deleted that they did not change stays deleted; one they deleted that I changed is kept and reported
+  const m2 = JSON.parse(JSON.stringify(base)), t2 = JSON.parse(JSON.stringify(base));
+  m2.actions = []; const r2 = C.mergeStates(base, m2, t2); assert.equal(r2.state.actions.length, 0);
+  const m3 = JSON.parse(JSON.stringify(base)), t3 = JSON.parse(JSON.stringify(base));
+  m3.actions[0].status = 'Closed'; t3.actions = []; const r3 = C.mergeStates(base, m3, t3);
+  assert.equal(r3.state.actions.length, 1); assert.equal(r3.clashes[0].deleted, 'theirs');
+});
+
+test('a conflicting copy adds only what the current file lacks', () => {
+  const cur = C.normalizeState({ projects: [{ id: 1, name: 'P' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'Closed', history: [{ at: '2026-01-02', what: 'x' }] }], next: 3 });
+  const copy = C.normalizeState({ projects: [{ id: 1, name: 'Old' }], actions: [{ id: 2, pid: 1, title: 'A', status: 'New', history: [{ at: '2026-01-01', what: 'c' }] }, { id: 5, pid: 1, title: 'Only in copy' }], next: 6 });
+  const r = C.mergeCopy(cur, copy);
+  assert.equal(r.added, 1); assert.equal(r.joined, 1);
+  assert.equal(r.state.projects[0].name, 'P'); assert.equal(r.state.actions[0].status, 'Closed');
+  assert.deepEqual(r.state.actions[0].history.map((h) => h.what), ['c', 'x']);
+  assert.ok(r.state.next >= 6);
+});
