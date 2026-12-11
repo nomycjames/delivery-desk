@@ -207,6 +207,7 @@
     urgency: ['High', 'Medium', 'Low'],
     actionStatus: ['New', 'Work in progress', 'Cancelled', 'Duplicate', 'Closed', 'Invalid', 'On hold'],
     share: ['Internal only', 'Shared with customer'],
+    report: ['Not included', 'To', 'CC'],
     side: ['Internal', 'Customer'],
     billingStatus: ['Not started', 'Ready to bill', 'Invoiced', 'Paid', 'At risk'],
     revenueStatus: ['On track', 'At risk', 'Slipped', 'Recognized'],
@@ -1056,7 +1057,10 @@
   /** Owner organization value for items owned jointly by the internal organization and the customer. */
   const BOTH = 'Both';
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {} });
+  /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
+  const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
+  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), next: 1, rev: 0 });
 
@@ -1089,6 +1093,15 @@
         .filter((x, i, a) => x.name && a.findIndex((y) => norm(y.name) === norm(x.name)) === i).slice(0, 200);
       s.lastFinMap = normalizeFinMap(raw.lastFinMap);
       s.lastLayouts = normalizeLayouts(raw.lastLayouts);
+      // Customer view options per customer name: which optional sections are shown while screen sharing.
+      if (raw.custView && typeof raw.custView === 'object') {
+        for (const [n, o] of Object.entries(raw.custView).slice(0, 300)) {
+          const name = t(n, 120);
+          if (!name || !o || typeof o !== 'object') continue;
+          s.custView[name] = {};
+          for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+        }
+      }
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1188,6 +1201,7 @@
     for (const d of s.delays) if (LEGACY_REASON[d.reason]) d.reason = LEGACY_REASON[d.reason]; else if (d.reason && !OPTIONS.delayReason.includes(d.reason)) d.reason = pick(d.reason, OPTIONS.delayReason, 'Not set');
     for (const h of s.handover) if (!OPTIONS.handoverStatus.includes(h.status)) h.status = pick(h.status, OPTIONS.handoverStatus, 'Not started');
     for (const u of s.upgrades) for (const k of ['component', 'system', 'fromVer', 'version', 'date', 'by', 'notes']) if (u[k] == null) u[k] = '';
+    for (const c of s.contacts) if (!OPTIONS.report.includes(c.report)) c.report = 'Not included';
     return s;
   }
 
@@ -1281,7 +1295,7 @@
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,

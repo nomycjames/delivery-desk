@@ -228,14 +228,30 @@
     cust = name || '';
     toastEl.style.display = 'none'; // never carry an internal message onto the shared screen
     try { if (cust) sessionStorage.setItem('dd-cust', cust); else sessionStorage.removeItem('dd-cust'); } catch (e) { /* storage blocked */ }
+    if (typeof custHidden !== 'undefined') { custHidden.clear(); saveCustHidden(); }
   }
   /** Whether a row may be shown right now. Outside customer view, everything. */
   function visible(coll, r) {
     if (!cust) return true;
     const p = proj(coll === 'projects' ? r.id : r.pid);
     if (!p || p.customer !== cust) return false;
+    if (coll !== 'projects' && custHidden.has(coll + '|' + r.id)) return false;
+    const o = cvo();
+    if ((coll === 'risks' && !o.risks) || (coll === 'delays' && !o.delays)) return false;
     if (SHARE_COLLS.has(coll)) return C.isShared(r);
+    if (coll === 'billing') return o.invoicing;
     return coll === 'projects' || coll === 'milestones' || coll === 'contacts';
+  }
+  /** Customer view options for the customer on screen (set on the Customer view page, kept in the shared settings). */
+  const cvo = () => C.custViewOf(S.settings, cust);
+  /* Items taken off the shared screen for this session only ("coll|id"). They are not deleted or changed. */
+  const custHidden = new Set((() => { try { return JSON.parse(sessionStorage.getItem('dd-custhide') || '[]'); } catch (e) { return []; } })());
+  const saveCustHidden = () => { try { sessionStorage.setItem('dd-custhide', JSON.stringify([...custHidden])); } catch (e) { /* storage blocked */ } };
+  const hideBtn = (coll, r) => (cust ? `<button class="x" data-chide="${esc(coll + '|' + r.id)}" title="Take this off the screen for this session; nothing is deleted">Hide</button>` : '');
+  /** "n items hidden" with Show again, while in customer view. */
+  function custHiddenBar(pid) {
+    const n = [...custHidden].filter((k) => { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); return r && (pid == null || r.pid === pid); }).length;
+    return n ? `<p class="cs noprint custhid">${plural(n, 'item')} hidden from this screen. <button class="tl" data-cshow="${pid == null ? '' : esc(pid)}">Show again</button></p>` : '';
   }
   const custProjects = () => S.projects.filter((p) => p.customer === cust);
   /* Action register filters per project: owner organization and responsible group ('-' = no group). This browser only. */
@@ -389,7 +405,7 @@
   }
   /** Clear all in-memory modals, drafts, filters, selections, customer view and audit cache (on sign-out or workspace switch). */
   function resetUiState() {
-    drawer = null; hmodal = null; invm = null; mapper = null; importer = null; dialogBack = null;
+    drawer = null; hmodal = null; invm = null; crm = null; mapper = null; importer = null; dialogBack = null;
     setCust('');
     auditCache = null;
     auditFilter.user = ''; auditFilter.action = ''; auditFilter.text = '';
@@ -587,6 +603,7 @@
     contacts: [
       { k: 'name', l: 'Name' }, { k: 'designation', l: 'Designation' }, { k: 'email', l: 'Email', t: 'email' },
       { k: 'phone', l: 'Contact number', t: 'tel' }, { k: 'tz', l: 'Time zone', list: 'tzlist' },
+      { k: 'report', l: 'Customer report email', o: O.report },
       { l: 'Local time now', c: (r) => esc(localTime(r.tz)) },
     ],
     delays: [
@@ -637,7 +654,7 @@
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', created: today, closed: '', share: 'Internal only', subs: [] }),
     milestones: () => ({ phase: '', name: 'New milestone', planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
-    contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '' }),
+    contacts: () => ({ name: '', designation: '', email: '', phone: '', tz: '', report: 'Not included' }),
     delays: () => ({ kind: 'Milestone', item: '', from: '', to: today, reason: 'Not set', detail: '', impact: 0, owner: '', recovery: '', logged: today, share: 'Internal only',
       history: [{ at: stamp(), what: 'Delay added', note: 'Logged today. Enter the original forecast to calculate the delay.', by: byName() }] }),
   };
@@ -834,6 +851,7 @@
       { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
       { l: 'Email', h: (r) => { const e = C.emailOrBlank(r.email); return e ? `<span class="nw"><a href="mailto:${esc(encodeURIComponent(e).replace(/%40/g, '@'))}">${esc(e)}</a> ${cpy(e)}</span>` : tx(r.email); } },
       { l: 'Contact number', h: (r) => tx(r.phone) }, { l: 'Time zone', h: (r) => tx(r.tz) }, { l: 'Local time now', h: (r) => esc(localTime(r.tz)) },
+      { l: 'Report email', h: (r) => (r.report === 'To' || r.report === 'CC' ? pill(r.report === 'To' ? 'p-ok' : 'p-mut', r.report) : '<span class="cs-i">Not included</span>') },
     ],
   };
   /* ---------- collapsible groups ----------
@@ -899,7 +917,7 @@
         + `<td data-l="Root cause" class="mid">${!d.reason || d.reason === 'Not set' ? pill('p-amb', 'Not set') : esc(d.reason)}${cs(esc(d.detail || ''))}</td>`
         + (cust ? '' : `<td data-l="Value at risk" class="n">${d.impact ? fm(d.impact) : '–'}</td>`)
         + `<td data-l="Owner / recovery" class="mid">${tx(d.owner)}${cs(d.recovery ? 'Recovery: ' + esc(d.recovery) : '')}</td>`
-        + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${editBtn('delays', d)}</div></td></tr>${hist}`;
+        + `<td data-l=""><div class="up"><button class="tl" data-hist="${id}" aria-expanded="${openHistory.has(d.id)}">${openHistory.has(d.id) ? 'Hide history' : 'History'} (${h.length})</button>${hideBtn('delays', d)}${editBtn('delays', d)}</div></td></tr>${hist}`;
     }, span) || `<tr><td class="empty" colspan="${span}">${S.delays.some((d) => d.pid === pid && visible('delays', d)) ? 'No delays match these filters.' : 'Nothing yet.'}</td></tr>`;
     const head = selHead('delays', rows) + ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause'].concat(cust ? [] : ['Value at risk'], ['Owner / recovery'])
       .map((l) => `<th${l === 'Value at risk' ? ' class="n"' : ''}>${l}</th>`).join('') + '<th><span class="vh">Actions</span></th>';
@@ -1265,7 +1283,7 @@
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
     const body = grouped(e, pid, rows, (r) => `<tr class="${ro ? '' : 'click'}${progRow(r) ? ' rp' : ''}"${ro ? '' : ` data-edit="${esc(e)}" data-id="${esc(r.id)}"`}>${pick ? selCell(e, r) : ''}${view.map((v) => `<td data-l="${esc(v.l)}"${cls(v)}>${cell(v, r)}</td>`).join('')}`
-      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${editBtn(e, r)}</div></td>`) + '</tr>'
+      + (ro ? '' : `<td data-l=""><div class="up nw">${e === 'billing' && C.isOpenBilling(r) && !cust ? `<button class="x" data-inv="${esc(r.id)}" title="Create the invoice email">Invoice</button>` : ''}${hideBtn(e, r)}${editBtn(e, r)}</div></td>`) + '</tr>'
       + (SUB_COLLS.has(e) ? subRows(e, r, span, pick) : ''), span)
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
@@ -1341,9 +1359,12 @@
       return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
-    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div></div>`
+    const o = cvo();
+    return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><div class="up noprint"><button data-crm="">Email this report</button></div></div>`
+      + custHiddenBar(null)
       + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
-      + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>`;
+      + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>` : '')
+      + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>` : '');
   }
 
   /** Pick the customer to screen-share with. */
@@ -1353,9 +1374,15 @@
       const ps = S.projects.filter((p) => p.customer === n), ids = new Set(ps.map((p) => p.id));
       const count = (k) => S[k].filter((r) => ids.has(r.pid) && C.isShared(r)).length;
       const hidden = ['actions', 'risks', 'delays'].reduce((t, k) => t + S[k].filter((r) => ids.has(r.pid) && !C.isShared(r)).length, 0);
-      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
+      const o = C.custViewOf(S.settings, n);
+      const opt = (k, l, hint) => `<label class="fchip" title="${esc(hint)}"><input type="checkbox" data-cvo="${k}" data-cname="${esc(n)}"${o[k] ? ' checked' : ''}${k === 'callout' && !o.risks ? ' disabled' : ''}> ${l}</label>`;
+      const mails = S.contacts.filter((c) => ids.has(c.pid) && (c.report === 'To' || c.report === 'CC') && C.emailOrBlank(c.email)).length;
+      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p>`
+        + `<fieldset class="cvo"><legend class="cs-i">Also show</legend>${opt('runway', 'Delivery runway', 'Timeline of open delivery milestones')}${opt('invoicing', 'Invoicing details', 'Billing milestones with dates, amounts and invoice status, and the billing runway')}`
+        + `${opt('risks', 'Shared risks', 'Risks marked Shared with customer')}${opt('callout', 'Call out risks on the overview', 'List every open shared risk at the top of the project overview')}${opt('delays', 'Delay tracker', 'Delays marked Shared with customer')}</fieldset>`
+        + `<p class="cs">Report email: ${mails ? plural(mails, 'stakeholder') + ' set to To or CC' : 'no stakeholders set to To or CC yet (set it on each stakeholder)'}</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
     }).join('');
-    return `<div class="head"><div><h1>Customer view</h1><p class="sub">For screen sharing with a customer. It shows only that customer's projects, and only the action items, risks and delays marked “Shared with customer”. Financials, health, internal IDs, other customers and all internal items are hidden. Anything you add in customer view is shared with that customer.</p></div></div>`
+    return `<div class="head"><div><h1>Customer view</h1><p class="sub">For screen sharing with a customer. It shows only that customer's projects, and only the action items, risks and delays marked “Shared with customer”. Financials, health, internal IDs, other customers and all internal items are hidden. Choose below what else each customer sees. Anything you add in customer view is shared with that customer; <b>Hide</b> on a row takes it off the screen for this session without changing it.</p></div></div>`
       + `<div class="cgrid">${cards || '<p class="empty">Add a customer name to a project first.</p>'}</div>`;
   }
 
@@ -1506,7 +1533,7 @@
 
   const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Handover'], ['people', 'Details & setup']];
   // Customer view: no financials, and the last tab holds only the customer stakeholders.
-  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
+  const PTABS_CUST = [['overview', 'Overview'], ['delivery', 'Delivery'], ['invoicing', 'Invoicing'], ['actions', 'Actions & risks'], ['ops', 'Activities'], ['people', 'Stakeholders']];
   const SEC_TAB = { 's-bvr': 'overview', 's-health': 'overview', 's-fin': 'financials', 's-billing': 'financials', 's-revenue': 'financials', 's-milestones': 'delivery', 's-delays': 'delivery', 's-actions': 'actions', 's-risks': 'actions', 's-contacts': 'people', 's-details': 'people', 's-activities': 'ops', 's-upgrades': 'ops', 's-handover': 'handover', 's-systems': 'people', 's-invoice': 'people' };
   const projTab = {};   // project id -> open tab (this browser only)
   const healthDraft = {}; // project id -> { health, note } typed but not saved yet
@@ -1563,7 +1590,7 @@
 
   function project(p) {
     const st = stats(p.id);
-    const tabsList = cust ? PTABS_CUST : PTABS;
+    const tabsList = cust ? PTABS_CUST.filter(([k]) => k !== 'invoicing' || cvo().invoicing) : PTABS;
     const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
@@ -1576,7 +1603,7 @@
     const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
-        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div></div>`
+        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint"><button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
           + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
@@ -1587,11 +1614,14 @@
       const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
       const risks = S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High')).slice(0, 5);
       const li = (e, r, right) => `<li><button class="rowbtn" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
+      const o = cust ? cvo() : { runway: true, invoicing: true, risks: true, callout: false };
+      const callout = cust && o.risks && o.callout ? S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed') : [];
       body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
+        + (callout.length ? `<section class="pnl callout" id="s-callout"><h2>Risks we're calling out</h2><ul class="mini">${callout.map((k) => li('risks', k, `<span class="cs-i">${esc(k.mitigation || k.owner || '')}</span> <span class="cs-i">Impact</span> ${lvl(k.impact)}`)).join('')}</ul></section>` : '')
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
-        + `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section></div>`
-        + `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>`
-        + (cust ? '' : `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`);
+        + (o.risks && !callout.length ? `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section>` : '') + '</div>'
+        + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(p.id, true)}</section>` : '')
+        + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>` : '');
     } else if (tab === 'financials') {
       body = (WS ? srcPanelWS(p) : srcPanelDemo(p))
         + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${colFilterBar('billing', p.id)}${editTable('billing', p.id)}</section>`
@@ -1599,12 +1629,14 @@
     } else if (tab === 'delivery') {
       body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
         + (cust ? '' : '<p id="xlpmsg" class="sub" role="status"></p>') + `${colFilterBar('milestones', p.id)}${editTable('milestones', p.id)}</section>`
-        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${delSelBtn('delays', p.id)}${exportMenu('delays', p.id)}</div></div>`
+        + (cust && !cvo().delays ? '' : `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${delSelBtn('delays', p.id)}${exportMenu('delays', p.id)}</div></div>`
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
-        + `${delayFilters(p.id)}${delayTable(p.id)}</section>`;
+        + `${delayFilters(p.id)}${delayTable(p.id)}</section>`);
+    } else if (tab === 'invoicing') {
+      body = custBilling(p);
     } else if (tab === 'actions') {
       body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${delSelBtn('actions', p.id)}${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
-        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${delSelBtn('risks', p.id)}${exportMenu('risks', p.id)}</div></div>${colFilterBar('risks', p.id)}${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`;
+        + (cust && !cvo().risks ? '' : `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${delSelBtn('risks', p.id)}${exportMenu('risks', p.id)}</div></div>${colFilterBar('risks', p.id)}${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`);
     } else if (tab === 'ops') {
       body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${delSelBtn('activities', p.id)}${exportMenu('activities', p.id)}</div></div>`
         + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each environment, grouped by environment. This project's environments (${esc((p.systems || []).map((x) => sysLabel(p.id, x.name)).join(', ') || 'none yet')}) are set under Details &amp; setup.</p><p class="lowp" style="margin:-6px 0 10px"><button class="tl" data-ptab="people" data-pid="${esc(p.id)}" data-go-sys="1">Edit environments</button></p>`)
@@ -2050,7 +2082,7 @@
   };
   /** Lock background scroll and mark background landmarks inert whenever a drawer or modal is open. */
   function syncOverlays() {
-    const dlg = app.querySelector('#drawer, #hmodal, #invm, #mapm, #imm');
+    const dlg = app.querySelector('#drawer, #hmodal, #invm, #crm, #mapm, #imm');
     const open = !!dlg;
     document.body.classList.toggle('modal-open', open);
     if (topbar) topbar.inert = open;
@@ -2101,6 +2133,7 @@
     app.insertAdjacentHTML('beforeend', drawerHtml());
     app.insertAdjacentHTML('beforeend', healthModalHtml());
     app.insertAdjacentHTML('beforeend', invoiceModalHtml());
+    app.insertAdjacentHTML('beforeend', crmModalHtml());
     app.insertAdjacentHTML('beforeend', mapperHtml());
     app.insertAdjacentHTML('beforeend', importerHtml());
     syncOverlays();
@@ -3150,6 +3183,93 @@
     rerender();
   }
 
+  /* ---------- customer view: invoicing tab and report email ---------- */
+
+  /** Billing milestones as the customer sees them (only when "Invoicing details" is on): read-only, no internal fields. */
+  function custBilling(p) {
+    const rows = S.billing.filter((b) => b.pid === p.id && visible('billing', b)).sort((a, b) => String(a.forecast || a.planned).localeCompare(String(b.forecast || b.planned)));
+    const body = rows.map((b) => `<tr><td data-l="Milestone" class="wide">${tt(b.name)}</td><td data-l="Planned">${fd(b.planned)}</td><td data-l="Forecast">${fd(b.forecast)}</td>`
+      + `<td data-l="Amount" class="n">${b.amount === '' || b.amount == null ? '–' : esc(money(b.amount))}</td><td data-l="Status">${stPill(b.status)}</td><td data-l="Invoiced on">${b.actual ? fd(b.actual) : '–'}</td>`
+      + `<td data-l=""><div class="up nw">${hideBtn('billing', b)}</div></td></tr>`).join('');
+    return `<section class="pnl" id="s-billing"><h2>Invoicing</h2><div class="scroll"><table class="stack ed"><thead><tr><th>Milestone</th><th>Planned</th><th>Forecast</th><th class="n">Amount</th><th>Status</th><th>Invoiced on</th><th><span class="vh">Hide</span></th></tr></thead>`
+      + `<tbody>${body || '<tr><td class="empty" colspan="7">No billing milestones.</td></tr>'}</tbody></table></div></section>`
+      + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>`;
+  }
+
+  let crm = null;             // { pid } while the customer report email window is open ('' = all of the customer's projects)
+  const crmDraft = {};        // key -> { to, cc, subject } edited in the window
+  const crmPids = () => (crm && crm.pid !== '' ? [Number(crm.pid)] : custProjects().map((p) => p.id)).filter((id) => { const p = proj(id); return p && p.customer === cust; });
+  /** To and CC from the stakeholders' "Customer report email" setting. */
+  function crmRecipients(pids) {
+    const ids = new Set(pids), pickM = (w) => [...new Set(S.contacts.filter((c) => ids.has(c.pid) && c.report === w).map((c) => C.emailOrBlank(c.email)).filter(Boolean))].join('; ');
+    return { to: pickM('To'), cc: pickM('CC') };
+  }
+  function crmEmail() {
+    const key = String(crm.pid), pids = crmPids();
+    if (crmDraft[key]) return crmDraft[key];
+    const r = crmRecipients(pids), one = pids.length === 1 ? proj(pids[0]) : null;
+    return { to: r.to, cc: r.cc, subject: `${one ? one.name : cust}: project update, ${fmtDate(today)}` };
+  }
+  /** The report: the same things the customer sees on screen, as an email-friendly table layout and as plain text. */
+  function custReport(pids) {
+    const o = cvo();
+    const th = 'style="text-align:left;border-bottom:1px solid #999;padding:4px 8px;font-size:13px"';
+    const td = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;vertical-align:top"';
+    const d = (x) => (C.isDate(x) ? fmtDate(x) : x || '–');
+    let html = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">${esc(pids.length === 1 ? proj(pids[0]).name : cust)}: project update</h2>`
+      + `<p style="margin:0 0 10px;font-size:13px;color:#555">As of ${esc(fmtDate(today))}${me ? ' · ' + esc(me.name) : ''}</p>`;
+    let text = `${pids.length === 1 ? proj(pids[0]).name : cust}: project update\nAs of ${fmtDate(today)}\n`;
+    const sect = (title, heads, rows) => {
+      html += `<h3 style="margin:12px 0 4px;font-size:15px">${esc(title)}</h3>` + (rows.length
+        ? `<table style="border-collapse:collapse;margin:4px 0 12px"><tr>${heads.map((h) => `<th ${th}>${esc(h)}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td ${td}>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`
+        : '<p style="margin:2px 0 12px;font-size:13px;color:#555">None.</p>');
+      text += `\n${title}\n` + (rows.length ? rows.map((r) => '- ' + r.filter((c) => c && c !== '–').join(' | ')).join('\n') : '- None') + '\n';
+    };
+    for (const pid of pids) {
+      const p = proj(pid);
+      if (pids.length > 1) { html += `<h2 style="margin:16px 0 2px;font-size:16px;border-top:2px solid #0b1f4b;padding-top:8px">${esc(p.name)}</h2>`; text += `\n== ${p.name} ==\n`; }
+      const of = (c) => S[c].filter((r) => r.pid === pid && visible(c, r));
+      sect('Delivery milestones', ['Milestone', 'Planned', 'Forecast', 'Status'], of('milestones').sort((a, b) => String(a.forecast || a.planned).localeCompare(String(b.forecast || b.planned)))
+        .map((m) => [m.name, d(m.planned), m.actual ? 'Done ' + d(m.actual) : d(m.forecast), m.status || '']));
+      sect('Open action items', ['Action', 'Owner', 'Due', 'Status'], of('actions').filter(C.isOpenAction).sort((a, b) => String(a.due).localeCompare(String(b.due)))
+        .map((a) => [a.title, a.owner || 'Unassigned', d(a.due), a.status + (actLate(a) ? ' (overdue)' : '')]));
+      if (o.risks) sect('Risks', ['Risk', 'Impact', 'Mitigation', 'Owner', 'Status'], of('risks').filter((k) => k.status !== 'Closed').map((k) => [k.title, k.impact || '', k.mitigation || '', k.owner || '', k.status || '']));
+      if (o.delays) sect('Delays', ['What slipped', 'Original forecast', 'Current forecast', 'Delay', 'Root cause'], of('delays').map((x) => [x.item, d(x.from), d(x.to), C.isDate(x.from) && C.isDate(x.to) ? daysBetween(x.from, x.to) + ' days' : '', x.reason && x.reason !== 'Not set' ? x.reason : '']));
+      if (o.invoicing) sect('Invoicing', ['Milestone', 'Forecast', 'Amount', 'Status'], of('billing').filter(C.isOpenBilling).map((b) => [b.name, d(b.forecast), b.amount === '' || b.amount == null ? '' : money(b.amount), b.status || '']));
+    }
+    return { html: html + '</div>', text };
+  }
+  function crmModalHtml() {
+    if (!crm) return '';
+    if (!cust) { crm = null; return ''; }
+    const pids = crmPids(), m = crmEmail(), rep = custReport(pids);
+    const mailto = C.mailtoLink(m.to, m.cc, m.subject, rep.text);
+    const none = !m.to && !m.cc;
+    return `<div class="scrim" data-crmclose="1"></div><div class="hmodal invm" id="crm" role="dialog" aria-modal="true" aria-labelledby="crm-title">`
+      + `<div class="ph"><h2 id="crm-title">Email this report</h2><button class="ic" data-crmclose="1" aria-label="Close">×</button></div>`
+      + `<p class="cs-i" style="margin:2px 0 10px">${none ? 'No stakeholder is set to To or CC yet. Set “Customer report email” on each stakeholder, or type addresses here.' : 'To and CC come from each stakeholder’s “Customer report email” setting.'} The report holds only what this customer view shows.</p>`
+      + `<div class="grid2"><div><label for="crm-to">To</label><div class="cpw"><input id="crm-to" value="${esc(m.to)}">${cpyFrom('crm-to')}</div></div>`
+      + `<div><label for="crm-cc">CC</label><div class="cpw"><input id="crm-cc" value="${esc(m.cc)}">${cpyFrom('crm-cc')}</div></div></div>`
+      + `<div style="margin-top:10px"><label for="crm-subject">Subject</label><input id="crm-subject" value="${esc(m.subject)}"></div>`
+      + `<div class="crmprev" id="crm-prev" tabindex="0" aria-label="Report preview">${rep.html}</div>`
+      + `<p id="crm-len-warn" class="cs err" role="status"${mailto.length > 1900 ? '' : ' hidden'}>This report is long, so Outlook may cut it off when opened this way. Select Copy report, start the email with Open in Outlook, and paste.</p>`
+      + `<div class="hmf"><a class="btnlink pri" id="crm-open" href="${esc(mailto)}">Open in Outlook</a><button id="crm-copy">Copy report (formatted)</button><button class="x" data-crmclose="1">Close</button></div>`
+      + `<p class="cs">Open in Outlook starts the email with a plain-text report. For the formatted tables, select Copy report and paste it into the email body.</p></div>`;
+  }
+  function openCrm(pid) { rememberDialogBack(); crm = { pid: pid == null ? '' : String(pid) }; drawer = null; hmodal = null; invm = null; rerender(); const f = document.getElementById('crm-to'); if (f) f.focus(); }
+  function closeCrm() { if (!crm) return; crm = null; rerender(); restoreDialogBack(); }
+  async function copyCrm() {
+    const rep = custReport(crmPids());
+    try {
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([rep.html], { type: 'text/html' }), 'text/plain': new Blob([rep.text], { type: 'text/plain' }) })]);
+      } else if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(rep.text);
+      else throw new Error('no clipboard');
+      say('Report copied. Paste it into the email body.');
+      audit('Copied customer report', cust);
+    } catch (e) { say('Could not copy automatically. Select the preview and press Ctrl+C.'); }
+  }
+
   /** "No change needed": record that the health was reviewed against the open critical items. */
   function confirmHealth(pid) {
     const p = proj(pid);
@@ -3569,6 +3689,7 @@
       if (mapper) { e.preventDefault(); closeMapper(); return; }
       if (importer) { e.preventDefault(); closeImporter(); return; }
       if (invm) { e.preventDefault(); closeInvoice(); return; }
+      if (crm) { e.preventDefault(); closeCrm(); return; }
       if (drawer) { e.preventDefault(); closeDrawer(); return; }
       if (document.body.classList.contains('menu-open')) {
         e.preventDefault(); document.body.classList.remove('menu-open'); syncMenuAria();
@@ -3577,7 +3698,7 @@
       return;
     }
     if (e.key === 'Tab') {
-      const dlg = document.querySelector('#drawer, #hmodal, #invm, #mapm, #imm');
+      const dlg = document.querySelector('#drawer, #hmodal, #invm, #crm, #mapm, #imm');
       if (dlg) {
         const list = [...dlg.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')]
           .filter((x) => !x.hidden && (x.offsetParent !== null || x.getClientRects().length > 0));
@@ -3634,6 +3755,12 @@
     if (el.id === 'dl-share' || el.id === 'dl-reason') { const f = delF[el.dataset.pid] || (delF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'xlp' && el.files[0]) { const f = el.files[0]; el.value = ''; importPlan(f, Number(el.dataset.pid)); return; }
     if (el.id === 'hm-val') { healthDraft[el.dataset.pid] = Object.assign(healthDraft[el.dataset.pid] || { note: '' }, { health: el.value }); return; }
+    if (el.dataset.cvo) {
+      const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
+      cv[n] = Object.assign(C.custViewOf(S.settings, n), { [k]: el.checked });
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { custView: cv }));
+      save(); audit('Changed', `Customer view for ${n}: ${k} ${el.checked ? 'shown' : 'hidden'}`); rerender(); return;
+    }
     if (el.dataset.set) {
       const k = el.dataset.set, old = S.settings[k];
       const next = C.normalizeSettings(Object.assign({}, S.settings, { [k]: el.value }));
@@ -3749,6 +3876,13 @@
     if (e.target.dataset && e.target.dataset.cf && (e.target.dataset.cft || e.target.inputMode === 'decimal')) { cfChange(e.target); clearTimeout(app._cfTimer); app._cfTimer = setTimeout(rerender, 250); return; }
     if (id === 'fl-q') { pf.q = e.target.value; clearTimeout(app._fTimer); app._fTimer = setTimeout(rerender, 200); return; }
     if (id === 'hm-note') { const pid = e.target.dataset.pid; healthDraft[pid] = Object.assign(healthDraft[pid] || { health: (proj(pid) || {}).health || 'Green' }, { note: e.target.value }); return; }
+    if (/^crm-(to|cc|subject)$/.test(id) && crm) {
+      const m = crmDraft[String(crm.pid)] = Object.assign({}, crmEmail(), { [id.slice(4)]: e.target.value });
+      const mailto = C.mailtoLink(m.to, m.cc, m.subject, custReport(crmPids()).text);
+      const a = document.getElementById('crm-open'); if (a) a.href = mailto;
+      const warn = document.getElementById('crm-len-warn'); if (warn) warn.hidden = mailto.length <= 1900;
+      return;
+    }
     if (/^inv-(to|cc|subject|body)$/.test(id)) {
       const bid = Number(e.target.dataset.bid), b = S.billing.find((x) => x.id === bid);
       if (!b) return;
@@ -3775,7 +3909,7 @@
   });
 
   app.addEventListener('click', (e) => {
-    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose],[data-invclose],[data-mpclose],[data-imclose]');
+    const el = e.target.closest('button,tr[data-go],tr[data-edit],a[data-ksearch],a[data-goto-sec],[data-drclose],[data-hmclose],[data-invclose],[data-crmclose],[data-mpclose],[data-imclose]');
     if (!el) return;
     const d = el.dataset;
     if (el.tagName === 'TR') {
@@ -3883,6 +4017,14 @@
     if (el.id === 'at-ok') { confirmHealth(Number(d.pid)); return; }
     if (el.id === 'at-later') { postpone(Number(d.pid)); return; }
     if (d.invclose) { closeInvoice(); return; }
+    if (d.crmclose) { closeCrm(); return; }
+    if (d.crm != null && el.matches('[data-crm]')) { openCrm(d.crm === '' ? null : d.crm); return; }
+    if (el.id === 'crm-copy') { copyCrm(); return; }
+    if (d.chide) { custHidden.add(d.chide); saveCustHidden(); if (drawer) drawer = null; rerender(); return; }
+    if (d.cshow != null && el.matches('[data-cshow]')) {
+      for (const k of [...custHidden]) { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); if (!r || d.cshow === '' || String(r.pid) === d.cshow) custHidden.delete(k); }
+      saveCustHidden(); rerender(); return;
+    }
     if (d.mpclose) { closeMapper(); return; }
     if (d.imclose) { closeImporter(); return; }
     if (el.id === 'im-save') { importerSave(); return; }
@@ -4089,7 +4231,7 @@
   jumpbox.addEventListener('change', (e) => { if (e.target.id === 'jump' && e.target.value) location.hash = 'p-' + e.target.value; });
   window.addEventListener('hashchange', () => {
     if (location.hash === '#audit') auditCache = null;
-    drawer = null; hmodal = null; invm = null; mapper = null; importer = null; dialogBack = null;
+    drawer = null; hmodal = null; invm = null; crm = null; mapper = null; importer = null; dialogBack = null;
     document.body.classList.remove('menu-open'); syncMenuAria();
     render(); window.scrollTo(0, 0); app.focus({ preventScroll: true });
   });

@@ -599,3 +599,12 @@ test('owner organization can be both the internal organization and the customer'
   const r = C.parseActions([{ Action: 'A', 'Owner organization': 'Both' }, { Action: 'B', 'Owner organization': 'Mavenir & Acme' }, { Action: 'C', 'Owner organization': 'Acme' }], { orgName: 'Mavenir', customer: 'Acme' }).items;
   assert.deepEqual(r.map((x) => [x.org, x.side]), [['Both', 'Customer'], ['Both', 'Customer'], ['Acme', 'Customer']]);
 });
+
+test('customer view options default per customer and survive normalizing', () => {
+  const s = C.normalizeSettings({ custView: { 'Acme': { invoicing: 1, delays: false, junk: true }, '': { runway: false } } });
+  assert.deepEqual(Object.keys(s.custView), ['Acme']);
+  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false });
+  assert.deepEqual(C.custViewOf(s, 'Other'), C.CUST_VIEW_DEFAULT);
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], contacts: [{ id: 2, pid: 1, name: 'A', report: 'bcc' }, { id: 3, pid: 1, name: 'B', report: 'CC' }] });
+  assert.deepEqual(st.contacts.map((c) => c.report), ['Not included', 'CC']);
+});
