@@ -17,7 +17,11 @@ The data file carries a revision number. If someone else saved after you last lo
 
 ## Billing and revenue from Excel
 
-On each project, select **Choose Excel file** and pick that project's workbook inside the synced folder. The link is stored as a path relative to the folder, so it works on every laptop. While the tool is open, it checks the workbook every 20 seconds and re-reads it when the file is newer than the last read. An older copy that is still syncing is ignored. If a read fails, nothing is changed, the error shows on the project, and the read is tried again.
+On each project, select **Choose Excel file** and pick that project's workbook inside the synced folder. The link is stored as a path relative to the folder, so it works on every laptop. While the tool is open, it checks the workbook every 20 seconds and re-reads it when the file is newer than the last read. An older copy that is still syncing is ignored. If a read fails, nothing is changed and the error shows on the project. The same version of the file is not tried again (that kept the page busy); save the workbook again to retry.
+
+**Size checks:** before reading, the tool checks the file (up to 30 MB) and each sheet (up to 1.5 million filled cells). Excel often remembers formatting far below the real data (for example down to row 1,048,000), which used to make the page freeze; the tool now trims each sheet to its filled cells first. If a file is still too big, the message says which limit it hit and suggests saving a copy with only the needed sheets.
+
+**Diagnostics log:** **Settings → Diagnostics** keeps the last 400 events in this browser: errors, slow steps (the page busy for more than 4 seconds and what it was doing), and each workbook read with its size and timing. It records sheet sizes, row counts and timings only, never cell values, names, headers or file paths. **Download log** saves it as a text file to send to whoever is fixing the tool; **Copy log** and **Clear** are next to it.
 
 A forecast date moved later on an open billing milestone is logged in the delay tracker.
 
@@ -63,17 +67,23 @@ Action items and risks can each be imported once from an Excel or CSV sheet, thr
 - **Health** is changed only through **Update health**, which needs a comment. Every update is kept, newest first, in the project's **Health history** with its date, time and who made it.
 - **Update health** opens from the health pill in the project header, the **Update health** button in the Overview's Project health panel, and the health pill on each Portfolio row. It asks for the new health and a required comment. The Overview shows the latest health note, with the full history behind **Health history**.
 - **Critical items:** when a project has open Critical action items, or open risks with High impact and High probability, a red bar at the top of the project page lists them and asks whether the health needs updating, without blocking the page. Choose **Update health** (comment required), **No change needed** (adds a "reviewed, no change" entry to the health history listing the items), or **Ask me later** (asks again in a new browser tab). It asks again whenever the set of critical items changes. The top bar shows **N attention needed** while any project has unreviewed critical items; select it to go there. None of this appears in customer view.
-- **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab.
+- **Responsible groups** are defined per project under **Details & setup** (one per line). A new project opens on that tab, with you as project manager (name and email, both editable). The name field clears when you click into it; leaving it empty puts the old name back.
 
 ## Action items
 
 Columns: action, type, severity, priority, **owner organization** (the internal organization, Mavenir by default, or the project's customer), **responsible group** (from the project's list), **owner(s)** and their emails (several separated by `;`), **opened** date, due date, status, and **customer view** (Internal only, or Shared with customer).
 
-**Open items** above the register counts the open items by priority, by severity and by owner (an item with two owners counts for both). Select a count to list just those open items; select it again, or **Clear filters**, to show everything. The Owner filter and the Search page's Owner filter match any one of an item's owners.
+**Responsible group** is its own column, changed straight from the row like Status.
+
+**Edit all columns in the table** (under the register) turns every column into an input, so a whole row can be changed without the drawer; **Back to the compact table** returns.
+
+**Change many at once:** tick rows in any register and a bar appears: pick a field (status, owner, due date, customer view, group…) and a value, add an optional comment, and **Apply to N selected**. Reopening closed items needs a comment. **Undo** puts the rows back as they were.
+
+**Open items** above the register (and on the Overview tab) counts the open items by priority, by severity and by owner (an item with two owners counts for both). Select a count to list just those open items; select it again, or **Clear filters**, to show everything. The Owner filter and the Search page's Owner filter match any one of an item's owners.
 
 Owner organization can be the internal organization, the customer, or **Both**. Owner organization and responsible group are separate columns.
 
-**Filters:** above every register (action items, risks, milestones, billing, delays, activities, handover, stakeholders), **Filter by column** filters on any column. List columns (status, severity, owner, group, impact area…) take several values at once, dates and amounts take a range, and text columns a "contains" search. Active filters show as chips with × to remove them. The Search page filters action items on several statuses too. Exports follow the filters.
+**Filters:** the **Status** filter sits in view above every register and takes several statuses at once. Above every register (action items, risks, milestones, billing, delays, activities, handover, stakeholders), **Filter by column** filters on any column. List columns (status, severity, owner, group, impact area…) take several values at once, dates and amounts take a range, and text columns a "contains" search. Active filters show as chips with × to remove them. The Search page filters action items on several statuses too. Exports follow the filters.
 
 **Comments and history:** every action item, risk, milestone, billing row, activity, handover item and delay keeps a history of changes and comments. Add a comment in the item's drawer; each one is stamped with the date, time and who added it. Closing an item sets its closed date; **Reopen** on a closed item needs a comment, which goes into the history. Risks have a created and a closed date. Exports add a "Comments and history" sheet (not in customer view).
 
@@ -157,10 +167,11 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 - **Top bar:** Delivery Desk on the left; once signed in, the attention and invoice pills, Search, who is signed in with Sign out, and **Open shared folder** in sample mode.
 - **Sidebar:** views with icons (Portfolio, Delays, Reminders, Search, Summary, Customer view, Settings, and Audit log for admins) and the project list with a health dot. The ☰ button collapses it to icons and project monograms. On a phone the top bar has a project picker; ☰ opens the menu.
-- **Action rows** stay on one line: the responsible group is the group header (the column is hidden when grouped), the resource's email shows on hover and in the drawer, the late pill sits next to the due date, and **Priority** shows one badge only for Critical/High severity or High/Critical urgency.
+- **Action rows** stay on one line: the resource's email shows on hover and in the drawer, the late pill sits next to the due date, and **Priority** shows one badge only for Critical/High severity or High/Critical urgency.
 - **Portfolio:** the Projects table comes right after the four cards, then billing vs revenue and the billing runway.
 - **Search:** select any action row to edit it in the drawer. **Summary:** the per-section filters sit under **Filter items**, with a one-line summary when folded.
 - **Project page:** four headline cards (billing at risk, revenue & billing, delivery and delays, actions and risks), then seven tabs: Overview (health, billing vs revenue, overdue actions, high risks, runways), Financials, Delivery, Actions & risks, Activities & versions, Handover, and Details & setup. A red badge on a tab counts what needs attention there.
+- **Tabs or Widgets:** the switch in the project header shows the sections as tabs or as widgets. Each widget gives a quick summary (next milestone, open and overdue items, billing slipped and overdue, handover progress…). Select a widget to open that section full screen, without the sidebar; **← All widgets** or Esc returns, and the drop-down jumps to another section. The choice is remembered in this browser. In customer view the widgets show only what the customer can see.
 - **Tables** show formatted values (currency, dates) that wrap rather than scroll. Status stays editable in the row, and delays keep **Reset forecast** and **History** in the row. To edit anything else, click the row or **Edit**: a side drawer opens with every field. **+ Add** opens the drawer for the new row. Delete is at the bottom of the drawer. Esc or **Done** closes it.
 - **Colour** is kept for status and risk only, as soft pills with dark text (at least 5.5:1 contrast in light and dark modes). The drawer footer shows **Changes save automatically** (or **Saved** in a shared workspace).
 
@@ -168,7 +179,9 @@ Folded groups are remembered in the browser. The tab or sidebar item under the p
 
 Everyone signs in with their work email and a PIN or password before any project detail is shown, in a shared workspace and in sample mode. The first person creates the first account; others choose **Create your account**. In sample mode the accounts are kept in the browser. Accounts are stored in `delivery-desk-data.json` with a salted PBKDF2 hash, never the PIN itself.
 
-The first account in a workspace is an **admin**; admins can make others admin. Everyone can open **My audit log**, which shows only their own actions; admins see everyone's, and the accounts list. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one (for example to reset a forgotten PIN).
+The first account in a workspace is an **admin**; admins can make others admin. Everyone can open **My audit log**, which shows only their own actions; admins see everyone's, and the accounts list. Every sign-in, failed sign-in, sign-out and change (field edits with old and new values, rows added or deleted, uploads, workbook reads, forecast resets) is written to the audit log. In a workspace each person appends to `audit/<their email>.jsonl` in the shared folder, so two laptops never write the same file. The **Audit log** screen merges them, filters by person, action or keyword, and downloads a CSV. It also lists the accounts, and lets you remove one.
+
+**Wrong PIN:** the email (and name, when creating an account) stays filled in after a wrong PIN. After 3 wrong PINs, **Reset your PIN** appears. In a workspace it needs a one-time reset code: an admin selects **Reset PIN** next to the account in the accounts list, and gives the 6-digit code to that person (it is shown once and works for 24 hours). The person enters the code and a new PIN twice. In sample mode no code is needed. Both steps go in the audit log.
 
 **Deleting projects:** the person who created a project can delete it, and an admin can delete any project. Others see who can. A deleted project goes to **Deleted projects** in the sidebar with everything it had, and can be restored there. It is removed for good after the retention period (30 days by default; an admin sets it on that page).
 

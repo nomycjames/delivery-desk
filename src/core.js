@@ -1310,6 +1310,9 @@
       seen.add(email);
       out.push({ email, name: String(u.name == null ? '' : u.name).trim().slice(0, 80) || email, salt: u.salt, hash: u.hash,
         iter: Number.isInteger(u.iter) && u.iter >= 10000 && u.iter <= 1000000 ? u.iter : 150000, created: String(u.created || ''), admin: u.admin === true });
+      // A PIN reset an admin started: a one-time code (hashed like a PIN) and when it expires.
+      const r = u.reset;
+      if (r && /^[0-9a-f]{32,128}$/.test(String(r.hash)) && /^[0-9a-f]{16,64}$/.test(String(r.salt)) && typeof r.until === 'string') out[out.length - 1].reset = { salt: r.salt, hash: r.hash, until: r.until, by: String(r.by || '').slice(0, 80) };
     }
     // There is always at least one admin: if none is marked, the earliest account is.
     if (out.length && !out.some((u) => u.admin)) {

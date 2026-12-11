@@ -20,6 +20,28 @@
   const sidebar = document.getElementById('side');
   const toastEl = document.getElementById('toast');
 
+  /* ---------- diagnostics log ----------
+   * A short log kept in this browser (last 400 entries) of each step of reading a workbook, how long it took, any
+   * error and any time the page was busy for seconds. It holds sizes, counts and timings only, never cell values,
+   * column names or sheet names (quoted text is blanked), so it can be shared for debugging. Settings → Diagnostics
+   * downloads it. Each step is written before it starts, so after a freeze the last entry shows where it stopped. */
+  const DIAG_KEY = 'dd-diag';
+  let diagStep = '';
+  const scrub = (m) => String(m == null ? '' : m).replace(/[“"‘'][^“”"‘’']{0,200}[”"’']/g, '“…”').replace(/(file|https?):\/\/\S*\/([^/\s:]+)/g, '$2').slice(0, 400);
+  function diagRead() { try { return JSON.parse(localStorage.getItem(DIAG_KEY) || '[]'); } catch (e) { return []; } }
+  function diag(kind, msg, extra) {
+    const e = Object.assign({ at: new Date().toISOString(), kind, msg: scrub(msg) }, extra || {});
+    if (kind === 'step') diagStep = e.msg;
+    try { const l = diagRead(); l.push(e); localStorage.setItem(DIAG_KEY, JSON.stringify(l.slice(-400))); } catch (err) { /* storage full or blocked */ }
+  }
+  const diagErr = (where, err) => diag('error', `${where}: ${err && err.message ? err.message : err}`, { stack: scrub(String((err && err.stack) || '').split('\n').slice(1, 5).join(' | ')) });
+  window.addEventListener('error', (e) => diag('error', `${e.message} (${scrub(e.filename || '')}:${e.lineno || ''})`));
+  window.addEventListener('unhandledrejection', (e) => diagErr('Unhandled', e.reason));
+  // Busy detector: a gap of 3 s or more between ticks means the page could not respond for that long.
+  let diagBeat = Date.now();
+  setInterval(() => { const n = Date.now(), gap = n - diagBeat; diagBeat = n; if (gap > 4000 && !document.hidden) diag('busy', `Page did not respond for ${(gap / 1000).toFixed(1)} s`, { during: diagStep }); }, 1000);
+  diag('start', `Delivery Desk opened (${navigator.userAgent.match(/(Edg|Chrome|Firefox|Safari)\/[\d.]+/g)?.join(' ') || 'browser'})`);
+
   /* ---------- today, with midnight rollover ---------- */
 
   let today = C.todayISO();
@@ -325,7 +347,8 @@
         : x.from || x.to ? (x.from ? (c.t === 'month' ? x.from : fmtDate(x.from)) : '…') + ' – ' + (x.to ? (c.t === 'month' ? x.to : fmtDate(x.to)) : '…') : (x.min || '…') + ' – ' + (x.max || '…');
       return `<span class="fchip on">${esc(c.l)}: ${esc(v)}<button class="cfx" data-cfclr="${esc(key)}" data-cfk="${esc(c.k)}" aria-label="Remove the ${esc(c.l)} filter">×</button></span>`;
     }).join('');
-    const ctl = cols.map((c) => {
+    const pinned = cols.filter((c) => c.k === 'status' && fKind(c) === 'set');
+    const ctlOf = (c) => {
       const kind = fKind(c), x = f[c.k] || {};
       if (kind === 'set') {
         const seen = new Map();
@@ -344,9 +367,11 @@
         return `<fieldset class="cfr"><legend>${esc(c.l)}</legend><input type="${ty}" ${a(c.k)} data-cfr="${lo}" value="${esc(x[lo] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at least' : 'from'}" placeholder="${kind === 'num' ? 'Min' : ''}"><span aria-hidden="true">–</span><input type="${ty}" ${a(c.k)} data-cfr="${hi}" value="${esc(x[hi] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at most' : 'to'}" placeholder="${kind === 'num' ? 'Max' : ''}"></fieldset>`;
       }
       return `<label class="cft">${esc(c.l)} <input type="search" ${a(c.k)} data-cft="1" value="${esc(x.q || '')}" placeholder="Contains…"></label>`;
-    }).join('');
+    };
+    const ctl = cols.filter((c) => !pinned.includes(c)).map(ctlOf).join('');
     const pid0 = `cfp-${coll}-${pid}`;
-    return `<div class="cfbar">${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
+    // Status is always in view (tick several statuses); every other column is under Filter by column.
+    return `<div class="cfbar">${pinned.map(ctlOf).join('')}${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
       + `<details class="cfp" id="${pid0}"${cfOpen.has(pid0) ? ' open' : ''}><summary>Filter by column</summary><div class="cfgrid">${ctl}</div><p class="cs">Tick one or more values in a list to show only those rows. Filters apply to this browser only.</p></details></div>`;
   }
   // A tick-box drop-down closes when you click anywhere else.
@@ -373,6 +398,9 @@
   let authMode = 'signin';            // 'signin' | 'register'
   let authMsg = '';
   let failCount = 0, lockUntil = 0;
+  const authDraft = { name: '', email: '' };  // kept when a sign-in fails, so only the PIN is typed again
+  const wrongPin = {};                        // email -> wrong PINs in a row on this tab
+  let lastResetCode = null;                   // { email, code } shown to the admin who just started a reset
   try {
     const lk = JSON.parse(sessionStorage.getItem('dd-auth-lock') || '{}');
     failCount = Number(lk.failCount) || 0;
@@ -698,9 +726,9 @@
   };
 
   function inputCell(e, r, c) {
-    const a = `data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
+    const a = `id="g-${esc(e)}-${esc(r.id)}-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
-    if (c.o) {
+    if (c.o && !c.multi) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
       if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
@@ -843,7 +871,7 @@
       { l: 'Status', st: 1 },
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
       { l: 'Owner organization', h: (r) => orgChip(r.org, r.pid) },
-      { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
+      { l: 'Responsible group', ed: 'group' },
       { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) + (r.closed && !C.isOpenAction(r) ? cs('Closed ' + fd(r.closed)) : '') + lastCm(r) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
       { l: 'Severity / priority', cls: 'nw', h: prio },
@@ -1009,7 +1037,7 @@
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
-    if (LONG_K.has(c.k)) return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
+    if (LONG_K.has(c.k) && e !== 'contacts') return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
   }
   function drawerHtml() {
@@ -1020,7 +1048,7 @@
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
     const inp = (c) => (EMAIL_KEYS.has(c.k) ? `<div class="cpw">${drawerInput(e, r, c)}${cpyFrom('dr-' + c.k, c.l.toLowerCase())}</div>` : drawerInput(e, r, c));
-    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) || c.multi ? ' full' : ''}"><label for="dr-${esc(c.k)}" id="dr-${esc(c.k)}-l">${esc(c.l)}${c.multi ? ' <span class="cs-i">(tick all that apply)</span>' : ''}</label>${inp(c)}${hint(c)}</div>`).join('');
+    const fields = cols.map((c) => `<div class="df${(LONG_K.has(c.k) && e !== 'contacts') || c.multi ? ' full' : ''}"><label for="dr-${esc(c.k)}" id="dr-${esc(c.k)}-l">${esc(c.l)}${c.multi ? ' <span class="cs-i">(tick all that apply)</span>' : ''}</label>${inp(c)}${hint(c)}</div>`).join('');
     let extra = '';
     if (e === 'delays') {
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
@@ -1311,10 +1339,13 @@
     const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
-    const byGroup = e === 'actions' && rows.some((r) => r.group);  // the group header already names the group
-    const view = VIEW[e].filter((v) => !(v.grp && byGroup));
+    const grid = !ro && gridOn.has(e + '|' + pid);
+    // Grid mode: every field is a column you edit in place. Otherwise the compact read view, with status (and
+    // responsible group for action items) editable in the row.
+    const view = grid ? SCHEMA[e].filter((c) => c.k && !(cust && CUST_HIDDEN.has(c.k)) && !(e === 'delays' && c.k === 'logged')).map((c) => ({ l: withLabel(e, c, pid).l, ed: c.k, cls: LONG_K.has(c.k) ? 'gwide' : '' }))
+      : VIEW[e];
     const st = SCHEMA[e].find((c) => c.k === 'status');
-    const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.h(r));
+    const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.ed ? (ro || (cust && CUST_HIDDEN.has(v.ed)) ? readOnlyCell(r, SCHEMA[e].find((c) => c.k === v.ed)) : inputCell(e, r, SCHEMA[e].find((c) => c.k === v.ed))) : v.h(r));
     const cls = (v) => (v.n ? ' class="n"' : v.cls ? ` class="${v.cls}"` : '');
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
@@ -1324,8 +1355,8 @@
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
-      : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${cust && SHARE_COLLS.has(e) ? 'shared ' : ''}${esc(ADD_LABEL[e])}</button></p>`;
-    return `<div class="scroll"><table class="stack ed${pick ? ' sel' : ''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
+      : `<p class="up"><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${cust && SHARE_COLLS.has(e) ? 'shared ' : ''}${esc(ADD_LABEL[e])}</button>${rows.length ? `<button class="x" data-grid="${esc(e + '|' + pid)}" aria-pressed="${grid}">${grid ? 'Back to the compact table' : 'Edit all columns in the table'}</button>` : ''}</p>`;
+    return bulkBar(e, pid) + `<div class="scroll${grid ? ' gridw' : ''}"><table class="stack ed${pick ? ' sel' : ''}${grid ? ' grid' : ''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
   }
 
   /* ---------- timeline ---------- */
@@ -1454,7 +1485,7 @@
       + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p>`
       + `<p><label class="fchip"><input type="checkbox" id="set-spSplit"${st.spSplit ? ' checked' : ''}> Put each kind of export in its own subfolder</label></p>`
       + (st.spSplit ? `<div class="grid2">${Object.entries(EXPORT_NAMES).map(([k, l]) => `<div><label for="sp-sub-${k}">${esc(l)} folder</label><input id="sp-sub-${k}" data-spsub="${k}" value="${esc(st.spSub[k] || l)}"></div>`).join('')}</div><p class="cs">Folders are created inside the export folder the first time something is saved there.</p>` : '')
-      + '</section>' + remRulesSettings();
+      + '</section>' + remRulesSettings() + diagSettings();
   }
   /** Fiscal quarters: the month Q1 starts and how the fiscal year is named. Default: Mavenir (Q1 Feb-Apr, FY named by the year it ends). */
   function fiscalSettings() {
@@ -1467,6 +1498,13 @@
       + `<p class="cs">${C.quarterMonths(st).map((m, i) => `Q${i + 1} ${m.replace('-', '–')}`).join(' · ')} · today is ${esc(q.label)}</p>`
       + (isDef ? '' : '<p><button class="x" id="set-fyreset">Reset to the Mavenir default</button></p>') + '</section>';
   }
+  function diagSettings() {
+    const l = diagRead(), errs = l.filter((e) => e.kind === 'error' || e.kind === 'busy').length;
+    return `<section class="pnl" id="s-diag"><h2>Diagnostics</h2><p class="cs" style="margin-top:0">A log kept in this browser of reading Excel files (sizes, counts, timings), errors, and times the page stopped responding. It holds no cell values, column names or sheet names. If something fails or freezes, download it and share it with whoever is fixing Delivery Desk.</p>`
+      + `<p class="cs">${plural(l.length, 'entry', 'entries')}${errs ? ` · ${plural(errs, 'problem')}` : ''}${l.length ? ' · latest ' + esc(fmtAt(l[l.length - 1].at)) : ''}</p>`
+      + `<p class="up"><button id="diag-dl"${l.length ? '' : ' disabled'}>Download log</button><button id="diag-copy"${l.length ? '' : ' disabled'}>Copy log</button><button class="x" id="diag-clear"${l.length ? '' : ' disabled'}>Clear</button></p></section>`;
+  }
+  const diagText = () => 'Delivery Desk diagnostics log\n' + diagRead().map((e) => `${e.at}\t${e.kind}\t${e.msg}${e.during ? '\tduring: ' + e.during : ''}${e.stack ? '\t' + e.stack : ''}`).join('\n') + '\n';
   /** Look: the compact default, or the Liquid Glass style. Per browser. */
   function setLook(v) {
     const look = v === 'glass' ? 'glass' : 'compact';
@@ -1635,7 +1673,7 @@
       + `<div><h3>By priority</h3><ul class="mini">${pri.map(([v, n]) => cell('urgency', v, (v === 'High' ? pill('p-bad', v) : v === 'Medium' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
       + `<div><h3>By severity</h3><ul class="mini">${sev.map(([v, n]) => cell('severity', v, (v === 'Critical' ? pill('p-bad', v) : v === 'High' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
       + `<div><h3>By owner</h3><ul class="mini">${ownerCounts.map(([k, [name, n]]) => cell('owner', k, esc(name), n)).join('')}</ul></div>`
-      + `</div><p class="cs">Select a count to list those open items below; select it again to clear.</p></details>`;
+      + `</div><p class="cs">Select a count to list those open items in the action register; select it again to clear.</p></details>`;
   }
   let obkOpen = true;
 
@@ -1643,6 +1681,9 @@
     const st = stats(p.id);
     const tabsList = cust ? PTABS_CUST.filter(([k]) => k !== 'invoicing' || cvo().invoicing) : PTABS;
     const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
+    const useWidgets = projMode === 'widgets';
+    const wid = useWidgets && tabsList.some(([k]) => k === projWid[p.id]) ? projWid[p.id] : null;
+    document.body.classList.toggle('wfull', !!wid);
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
       : EMAIL_KEYS.has(k) ? `<div class="cpw"><input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">${cpyFrom('pf-' + k, l.toLowerCase())}</div>`
@@ -1654,12 +1695,13 @@
     const people = [p.pm ? 'PM ' + esc(p.pm) : '', !cust && p.rvp ? 'RVP ' + esc(p.rvp) : '', !cust && p.dm ? 'DM ' + esc(p.dm) : ''].filter(Boolean).join(' · ');
     const head = `<a href="#portfolio" class="crumb">← ${cust ? esc(cust) : 'Portfolio'}</a><div class="head"><div><h1>${esc(p.name)}</h1>`
       + (cust
-        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint"><button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
+        ? `<p class="sub">${esc(p.customer || '')}${people ? ' · ' + people : ''}</p></div><div class="up noprint">${modeSwitch(p.id)}<button data-crm="${esc(p.id)}">Email this report</button></div></div>${custHiddenBar(p.id)}`
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
-          + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
+          + `<div class="up">${modeSwitch(p.id)}<a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
           + undoBar(p) + attnBar(p) + invoiceBar(p) + figs(st, p.id))
-      + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
+      + (useWidgets ? '' : `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`);
+    const bodyFor = (tab) => {
     let body = '';
     if (tab === 'overview') {
       const late = S.actions.filter((a) => a.pid === p.id && visible('actions', a) && actLate(a)).sort((a, b) => String(a.due).localeCompare(String(b.due))).slice(0, 5);
@@ -1667,7 +1709,9 @@
       const li = (e, r, right) => `<li><button class="rowbtn" data-edit="${e}" data-id="${esc(r.id)}">${esc(rowLabel(e, r))}</button><span>${right}</span></li>`;
       const o = cust ? cvo() : { runway: true, invoicing: true, risks: true, callout: false };
       const callout = cust && o.risks && o.callout ? S.risks.filter((k) => k.pid === p.id && visible('risks', k) && k.status !== 'Closed') : [];
+      const allA = S.actions.filter((a) => a.pid === p.id && visible('actions', a));
       body = (cust ? '' : healthPanel(p) + bvrPanel(p.id))
+        + (allA.some(C.isOpenAction) ? `<section class="pnl" id="s-openitems">${openBreakdown(p, allA)}</section>` : '')
         + (callout.length ? `<section class="pnl callout" id="s-callout"><h2>Risks we're calling out</h2><ul class="mini">${callout.map((k) => li('risks', k, `<span class="cs-i">${esc(k.mitigation || k.owner || '')}</span> <span class="cs-i">Impact</span> ${lvl(k.impact)}`)).join('')}</ul></section>` : '')
         + `<div class="cols2"><section class="pnl"><h2>Overdue actions</h2><ul class="mini">${late.map((a) => li('actions', a, `${tx(a.owner)} ${pill('p-bad', daysBetween(a.due, today) + 'd late')}`)).join('') || '<li class="cs-i">None overdue.</li>'}</ul></section>`
         + (o.risks && !callout.length ? `<section class="pnl"><h2>High risks</h2><ul class="mini">${risks.map((k) => li('risks', k, '<span class="cs-i">Impact</span> ' + lvl(k.impact))).join('') || '<li class="cs-i">No open high risks.</li>'}</ul></section>` : '') + '</div>'
@@ -1720,7 +1764,62 @@
         + `<section class="pnl"><h2>Delete project</h2><p class="cs" style="margin:0 0 10px">Moves the project, with all its milestones, billing, revenue, actions, risks, delays, stakeholders, activities, upgrades and handover checklist, to <a href="#deleted">Deleted projects</a>. It can be restored there for ${plural(S.settings.trashDays, 'day')}.</p>`
         + (canDeleteProject(p) ? `<button class="x" data-delp="${esc(p.id)}">Delete project</button>` : `<p class="cs-i">Only ${p.createdBy ? esc(userName(p.createdBy)) + ', who created it, or ' : ''}an admin can delete this project.</p>`) + '</section>';
     }
-    return head + `<div role="tabpanel">${body}</div>`;
+    return body;
+    };
+    if (useWidgets && wid) {
+      // One widget opened full screen: the sidebar and project header step aside; Esc or the back button returns.
+      const label = (tabsList.find(([k]) => k === wid) || [])[1];
+      const others = tabsList.map(([k, l]) => `<option value="${k}"${k === wid ? ' selected' : ''}>${esc(l)}</option>`).join('');
+      return `<div class="wfbar"><button class="pri" data-wback="${esc(p.id)}" title="Back to all widgets (Esc)">← All widgets</button><h1>${esc(p.name)} <span class="cs-i">· ${esc(label)}</span></h1>`
+        + `<label class="vh" for="wf-sw">Show another section</label><select id="wf-sw" data-pid="${esc(p.id)}">${others}</select></div>`
+        + undoBar(p) + `<div role="region" aria-label="${esc(label)}">${bodyFor(wid)}</div>`;
+    }
+    return head + (useWidgets ? widgetGrid(p, st, tabsList, badge) : `<div role="tabpanel">${bodyFor(tab)}</div>`);
+  }
+
+  /* ---------- project page as widgets ---------- */
+
+  let projMode = 'tabs';
+  try { projMode = localStorage.getItem('dd-pmode') === 'widgets' ? 'widgets' : 'tabs'; } catch (e) { /* storage blocked */ }
+  const projWid = {}; // project id -> widget open full screen (this browser only)
+  /** Leave a full-screen widget and return focus to its card. */
+  function closeWidget(pid) {
+    const k = projWid[pid]; delete projWid[pid]; drawer = null; render();
+    const c = document.querySelector(`[data-wopen="${k}"]`); if (c) { c.scrollIntoView({ block: 'center' }); c.focus({ preventScroll: true }); }
+  }
+  const setProjMode = (m) => { projMode = m; try { localStorage.setItem('dd-pmode', m); } catch (e) { /* storage blocked */ } };
+  const modeSwitch = (pid) => `<div class="pmseg" role="group" aria-label="Project page layout"><button data-pmode="tabs" data-pid="${esc(pid)}" aria-pressed="${projMode !== 'widgets'}" class="${projMode !== 'widgets' ? 'on' : ''}">Tabs</button><button data-pmode="widgets" data-pid="${esc(pid)}" aria-pressed="${projMode === 'widgets'}" class="${projMode === 'widgets' ? 'on' : ''}">Widgets</button></div>`;
+
+  /** A quick summary card for each project section; selecting one opens that section full screen. */
+  function widgetGrid(p, st, tabsList, badge) {
+    const mine = (coll) => S[coll].filter((x) => x.pid === p.id && visible(coll, x));
+    const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
+    const nextOf = (rows, open) => rows.filter((r) => open(r) && C.isDate(r.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+    const M = mine('milestones'), A = mine('actions'), K = mine('risks'), D = mine('delays'), V = mine('activities'), U = mine('upgrades'), H = S.handover.filter((h) => h.pid === p.id), Cs = mine('contacts');
+    const nm = nextOf(M, C.isOpenMilestone);
+    const openA = A.filter(C.isOpenAction), lateA = A.filter(actLate);
+    const hiK = K.filter((k) => k.status !== 'Closed' && (k.impact === 'High' || k.prob === 'High'));
+    const cnt = (xs, key, v) => xs.filter((a) => a[key] === v).length;
+    const body = {
+      overview: () => {
+        const last = (p.healthLog || [])[p.healthLog ? p.healthLog.length - 1 : 0];
+        return (cust ? '' : `<p>${pill(healthClass(p.health), p.health || 'Green')} ${last ? esc(String(last.note || '').length > 90 ? String(last.note).slice(0, 90) + '…' : String(last.note || '')) : '<span class="cs-i">No health updates yet.</span>'}</p>`)
+          + `<ul class="wl">${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${line('Open action items', openA.length)}${line('Overdue action items', lateA.length ? pill('p-bad', lateA.length) : 0)}${cust && !cvo().risks ? '' : line('Open high risks', hiK.length)}</ul>`;
+      },
+      financials: () => {
+        const v = bvrFor(p.id);
+        return `<ul class="wl">${line('Billing slipped', st.slipN ? esc(moneyShort(st.slipAmt)) + ' · ' + plural(st.slipN, 'milestone') : 'On plan')}${line('Billing overdue', st.ovN ? pill('p-bad', moneyShort(st.ovAmt)) : '–')}${line('Due in 30 days', esc(moneyShort(st.next30)))}${line('Revenue gap', st.gap ? esc(moneyShort(st.gap)) : 'None')}${line('Billed vs recognized', v.variance == null ? '–' : `${pct(v.billPct)} vs ${pct(v.revPct)}`)}</ul>`;
+      },
+      delivery: () => `<ul class="wl">${line('Milestones late', M.filter((m) => msSlip(m) > 0 || msLate(m)).length ? pill('p-bad', `${M.filter((m) => msSlip(m) > 0 || msLate(m)).length} of ${M.filter(C.isOpenMilestone).length}`) : `0 of ${M.filter(C.isOpenMilestone).length}`)}${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${cust && !cvo().delays ? '' : line('Delays logged', D.length ? `${plural(D.length, 'entry', 'entries')} · ${D.reduce((s, d) => s + C.delayDays(d), 0)}d` : 'None')}</ul>`,
+      invoicing: () => { const B = mine('billing'), nb = nextOf(B, C.isOpenBilling); return `<ul class="wl">${line('Billing milestones', B.length)}${line('Next', nb ? esc(nb.name) + ' · ' + fd(nb.forecast) : '–')}</ul>`; },
+      actions: () => `<ul class="wl">${line('Open action items', openA.length)}${line('Overdue', lateA.length ? pill('p-bad', lateA.length) : 0)}${line('High priority open', cnt(openA, 'urgency', 'High'))}${line('Critical severity open', cnt(openA, 'severity', 'Critical') ? pill('p-bad', cnt(openA, 'severity', 'Critical')) : 0)}${cust && !cvo().risks ? '' : line('Open risks', `${K.filter((k) => k.status !== 'Closed').length}${hiK.length ? ' · ' + hiK.length + ' high' : ''}`)}</ul>`,
+      ops: () => `<ul class="wl">${line('Activities open', V.filter((a) => a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold').length)}${line('Past their end date', V.filter(actLateOps).length ? pill('p-bad', V.filter(actLateOps).length) : 0)}${cust ? '' : line('Version changes', U.length)}${line('Environments', (p.systems || []).length)}</ul>`,
+      handover: () => { const done = H.filter((h) => !hoOpen(h)).length, late = H.filter(hoLate).length, pc = H.length ? Math.round(done / H.length * 100) : 0;
+        return H.length ? `<div class="bars"><div class="br"><span>${done} of ${H.length} complete</span><div class="tr"><i style="width:${pc}%"></i></div><span class="v">${pc}%</span></div></div><ul class="wl">${line('Overdue items', late ? pill('p-bad', late) : 0)}${line('Status', esc(handoverStatus(p.id)))}</ul>` : '<p class="cs-i">No handover checklist yet.</p>'; },
+      people: () => `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–')) + line('Project manager', esc(p.pm || '–')) + line('Delivery manager', esc(p.dm || '–'))}${line('Customer stakeholders', Cs.length)}</ul>`,
+    };
+    const cards = tabsList.map(([k, l]) => `<button class="wcard" data-wopen="${k}" data-pid="${esc(p.id)}"><span class="wh"><span>${esc(l)}</span>${badge[k] ? `<span class="bdg" title="Needs attention">${badge[k]}</span>` : ''}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span>${(body[k] || (() => ''))()}</button>`).join('');
+    return `<div class="wgrid" role="list" aria-label="Project sections">${cards}</div><p class="cs">Select a widget to open that section full screen. Press Esc or ← All widgets to come back.</p>`;
   }
 
   function delaysView() {
@@ -2091,7 +2190,18 @@
     const reg = first || authMode === 'register';
     const where = WS ? `the <b>${esc(wsName)}</b> workspace` : 'sample mode (this browser only)';
     const msg = authMsg ? `<p class="sub err" role="alert">${esc(authMsg)}</p>` : '';
-    const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''} required></div>`;
+    const keep = { 'au-name': authDraft.name, 'au-email': authDraft.email };
+    const f = (id, l, type, extra) => `<div><label for="${id}">${l}</label><input id="${id}" type="${type}" ${extra || ''}${keep[id] ? ` value="${esc(keep[id])}"` : ''} required></div>`;
+    const stuck = authDraft.email && (wrongPin[lc(authDraft.email)] || 0) >= 3 && findUser(authDraft.email);
+    if (authMode === 'reset') {
+      return `<section class="pnl authbox"><h1>Reset your PIN</h1><p class="sub">${WS
+        ? 'Ask an admin for a reset code: in Delivery Desk they open <b>Audit log</b>, find you under <b>People with an account</b> and select <b>Reset PIN</b>. The code works once, for 24 hours.'
+          + ((S.users || []).filter((u) => u.admin).length ? ` Admins here: ${esc((S.users || []).filter((u) => u.admin).map((u) => u.name).join(', '))}.` : '')
+        : 'In sample mode accounts are kept in this browser, so you can set a new PIN here.'}</p>`
+        + `<form id="authform" data-mode="reset" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${WS ? f('au-code', 'Reset code from the admin', 'text', 'inputmode="numeric" autocomplete="one-time-code"') : ''}`
+        + `${f('au-pin', 'New PIN or password (at least 4 characters)', 'password', 'autocomplete="new-password" minlength="4"')}${f('au-pin2', 'Repeat it', 'password', 'autocomplete="new-password" minlength="4"')}`
+        + `${msg}<p class="up"><button class="pri" type="submit">Set the new PIN and sign in</button><button type="button" id="au-tosignin">Back to sign in</button></p></form></section>`;
+    }
     const body = reg
       ? `<h1>${first ? 'Create the first account' : 'Create your account'}</h1><p class="sub">Sign-in for ${where}. ${first ? 'No one has an account here yet.' : ''}</p>`
         + `<form id="authform" data-mode="register" class="auth">${f('au-name', 'Your name', 'text', 'autocomplete="name"')}${f('au-email', 'Work email', 'email', 'autocomplete="email"')}`
@@ -2099,7 +2209,7 @@
         + `${msg}<p class="up"><button class="pri" type="submit">Create account and sign in</button>${first ? '' : '<button type="button" id="au-tosignin">I already have an account</button>'}</p></form>`
       : `<h1>Sign in</h1><p class="sub">Sign in to ${where}.</p>`
         + `<form id="authform" data-mode="signin" class="auth">${f('au-email', 'Work email', 'email', 'autocomplete="username"')}${f('au-pin', 'PIN or password', 'password', 'autocomplete="current-password"')}`
-        + `${msg}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
+        + `${msg}${stuck ? '<p class="sub">Forgotten your PIN? <button type="button" class="tl" id="au-toreset">Reset your PIN</button></p>' : ''}<p class="up"><button class="pri" type="submit">Sign in</button><button type="button" id="au-toreg">New here? Create your account</button></p></form>`;
     return `<section class="pnl authbox">${body}<p class="sub">Project details show only after sign-in. Sign-in also records who makes each change in the audit log. Who can open the files at all is controlled by the SharePoint folder's permissions.${WS ? '' : ' In sample mode accounts are kept in this browser.'}</p></section>`;
   }
 
@@ -2121,7 +2231,9 @@
     const admins = (S.users || []).filter((u) => u.admin).length;
     const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
       + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
-      + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
+      + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-pinreset="${esc(u.email)}">Reset PIN</button><button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div>`
+      + (lastResetCode && lastResetCode.email === u.email ? `<div class="cs">Give ${esc(u.name)} this one-time code: <b class="code">${esc(lastResetCode.code)}</b> (valid 24 hours). They choose <b>Reset your PIN</b> on the sign-in page.</div>` : u.reset && Date.parse(u.reset.until) > Date.now() ? `<div class="cs-i">PIN reset code issued, valid until ${esc(when(u.reset.until))}</div>` : '')
+      + '</td></tr>').join('');
     return `<div class="head"><div><h1>Audit log</h1><p class="sub">${admin ? 'Every sign-in and change by everyone' : 'Your own sign-ins and changes. Admins see everyone’s'}, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
       + `<section class="pnl"><div class="up auditf">${admin ? `<label>User <select id="af-user"><option value="">Everyone</option>${users.map((u) => opt(u, u, f.user)).join('')}</select></label>` : ''}`
       + `<label>Action <select id="af-action"><option value="">All actions</option>${actions.map((a) => opt(a, a, f.action)).join('')}</select></label>`
@@ -2192,6 +2304,7 @@
       + navProjects.map((x) => `<a href="#p-${esc(x.id)}" class="pj${p && p.id === x.id ? ' on' : ''}"${p && p.id === x.id ? ' aria-current="page"' : ''} title="${esc(x.name)}${cust ? '' : ` (${hname[x.health] || 'healthy'})`}"><b class="pj-ini" aria-hidden="true">${esc(projIni(x.name))}</b>${cust ? '' : `<i class="hd" style="background:${health[x.health] || health.Green}"></i>`}<span>${esc(x.name)}</span></a>`).join('');
     jumpbox.innerHTML = `<select id="jump" aria-label="Open project"><option value="">Open project…</option>${navProjects.map((x) => `<option value="${esc(x.id)}"${p && p.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     document.body.classList.toggle('custmode', !!cust);
+    document.body.classList.remove('wfull'); // a project widget opened full screen sets it again
     if (h === 'audit') { if (!auditCache) refreshAudit(); app.innerHTML = auditView(); }
     else if (h === 'customer') app.innerHTML = customerPicker();
     else if (h === 'deleted') app.innerHTML = trashView();
@@ -2297,6 +2410,7 @@
     const r = (S[coll] || []).find((x) => x.id === Number(el.dataset.id));
     if (!r) return;
     const old = Array.isArray(r[k]) ? r[k].join(', ') : r[k];
+    if (coll === 'projects' && k === 'name' && !el.value.trim()) { el.value = r.name; return; } // a project always has a name
     const wasClosed = isClosedRow(coll, r);
     if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
       && !(coll === 'billing' && linked(proj(r.pid)))) {
@@ -2395,16 +2509,68 @@
   }
 
   /** Read a File into {sheets by name, opts for date parsing}. Dates come back as Excel serials (no cellDates). */
-  async function readWorkbook(file) {
+  /* Limits checked before and after reading a workbook, so a very large file stops with a clear message instead of
+   * freezing the page. Formatting applied to whole columns makes Excel report a used range of a million rows;
+   * the range is trimmed to the cells that hold something before any sheet is read. */
+  const MAX_FILE_MB = 30, MAX_SHEET_CELLS = 1500000;
+  const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+  async function readWorkbook(file, why) {
     await loadSheetJS();
-    const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const what = why || 'import';
+    diag('step', `Read workbook for ${what}: ${mb(file.size)}, ${(file.name.match(/\.\w+$/) || [''])[0]}`);
+    if (file.size > MAX_FILE_MB * 1048576) {
+      diag('error', `Stopped: file is ${mb(file.size)}, over the ${MAX_FILE_MB} MB limit`);
+      throw new Error(`This file is ${mb(file.size)}. Delivery Desk reads Excel files up to ${MAX_FILE_MB} MB. Save a copy with only the sheets it needs (pictures and pivot caches make files large) and use that`);
+    }
+    await new Promise((r) => setTimeout(r, 30)); // let "Reading…" show before the browser is busy
+    const t0 = performance.now();
+    const buf = await file.arrayBuffer();
+    diag('step', `Parsing workbook (${mb(buf.byteLength)})`);
+    let wb;
+    try { wb = window.XLSX.read(buf, { type: 'array', cellStyles: false, bookVBA: false }); } catch (e) { diagErr('Parse', e); throw e; }
+    const XL = window.XLSX, sizes = [];
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name];
+      if (!ws) continue;
+      let r1 = -1, c1 = -1, n = 0;
+      for (const k in ws) {
+        if (k[0] === '!') continue;
+        const cell = ws[k];
+        if (!cell || cell.v === undefined || cell.v === '' || cell.v === null) continue;
+        const a = XL.utils.decode_cell(k);
+        if (a.r > r1) r1 = a.r; if (a.c > c1) c1 = a.c; n++;
+      }
+      const before = ws['!ref'] || '';
+      ws['!ref'] = r1 < 0 ? 'A1:A1' : XL.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r1, c: c1 } });
+      ws['!ddcells'] = (r1 + 1) * (c1 + 1);
+      sizes.push(`${r1 + 1} rows x ${c1 + 1} cols (${n} filled${before && before !== ws['!ref'] ? ', range trimmed from ' + before.split(':')[1] : ''})`);
+    }
+    diag('step', `Parsed in ${Math.round(performance.now() - t0)} ms: ${wb.SheetNames.length} sheets: ${sizes.join('; ')}`);
     const props = (wb.Workbook && wb.Workbook.WBProps) || {};
     const opts = { date1904: !!props.date1904, SSF: window.XLSX.SSF };
-    const rows = (name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: true, defval: '' });
+    const rows = (name) => { checkSheet(wb, name); return window.XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: true, defval: '' }); };
     return { wb, opts, rows };
   }
-
-  const sheetArrays = (wb, name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+  function checkSheet(wb, name) {
+    const n = (wb.Sheets[name] || {})['!ddcells'] || 0;
+    if (n > MAX_SHEET_CELLS) {
+      diag('error', `Stopped: a sheet has ${n} cells, over the ${MAX_SHEET_CELLS} limit`);
+      throw new Error(`The sheet “${name}” is too large to read here (${n.toLocaleString('en-US')} cells; the limit is ${MAX_SHEET_CELLS.toLocaleString('en-US')}). Copy the rows and columns Delivery Desk needs into a smaller sheet`);
+    }
+  }
+  /* Rows of a sheet as arrays, read once per workbook and sheet (the column windows re-render on every choice). */
+  const aoaCache = new WeakMap();
+  function sheetArrays(wb, name) {
+    let m = aoaCache.get(wb);
+    if (!m) aoaCache.set(wb, (m = new Map()));
+    if (!m.has(name)) {
+      checkSheet(wb, name);
+      const t0 = performance.now();
+      m.set(name, window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }));
+      diag('step', `Sheet rows read: ${m.get(name).length} in ${Math.round(performance.now() - t0)} ms`);
+    }
+    return m.get(name);
+  }
 
   /* ---------- column mapping for any finance sheet ----------
    * When a workbook has no Billing and Revenue sheets (or the user asks), a window lists the sheet's columns and the
@@ -2459,6 +2625,14 @@
   }
   function mapperHtml() {
     if (!mapper) return '';
+    try { return mapperHtmlInner(); } catch (e) {
+      diagErr('Column window', e);
+      const msg = e.message; mapper = null;
+      pendingToast = 'Could not show the columns: ' + msg + '. Details are in Settings → Diagnostics.';
+      return '';
+    }
+  }
+  function mapperHtmlInner() {
     const p = proj(mapper.pid);
     if (!p || cust) { mapper = null; return ''; }
     const { wb, opts, file } = mapper.ctx, m = mapper.map;
@@ -2545,13 +2719,13 @@
         if (fh.requestPermission && (await fh.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission to read the file was not given');
         file = await fh.getFile();
       }
-      const { wb, opts } = await readWorkbook(file);
+      const { wb, opts } = await readWorkbook(file, 'billing and revenue columns');
       openMapper(pid, { file, wb, opts }, async (note) => {
         const q = proj(pid);
         if (q && WS && (q.srcRel || q.srcLocal)) q.srcMod = file.lastModified;
         pendingToast = note; delete srcErr[pid]; save();
       });
-    } catch (e) { if (msg) msg.textContent = 'Could not read the file: ' + e.message + '.'; }
+    } catch (e) { diagErr('Map columns', e); if (msg) msg.textContent = 'Could not read the file: ' + e.message + '.'; }
   }
   function mapSummary(p) {
     const m = p.finMap;
@@ -2563,7 +2737,7 @@
   async function importFin(file, pid) {
     const p = proj(pid);
     if (!p) throw new Error('That project no longer exists');
-    const { wb, opts, rows } = await readWorkbook(file);
+    const { wb, opts, rows } = await readWorkbook(file, 'billing and revenue source');
     const ctx = { file, wb, opts };
     const needMap = (why) => Object.assign(new Error(why), { needMap: ctx });
     const own = { defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' };
@@ -2655,7 +2829,7 @@
       const p = proj(pid);
       if (!p) throw new Error('That project no longer exists');
       if (coll === 'billing' && linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
-      const { wb, opts, rows } = await readWorkbook(file);
+      const { wb, opts, rows } = await readWorkbook(file, IMPORT_NAME[coll] + ' import');
       const saved = layoutOf(p, coll) || (S.settings.lastLayouts || {})[coll] || null;
       const sheet = (saved && wb.SheetNames.includes(saved.sheetName) && saved.sheetName)
         || wb.SheetNames.find((n) => IMPORT_SHEET[coll].test(n) && !/sub.?task|comment/i.test(n)) || wb.SheetNames[0];
@@ -2668,7 +2842,8 @@
       rerender();
       const f = document.getElementById('im-save') || document.getElementById('im-sheet'); if (f) f.focus();
     } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+      diagErr('Import ' + coll, err);
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '. Details are in Settings → Diagnostics.';
     }
   }
   function closeImporter() {
@@ -2712,6 +2887,14 @@
   }
   function importerHtml() {
     if (!importer) return '';
+    try { return importerHtmlInner(); } catch (e) {
+      diagErr('Import window', e);
+      const msg = e.message; importer = null;
+      pendingToast = 'Could not read the sheet: ' + msg + '. Details are in Settings → Diagnostics.';
+      return '';
+    }
+  }
+  function importerHtmlInner() {
     const im = importer, p = proj(im.pid);
     if (!p || cust) { importer = null; return ''; }
     const aoa = sheetArrays(im.wb, im.sheet), t = C.sheetTable(aoa, im.headerRow);
@@ -2913,6 +3096,59 @@
       + `<div class="up"><button class="pri" id="undo-imp" data-pid="${esc(p.id)}">Undo</button><button class="x" id="undo-keep" data-pid="${esc(p.id)}">Keep it</button></div></div></section>`;
   }
   /** "Delete selected" for registers with ticked rows. */
+  /* ---------- edit in the table, and change many rows at once ---------- */
+  const gridOn = new Set();   // "coll|pid" registers shown with every column editable (this browser only)
+  const bulkDraft = {};       // "coll|pid" -> { k, v, note }
+  const BULK_SKIP = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes', 'links', 'logged']);
+  const bulkFields = (coll) => SCHEMA[coll].filter((c) => c.k && !BULK_SKIP.has(c.k) && !c.multi && !(cust && CUST_HIDDEN.has(c.k)));
+  const selRows = (coll, pid) => (sel[coll] ? S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)) : []);
+  function bulkBar(coll, pid) {
+    const rows = selRows(coll, pid);
+    if (!rows.length || cust && !SHARE_COLLS.has(coll)) return '';
+    const key = coll + '|' + pid, fs = bulkFields(coll), b = bulkDraft[key] || (bulkDraft[key] = { k: fs.some((c) => c.k === 'status') ? 'status' : fs[0].k, v: '', note: '' });
+    const c = fs.find((x) => x.k === b.k) || fs[0], r0 = rows[0];
+    const opts = c.o ? optsOf(c, r0) : null;
+    const val = opts ? `<select id="bk-v" data-bv="${esc(key)}" aria-label="New value"><option value="">Choose…</option>${opts.map((o) => `<option value="${esc(o)}"${o === b.v ? ' selected' : ''}>${esc(c.lab ? c.lab(o, r0) : o === '' ? (c.blank || 'Not set') : o)}</option>`).join('')}</select>`
+      : `<input id="bk-v" data-bv="${esc(key)}" type="${c.t === 'date' ? 'date' : 'text'}"${c.t === 'num' ? ' inputmode="decimal"' : ''} value="${esc(b.v)}" aria-label="New value">`;
+    return `<div class="bulk" role="group" aria-label="Change the selected rows"><span>${plural(rows.length, 'row')} selected · Set</span>`
+      + `<select id="bk-k" data-bk="${esc(key)}" aria-label="Field to change">${fs.map((x) => `<option value="${esc(x.k)}"${x.k === c.k ? ' selected' : ''}>${esc(withLabel(coll, x, pid).l)}</option>`).join('')}</select><span>to</span>${val}`
+      + `<input id="bk-n" data-bn="${esc(key)}" value="${esc(b.note)}" placeholder="Comment (needed to reopen closed items)" aria-label="Comment added to each row">`
+      + `<button class="pri" data-bapply="${esc(key)}">Apply to ${rows.length}</button><button class="x" data-bclear="${esc(coll)}">Clear selection</button></div>`;
+  }
+  function bulkApply(key) {
+    const [coll, pidS] = key.split('|'), pid = Number(pidS), b = bulkDraft[key], rows = selRows(coll, pid);
+    const c = bulkFields(coll).find((x) => x.k === b.k);
+    if (!c || !rows.length) return;
+    if (c.o && !b.v && !(optsOf(c, rows[0]) || []).includes('')) { say('Choose the new value first.'); return; }
+    const note = (b.note || '').trim();
+    const reopening = c.k === 'status' && CLOSED[coll] ? rows.filter((r) => isClosedRow(coll, r) && !isClosedRow(coll, Object.assign({}, r, { status: b.v, actual: '' }))) : [];
+    if (reopening.length && note.length < 3) { say(`${plural(reopening.length, 'selected row is', 'selected rows are')} closed. Add a comment that says why ${reopening.length === 1 ? 'it is' : 'they are'} being reopened.`); const n = document.getElementById('bk-n'); if (n) n.focus(); return; }
+    const snap = snapRows(pid, [coll]);
+    let n = 0;
+    for (const r of rows) {
+      const isRe = reopening.includes(r);
+      if (isRe) {
+        // Same as Reopen in the drawer: the comment goes into the history.
+        const from = r.status; r.status = b.v;
+        if ((coll === 'milestones' || coll === 'billing') && r.actual) r.actual = '';
+        if (coll === 'handover') r.completed = '';
+        if ('closed' in r) r.closed = '';
+        addHist(r, { what: 'Reopened', from, to: b.v, note });
+        audit('Reopened', `${ADD_LABEL[coll]} “${rowLabel(coll, r)}”: ${from} → ${b.v}. ${note}`, r.pid);
+        n++; continue;
+      }
+      const before = JSON.stringify(r);
+      const fake = { dataset: { e: coll, k: c.k, id: String(r.id) }, value: c.t === 'num' ? String(b.v) : b.v, type: '', id: '', classList: { contains: (x) => x === 'money' && c.t === 'num' }, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; } };
+      onFieldChange(fake);
+      if (note && HIST_COLLS.has(coll)) addHist(r, { what: 'Comment', note });
+      if (JSON.stringify(r) !== before) n++;
+    }
+    recordUndo(pid, snap, `Changed ${plural(n, 'row')}: ${c.l}`, '');
+    b.note = '';
+    save();
+    pendingToast = `${c.l} set on ${plural(n, 'row')}.`;
+    rerender();
+  }
   function delSelBtn(coll, pid) {
     if (cust || !sel[coll]) return '';
     const n = S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).length;
@@ -3111,10 +3347,10 @@
     const used = (n) => S.activities.concat(S.upgrades).filter((r) => r.pid === p.id && r.system === n).length;
     const rows = (p.systems || []).map((x, i) => `<tr><td data-l="Name"><input id="sys-name-${i}" data-sysname="${i}" data-pid="${esc(p.id)}" value="${esc(x.name)}" aria-label="Environment name"></td>`
       + `<td data-l="Type"><select id="sys-type-${i}" data-systype="${i}" data-pid="${esc(p.id)}" aria-label="Environment type">${C.SYSTEM_TYPES.map((t) => `<option${t === x.type ? ' selected' : ''}>${t}</option>`).join('')}</select></td>`
-      + `<td data-l="Used by" class="n">${used(x.name) || '–'}</td><td data-l=""><button class="ic" data-sysdel="${i}" data-pid="${esc(p.id)}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`).join('')
-      || '<tr><td class="empty" colspan="4">No environments yet.</td></tr>';
+      + `<td data-l=""><button class="ic" data-sysdel="${i}" data-pid="${esc(p.id)}" aria-label="Remove ${esc(x.name)}" title="Remove${used(x.name) ? ` (${plural(used(x.name), 'activity or upgrade', 'activities and upgrades')} use it)` : ''}">×</button></td></tr>`).join('')
+      || '<tr><td class="empty" colspan="3">No environments yet.</td></tr>';
     return `<section class="pnl" id="s-systems"><h2>Environments</h2><p class="cs" style="margin:0 0 10px">Name each environment this project works on and give it a type, for example Lab 1 and Lab 2 (Lab), Pre-prod (Staging), Prod-East and Prod-West (Production). Activities and upgrades pick from this list; renaming one updates them too.</p>`
-      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Type</th><th class="n">Used by</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Type</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
       + `<p><button data-sysadd="${esc(p.id)}">+ Add environment</button></p></section>`;
   }
   function sysChange(el) {
@@ -3642,6 +3878,7 @@
   }
 
   /** Re-read linked workbooks that are newer than the last import. Runs inside the workspace lock. */
+  const srcFailed = {}; // project id -> lastModified of a workbook version that failed to read
   async function syncSources() {
     if (!WS) return;
     let changed = false;
@@ -3656,7 +3893,11 @@
         // Only newer files: an older copy still syncing must never roll the data back.
         if (f.lastModified > (Number(p.srcMod) || 0)) {
           if (typing()) continue;
+          // A version that already failed is not read again every 20 seconds (a large file would freeze the page each time).
+          if (srcFailed[p.id] === f.lastModified) continue;
+          srcFailed[p.id] = f.lastModified;
           pendingToast = await importFin(f, p.id);
+          delete srcFailed[p.id];
           p.srcMod = f.lastModified;
           save();
           changed = true;
@@ -3664,9 +3905,10 @@
         setErr(p.id, '');
       } catch (e) {
         if (e.needMap) { setErr(p.id, e.message + '. Select Map columns.'); continue; }
+        if (e.name !== 'NotFoundError') diagErr('Automatic re-read', e);
         setErr(p.id, e.name === 'NotFoundError'
           ? `Can’t find ${p.srcRel || p.srcFile}. Check that the folder is still syncing, or choose the file again.`
-          : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It will be tried again.`);
+          : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It is read again when the file changes, or select Read now. Details are in Settings → Diagnostics.`);
       }
     }
     if (changed && !typing()) queueRender();
@@ -3713,7 +3955,8 @@
         pendingToast = note;
         save();
       } catch (e) {
-        srcErr[pid] = 'Could not read the file: ' + e.message + '.';
+        diagErr('Link workbook', e);
+        srcErr[pid] = 'Could not read the file: ' + e.message + '. Details are in Settings → Diagnostics.';
       }
     });
     queueRender();
@@ -3738,6 +3981,7 @@
     } catch (e) {
       const p = proj(pid) || start;
       if (e.needMap) { delete srcErr[pid]; openMapper(pid, e.needMap, async (note) => { const q = proj(pid); if (q) q.srcMod = e.needMap.file.lastModified; pendingToast = note; save(); }); return; }
+      diagErr('Read now', e);
       srcErr[pid] = e.name === 'NotFoundError' ? `Can’t find ${p.srcRel || p.srcFile}.` : e.message;
     }
     queueRender();
@@ -3868,6 +4112,8 @@
       if (invm) { e.preventDefault(); closeInvoice(); return; }
       if (crm) { e.preventDefault(); closeCrm(); return; }
       if (drawer) { e.preventDefault(); closeDrawer(); return; }
+      const wb = document.querySelector('[data-wback]');
+      if (wb && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target || {}).tagName || '')) { e.preventDefault(); closeWidget(wb.dataset.wback); return; }
       if (document.body.classList.contains('menu-open')) {
         e.preventDefault(); document.body.classList.remove('menu-open'); syncMenuAria();
         const b = document.getElementById('menu'); if (b) b.focus();
@@ -3917,6 +4163,7 @@
       for (const r of S[coll].filter((x) => x.pid === pid && shownRow(coll, x))) { if (el.checked) sel[coll].add(r.id); else sel[coll].delete(r.id); }
       queueRender(); return;
     }
+    if (el.id === 'wf-sw') { projWid[el.dataset.pid] = el.value; projTab[el.dataset.pid] = el.value; drawer = null; render(); window.scrollTo(0, 0); const f = document.getElementById('wf-sw'); if (f) f.focus(); return; }
     if (el.id === 'ai-org' || el.id === 'ai-group' || el.id === 'ai-owner') { const f = actF[el.dataset.pid] || (actF[el.dataset.pid] = {}); f[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-pm' || el.id === 'fl-rvp') { pf[el.id.slice(3)] = el.value; rerender(); return; }
     if (el.id === 'fl-q' || el.id === 'hm-note' || /^inv-/.test(el.id)) return;
@@ -3943,6 +4190,9 @@
       S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSub: sub })); save(); audit('Changed', `Settings: ${EXPORT_NAMES[el.dataset.spsub]} export folder → ${S.settings.spSub[el.dataset.spsub] || EXPORT_NAMES[el.dataset.spsub]}`); rerender(); return;
     }
     if (el.dataset.rr) { remRuleChange(el); return; }
+    if (el.dataset.bk) { bulkDraft[el.dataset.bk] = Object.assign(bulkDraft[el.dataset.bk] || {}, { k: el.value, v: '' }); rerender(); return; }
+    if (el.dataset.bv) { bulkDraft[el.dataset.bv].v = el.value; return; }
+    if (el.dataset.bn) { bulkDraft[el.dataset.bn].note = el.value; return; }
     if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
     if (el.dataset.cvo) {
       const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
@@ -3968,7 +4218,8 @@
       if (msg) msg.textContent = 'Reading ' + f.name + '…';
       importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => {
         if (err.needMap) { if (msg) msg.textContent = ''; openMapper(pid, err.needMap); return; }
-        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.';
+        diagErr('Upload billing and revenue', err);
+        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '. Details are in Settings → Diagnostics.';
       });
       return;
     }
@@ -4016,8 +4267,29 @@
     e.preventDefault();
     const v = (id) => (document.getElementById(id) || {}).value || '';
     const email = C.emailOrBlank(v('au-email')).toLowerCase(), pin = v('au-pin');
-    const fail = (m) => { authMsg = m; rerender(); };
+    authDraft.email = v('au-email'); if (document.getElementById('au-name')) authDraft.name = v('au-name');
+    const fail = (m) => { authMsg = m; rerender(); const f2 = document.getElementById('au-pin'); if (f2 && authDraft.email) f2.focus(); };
     if (!email) return fail('Enter a valid work email.');
+    if (e.target.dataset.mode === 'reset') {
+      const u = findUser(email);
+      if (pin.length < 4) return fail('Use at least 4 characters for the PIN or password.');
+      if (pin !== v('au-pin2')) return fail('The two PINs don’t match.');
+      if (!u) return fail('There is no account for that email here.');
+      if (WS) {
+        const r = u.reset, code = v('au-code').replace(/\s+/g, '');
+        if (!r || Date.parse(r.until) < Date.now()) return fail('There is no valid reset code for this account. Ask an admin for a new one.');
+        let ok = false;
+        try { ok = (await pinHash(code, r.salt, 100000)) === r.hash; } catch (err) { return fail(err.message || 'Reset failed.'); }
+        if (!ok) { audit('Failed sign-in', 'Wrong PIN reset code', null, { email, name: u.name }); return fail('That reset code is not right.'); }
+      }
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16))), iter = 300000;
+      try { u.hash = await pinHash(pin, salt, iter); } catch (err) { return fail(err.message || 'Reset failed.'); }
+      u.salt = salt; u.iter = iter; delete u.reset;
+      save(); setMe(u); authMsg = ''; authMode = 'signin'; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
+      audit('PIN reset', u.name + ' <' + email + '>');
+      audit('Signed in', '');
+      rerender(); return;
+    }
     if (e.target.dataset.mode === 'register') {
       const name = v('au-name').trim();
       if (!name) return fail('Enter your name.');
@@ -4049,16 +4321,24 @@
       failCount++;
       if (failCount >= 5) { lockUntil = Date.now() + 30000; failCount = 0; }
       saveLock();
+      if (u) wrongPin[email] = (wrongPin[email] || 0) + 1;
       audit('Failed sign-in', u ? 'Wrong PIN' : 'No account for this email', null, { email, name: u ? u.name : '' });
-      return fail('That email and PIN don’t match an account here.');
+      return fail('That email and PIN don’t match an account here.' + (u && wrongPin[email] >= 3 ? ' You can reset your PIN below.' : ''));
     }
-    setMe(u); authMsg = ''; failCount = 0; lockUntil = 0; saveLock();
+    setMe(u); authMsg = ''; failCount = 0; lockUntil = 0; saveLock(); delete wrongPin[email];
     audit('Signed in', '');
     rerender();
   });
 
+  // A new project's placeholder name clears when you click into it, so you can type the real name straight away.
+  app.addEventListener('focusin', (e) => { if (e.target.id === 'pf-name' && e.target.value === 'New project') e.target.value = ''; });
+  app.addEventListener('focusout', (e) => { if (e.target.id === 'pf-name' && !e.target.value.trim()) { const p = proj(e.target.dataset.id); if (p) e.target.value = p.name; } });
   app.addEventListener('input', (e) => {
     const id = e.target.id;
+    if (id === 'au-name') { authDraft.name = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.bn && bulkDraft[e.target.dataset.bn]) { bulkDraft[e.target.dataset.bn].note = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.bv && bulkDraft[e.target.dataset.bv] && e.target.tagName === 'INPUT') { bulkDraft[e.target.dataset.bv].v = e.target.value; return; }
+    if (id === 'au-email') { authDraft.email = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.cmkey) { cmDraft[e.target.dataset.cmkey] = e.target.value; return; }
     if (id === 'ro-note') { const k2 = e.target.dataset.rokey; reopenDraft[k2] = Object.assign(reopenDraft[k2] || {}, { note: e.target.value }); return; }
@@ -4107,6 +4387,9 @@
       return;
     }
     if (d.reopen) { reopenItem(d.reopen); return; }
+    if (d.grid) { if (gridOn.has(d.grid)) gridOn.delete(d.grid); else gridOn.add(d.grid); rerender(); return; }
+    if (d.bapply) { bulkApply(d.bapply); return; }
+    if (d.bclear) { sel[d.bclear].clear(); rerender(); return; }
     if (d.cmadd) { addComment(d.cmadd); return; }
     if (el.id === 'undo-imp') { if (confirmed(el, 'Click again to undo')) undoImport(Number(d.pid)); return; }
     if (el.id === 'undo-keep') { const p = proj(d.pid); if (p) { p.lastImport = null; save(); rerender(); } return; }
@@ -4133,6 +4416,9 @@
     if (d.look) { setLook(d.look); rerender(); return; }
     if (d.theme) { setTheme(d.theme); rerender(); return; }
     if (d.edit) { openDrawer(d.edit, Number(d.id)); return; }
+    if (d.pmode) { setProjMode(d.pmode); delete projWid[d.pid]; drawer = null; rerender(); const b = document.querySelector(`[data-pmode="${d.pmode}"]`); if (b) b.focus(); return; }
+    if (d.wopen) { projWid[d.pid] = d.wopen; projTab[d.pid] = d.wopen; drawer = null; render(); window.scrollTo(0, 0); const b = document.querySelector('[data-wback]'); if (b) b.focus(); return; }
+    if (d.wback) { closeWidget(d.wback); return; }
     if (d.ptab) {
       projTab[d.pid] = d.ptab; drawer = null; rerender();
       const sec = d.goSys && document.getElementById('s-systems');
@@ -4145,6 +4431,7 @@
     if (d.readfin) { readFin(Number(d.readfin)); return; }
     if (el.id === 'au-toreg') { authMode = 'register'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-tosignin') { authMode = 'signin'; authMsg = ''; rerender(); return; }
+    if (el.id === 'au-toreset') { authMode = 'reset'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-refresh') { auditCache = null; refreshAudit(); rerender(); return; }
     if (el.id === 'au-csv') {
       loadAudit().then((list) => {
@@ -4163,6 +4450,18 @@
       if (!u || (u.admin && S.users.filter((x) => x.admin).length < 2)) return;
       u.admin = !u.admin;
       save(); audit(u.admin ? 'Admin granted' : 'Admin removed', u.name + ' <' + u.email + '>'); rerender(); return;
+    }
+    if (d.pinreset && isAdmin()) {
+      const u = findUser(d.pinreset);
+      if (!u || (me && u.email === me.email)) return;
+      const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+      const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+      pinHash(code, salt, 100000).then((h) => {
+        u.reset = { salt, hash: h, until: new Date(Date.now() + 86400000).toISOString(), by: me ? me.name : '' };
+        lastResetCode = { email: u.email, code };
+        save(); audit('PIN reset started', u.name + ' <' + u.email + '>'); rerender();
+      }, (err) => say('Could not start the reset: ' + err.message));
+      return;
     }
     if (d.rmuser) {
       if (!isAdmin() || !confirmed(el, 'Click again to remove')) return;
@@ -4249,6 +4548,12 @@
       list.splice(Number(d.rvpdel), 1); save(); audit('Deleted', `RVP ${x.name}`); rerender(); return;
     }
     if (el.id === 'rr-reset' && isAdmin()) { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: C.normalizeRules(null) })); save(); audit('Changed', 'Reminder rules reset to the original schedule'); rerender(); return; }
+    if (el.id === 'diag-dl') {
+      const a = document.createElement('a'), url = URL.createObjectURL(new Blob([diagText()], { type: 'text/plain' }));
+      a.href = url; a.download = `delivery-desk-diagnostics-${today}.txt`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); return;
+    }
+    if (el.id === 'diag-copy') { copyText(diagText(), 'Diagnostics log copied.'); return; }
+    if (el.id === 'diag-clear') { if (!confirmed(el, 'Click again to clear')) return; try { localStorage.removeItem(DIAG_KEY); } catch (e) { /* blocked */ } rerender(); return; }
     if (el.id === 'set-fyreset') {
       S.settings = C.normalizeSettings(Object.assign({}, S.settings, C.DEFAULT_FY));
       save(); audit('Changed', 'Settings: fiscal quarters reset to the default'); rerender(); return;
@@ -4281,6 +4586,7 @@
     if (d.aik) {
       const f = actF[d.pid] || (actF[d.pid] = { org: '', group: '' }), k = d.aik, v = d.aiv || '';
       if (f[k] === v && f.open) { f[k] = ''; f.open = !!(f.owner || f.severity || f.urgency); } else { f[k] = v; f.open = true; }
+      projTab[d.pid] = 'actions'; if (projMode === 'widgets') projWid[d.pid] = 'actions'; // counts on Overview open the register
       rerender(); const s2 = document.getElementById('s-actions'); if (s2) s2.scrollIntoView({ block: 'start' }); return;
     }
     if (d.sysadd) {
@@ -4426,10 +4732,12 @@
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users, settings: S.settings }); save(); audit('Loaded sample projects', ''); rerender(); return; }
     if (el.id === 'addP') {
       const id = nextId();
-      S.projects.push({ id, name: 'New project', customer: '', pm: '', pmEmail: '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
+      // The person creating the project starts as its project manager (and delivery manager); both can be changed.
+      S.projects.push({ id, name: 'New project', customer: '', pm: me ? me.name : '', pmEmail: me ? me.email : '', rvp: '', rvpEmail: '', dm: me ? me.name : '', dmEmail: me ? me.email : '', ptype: ptype === 'All' ? '' : ptype,
         oracle: '', dyn: '', funding: '', health: 'Green', healthLog: [], groups: [], systems: C.DEFAULT_SYSTEMS.map((x) => Object.assign({}, x)), createdBy: me ? me.email : '', po: '', invTo: '', invCc: '', value: '', start: today, end: t(180), stake: '' });
       projTab[id] = 'people'; // open on Details & setup
-      save(); audit('Added project', 'New project', id); location.hash = 'p-' + id; return;
+      save(); audit('Added project', 'New project', id); location.hash = 'p-' + id;
+      setTimeout(() => { const f = document.getElementById('pf-name'); if (f) f.focus(); }, 50); return;
     }
     if (el.id === 'reset' && !WS) {
       if (!confirmed(el, 'Click again to replace all data with the samples')) return;
