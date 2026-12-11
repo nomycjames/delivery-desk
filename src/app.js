@@ -20,6 +20,28 @@
   const sidebar = document.getElementById('side');
   const toastEl = document.getElementById('toast');
 
+  /* ---------- diagnostics log ----------
+   * A short log kept in this browser (last 400 entries) of each step of reading a workbook, how long it took, any
+   * error and any time the page was busy for seconds. It holds sizes, counts and timings only, never cell values,
+   * column names or sheet names (quoted text is blanked), so it can be shared for debugging. Settings → Diagnostics
+   * downloads it. Each step is written before it starts, so after a freeze the last entry shows where it stopped. */
+  const DIAG_KEY = 'dd-diag';
+  let diagStep = '';
+  const scrub = (m) => String(m == null ? '' : m).replace(/[“"‘'][^“”"‘’']{0,200}[”"’']/g, '“…”').replace(/(file|https?):\/\/\S*\/([^/\s:]+)/g, '$2').slice(0, 400);
+  function diagRead() { try { return JSON.parse(localStorage.getItem(DIAG_KEY) || '[]'); } catch (e) { return []; } }
+  function diag(kind, msg, extra) {
+    const e = Object.assign({ at: new Date().toISOString(), kind, msg: scrub(msg) }, extra || {});
+    if (kind === 'step') diagStep = e.msg;
+    try { const l = diagRead(); l.push(e); localStorage.setItem(DIAG_KEY, JSON.stringify(l.slice(-400))); } catch (err) { /* storage full or blocked */ }
+  }
+  const diagErr = (where, err) => diag('error', `${where}: ${err && err.message ? err.message : err}`, { stack: scrub(String((err && err.stack) || '').split('\n').slice(1, 5).join(' | ')) });
+  window.addEventListener('error', (e) => diag('error', `${e.message} (${scrub(e.filename || '')}:${e.lineno || ''})`));
+  window.addEventListener('unhandledrejection', (e) => diagErr('Unhandled', e.reason));
+  // Busy detector: a gap of 3 s or more between ticks means the page could not respond for that long.
+  let diagBeat = Date.now();
+  setInterval(() => { const n = Date.now(), gap = n - diagBeat; diagBeat = n; if (gap > 4000 && !document.hidden) diag('busy', `Page did not respond for ${(gap / 1000).toFixed(1)} s`, { during: diagStep }); }, 1000);
+  diag('start', `Delivery Desk opened (${navigator.userAgent.match(/(Edg|Chrome|Firefox|Safari)\/[\d.]+/g)?.join(' ') || 'browser'})`);
+
   /* ---------- today, with midnight rollover ---------- */
 
   let today = C.todayISO();
@@ -1454,7 +1476,7 @@
       + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p>`
       + `<p><label class="fchip"><input type="checkbox" id="set-spSplit"${st.spSplit ? ' checked' : ''}> Put each kind of export in its own subfolder</label></p>`
       + (st.spSplit ? `<div class="grid2">${Object.entries(EXPORT_NAMES).map(([k, l]) => `<div><label for="sp-sub-${k}">${esc(l)} folder</label><input id="sp-sub-${k}" data-spsub="${k}" value="${esc(st.spSub[k] || l)}"></div>`).join('')}</div><p class="cs">Folders are created inside the export folder the first time something is saved there.</p>` : '')
-      + '</section>' + remRulesSettings();
+      + '</section>' + remRulesSettings() + diagSettings();
   }
   /** Fiscal quarters: the month Q1 starts and how the fiscal year is named. Default: Mavenir (Q1 Feb-Apr, FY named by the year it ends). */
   function fiscalSettings() {
@@ -1467,6 +1489,13 @@
       + `<p class="cs">${C.quarterMonths(st).map((m, i) => `Q${i + 1} ${m.replace('-', '–')}`).join(' · ')} · today is ${esc(q.label)}</p>`
       + (isDef ? '' : '<p><button class="x" id="set-fyreset">Reset to the Mavenir default</button></p>') + '</section>';
   }
+  function diagSettings() {
+    const l = diagRead(), errs = l.filter((e) => e.kind === 'error' || e.kind === 'busy').length;
+    return `<section class="pnl" id="s-diag"><h2>Diagnostics</h2><p class="cs" style="margin-top:0">A log kept in this browser of reading Excel files (sizes, counts, timings), errors, and times the page stopped responding. It holds no cell values, column names or sheet names. If something fails or freezes, download it and share it with whoever is fixing Delivery Desk.</p>`
+      + `<p class="cs">${plural(l.length, 'entry', 'entries')}${errs ? ` · ${plural(errs, 'problem')}` : ''}${l.length ? ' · latest ' + esc(fmtAt(l[l.length - 1].at)) : ''}</p>`
+      + `<p class="up"><button id="diag-dl"${l.length ? '' : ' disabled'}>Download log</button><button id="diag-copy"${l.length ? '' : ' disabled'}>Copy log</button><button class="x" id="diag-clear"${l.length ? '' : ' disabled'}>Clear</button></p></section>`;
+  }
+  const diagText = () => 'Delivery Desk diagnostics log\n' + diagRead().map((e) => `${e.at}\t${e.kind}\t${e.msg}${e.during ? '\tduring: ' + e.during : ''}${e.stack ? '\t' + e.stack : ''}`).join('\n') + '\n';
   /** Look: the compact default, or the Liquid Glass style. Per browser. */
   function setLook(v) {
     const look = v === 'glass' ? 'glass' : 'compact';
@@ -2395,16 +2424,68 @@
   }
 
   /** Read a File into {sheets by name, opts for date parsing}. Dates come back as Excel serials (no cellDates). */
-  async function readWorkbook(file) {
+  /* Limits checked before and after reading a workbook, so a very large file stops with a clear message instead of
+   * freezing the page. Formatting applied to whole columns makes Excel report a used range of a million rows;
+   * the range is trimmed to the cells that hold something before any sheet is read. */
+  const MAX_FILE_MB = 30, MAX_SHEET_CELLS = 1500000;
+  const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+  async function readWorkbook(file, why) {
     await loadSheetJS();
-    const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const what = why || 'import';
+    diag('step', `Read workbook for ${what}: ${mb(file.size)}, ${(file.name.match(/\.\w+$/) || [''])[0]}`);
+    if (file.size > MAX_FILE_MB * 1048576) {
+      diag('error', `Stopped: file is ${mb(file.size)}, over the ${MAX_FILE_MB} MB limit`);
+      throw new Error(`This file is ${mb(file.size)}. Delivery Desk reads Excel files up to ${MAX_FILE_MB} MB. Save a copy with only the sheets it needs (pictures and pivot caches make files large) and use that`);
+    }
+    await new Promise((r) => setTimeout(r, 30)); // let "Reading…" show before the browser is busy
+    const t0 = performance.now();
+    const buf = await file.arrayBuffer();
+    diag('step', `Parsing workbook (${mb(buf.byteLength)})`);
+    let wb;
+    try { wb = window.XLSX.read(buf, { type: 'array', cellStyles: false, bookVBA: false }); } catch (e) { diagErr('Parse', e); throw e; }
+    const XL = window.XLSX, sizes = [];
+    for (const name of wb.SheetNames) {
+      const ws = wb.Sheets[name];
+      if (!ws) continue;
+      let r1 = -1, c1 = -1, n = 0;
+      for (const k in ws) {
+        if (k[0] === '!') continue;
+        const cell = ws[k];
+        if (!cell || cell.v === undefined || cell.v === '' || cell.v === null) continue;
+        const a = XL.utils.decode_cell(k);
+        if (a.r > r1) r1 = a.r; if (a.c > c1) c1 = a.c; n++;
+      }
+      const before = ws['!ref'] || '';
+      ws['!ref'] = r1 < 0 ? 'A1:A1' : XL.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: r1, c: c1 } });
+      ws['!ddcells'] = (r1 + 1) * (c1 + 1);
+      sizes.push(`${r1 + 1} rows x ${c1 + 1} cols (${n} filled${before && before !== ws['!ref'] ? ', range trimmed from ' + before.split(':')[1] : ''})`);
+    }
+    diag('step', `Parsed in ${Math.round(performance.now() - t0)} ms: ${wb.SheetNames.length} sheets: ${sizes.join('; ')}`);
     const props = (wb.Workbook && wb.Workbook.WBProps) || {};
     const opts = { date1904: !!props.date1904, SSF: window.XLSX.SSF };
-    const rows = (name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: true, defval: '' });
+    const rows = (name) => { checkSheet(wb, name); return window.XLSX.utils.sheet_to_json(wb.Sheets[name], { raw: true, defval: '' }); };
     return { wb, opts, rows };
   }
-
-  const sheetArrays = (wb, name) => window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' });
+  function checkSheet(wb, name) {
+    const n = (wb.Sheets[name] || {})['!ddcells'] || 0;
+    if (n > MAX_SHEET_CELLS) {
+      diag('error', `Stopped: a sheet has ${n} cells, over the ${MAX_SHEET_CELLS} limit`);
+      throw new Error(`The sheet “${name}” is too large to read here (${n.toLocaleString('en-US')} cells; the limit is ${MAX_SHEET_CELLS.toLocaleString('en-US')}). Copy the rows and columns Delivery Desk needs into a smaller sheet`);
+    }
+  }
+  /* Rows of a sheet as arrays, read once per workbook and sheet (the column windows re-render on every choice). */
+  const aoaCache = new WeakMap();
+  function sheetArrays(wb, name) {
+    let m = aoaCache.get(wb);
+    if (!m) aoaCache.set(wb, (m = new Map()));
+    if (!m.has(name)) {
+      checkSheet(wb, name);
+      const t0 = performance.now();
+      m.set(name, window.XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: '' }));
+      diag('step', `Sheet rows read: ${m.get(name).length} in ${Math.round(performance.now() - t0)} ms`);
+    }
+    return m.get(name);
+  }
 
   /* ---------- column mapping for any finance sheet ----------
    * When a workbook has no Billing and Revenue sheets (or the user asks), a window lists the sheet's columns and the
@@ -2459,6 +2540,14 @@
   }
   function mapperHtml() {
     if (!mapper) return '';
+    try { return mapperHtmlInner(); } catch (e) {
+      diagErr('Column window', e);
+      const msg = e.message; mapper = null;
+      pendingToast = 'Could not show the columns: ' + msg + '. Details are in Settings → Diagnostics.';
+      return '';
+    }
+  }
+  function mapperHtmlInner() {
     const p = proj(mapper.pid);
     if (!p || cust) { mapper = null; return ''; }
     const { wb, opts, file } = mapper.ctx, m = mapper.map;
@@ -2545,13 +2634,13 @@
         if (fh.requestPermission && (await fh.requestPermission({ mode: 'read' })) !== 'granted') throw new Error('Permission to read the file was not given');
         file = await fh.getFile();
       }
-      const { wb, opts } = await readWorkbook(file);
+      const { wb, opts } = await readWorkbook(file, 'billing and revenue columns');
       openMapper(pid, { file, wb, opts }, async (note) => {
         const q = proj(pid);
         if (q && WS && (q.srcRel || q.srcLocal)) q.srcMod = file.lastModified;
         pendingToast = note; delete srcErr[pid]; save();
       });
-    } catch (e) { if (msg) msg.textContent = 'Could not read the file: ' + e.message + '.'; }
+    } catch (e) { diagErr('Map columns', e); if (msg) msg.textContent = 'Could not read the file: ' + e.message + '.'; }
   }
   function mapSummary(p) {
     const m = p.finMap;
@@ -2563,7 +2652,7 @@
   async function importFin(file, pid) {
     const p = proj(pid);
     if (!p) throw new Error('That project no longer exists');
-    const { wb, opts, rows } = await readWorkbook(file);
+    const { wb, opts, rows } = await readWorkbook(file, 'billing and revenue source');
     const ctx = { file, wb, opts };
     const needMap = (why) => Object.assign(new Error(why), { needMap: ctx });
     const own = { defaultOwner: p.dm || '', defaultOwnerEmail: p.dmEmail || '' };
@@ -2655,7 +2744,7 @@
       const p = proj(pid);
       if (!p) throw new Error('That project no longer exists');
       if (coll === 'billing' && linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
-      const { wb, opts, rows } = await readWorkbook(file);
+      const { wb, opts, rows } = await readWorkbook(file, IMPORT_NAME[coll] + ' import');
       const saved = layoutOf(p, coll) || (S.settings.lastLayouts || {})[coll] || null;
       const sheet = (saved && wb.SheetNames.includes(saved.sheetName) && saved.sheetName)
         || wb.SheetNames.find((n) => IMPORT_SHEET[coll].test(n) && !/sub.?task|comment/i.test(n)) || wb.SheetNames[0];
@@ -2668,7 +2757,8 @@
       rerender();
       const f = document.getElementById('im-save') || document.getElementById('im-sheet'); if (f) f.focus();
     } catch (err) {
-      if (msg) msg.textContent = 'Import failed: ' + err.message + '.';
+      diagErr('Import ' + coll, err);
+      if (msg) msg.textContent = 'Import failed: ' + err.message + '. Details are in Settings → Diagnostics.';
     }
   }
   function closeImporter() {
@@ -2712,6 +2802,14 @@
   }
   function importerHtml() {
     if (!importer) return '';
+    try { return importerHtmlInner(); } catch (e) {
+      diagErr('Import window', e);
+      const msg = e.message; importer = null;
+      pendingToast = 'Could not read the sheet: ' + msg + '. Details are in Settings → Diagnostics.';
+      return '';
+    }
+  }
+  function importerHtmlInner() {
     const im = importer, p = proj(im.pid);
     if (!p || cust) { importer = null; return ''; }
     const aoa = sheetArrays(im.wb, im.sheet), t = C.sheetTable(aoa, im.headerRow);
@@ -3642,6 +3740,7 @@
   }
 
   /** Re-read linked workbooks that are newer than the last import. Runs inside the workspace lock. */
+  const srcFailed = {}; // project id -> lastModified of a workbook version that failed to read
   async function syncSources() {
     if (!WS) return;
     let changed = false;
@@ -3656,7 +3755,11 @@
         // Only newer files: an older copy still syncing must never roll the data back.
         if (f.lastModified > (Number(p.srcMod) || 0)) {
           if (typing()) continue;
+          // A version that already failed is not read again every 20 seconds (a large file would freeze the page each time).
+          if (srcFailed[p.id] === f.lastModified) continue;
+          srcFailed[p.id] = f.lastModified;
           pendingToast = await importFin(f, p.id);
+          delete srcFailed[p.id];
           p.srcMod = f.lastModified;
           save();
           changed = true;
@@ -3664,9 +3767,10 @@
         setErr(p.id, '');
       } catch (e) {
         if (e.needMap) { setErr(p.id, e.message + '. Select Map columns.'); continue; }
+        if (e.name !== 'NotFoundError') diagErr('Automatic re-read', e);
         setErr(p.id, e.name === 'NotFoundError'
           ? `Can’t find ${p.srcRel || p.srcFile}. Check that the folder is still syncing, or choose the file again.`
-          : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It will be tried again.`);
+          : `Could not read ${p.srcFile || 'the file'}: ${e.message}. It is read again when the file changes, or select Read now. Details are in Settings → Diagnostics.`);
       }
     }
     if (changed && !typing()) queueRender();
@@ -3713,7 +3817,8 @@
         pendingToast = note;
         save();
       } catch (e) {
-        srcErr[pid] = 'Could not read the file: ' + e.message + '.';
+        diagErr('Link workbook', e);
+        srcErr[pid] = 'Could not read the file: ' + e.message + '. Details are in Settings → Diagnostics.';
       }
     });
     queueRender();
@@ -3738,6 +3843,7 @@
     } catch (e) {
       const p = proj(pid) || start;
       if (e.needMap) { delete srcErr[pid]; openMapper(pid, e.needMap, async (note) => { const q = proj(pid); if (q) q.srcMod = e.needMap.file.lastModified; pendingToast = note; save(); }); return; }
+      diagErr('Read now', e);
       srcErr[pid] = e.name === 'NotFoundError' ? `Can’t find ${p.srcRel || p.srcFile}.` : e.message;
     }
     queueRender();
@@ -3968,7 +4074,8 @@
       if (msg) msg.textContent = 'Reading ' + f.name + '…';
       importFin(f, pid).then((m) => { pendingToast = m; queueRender(); }, (err) => {
         if (err.needMap) { if (msg) msg.textContent = ''; openMapper(pid, err.needMap); return; }
-        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '.';
+        diagErr('Upload billing and revenue', err);
+        if (msg) msg.textContent = 'Could not read the file: ' + err.message + '. Details are in Settings → Diagnostics.';
       });
       return;
     }
@@ -4249,6 +4356,12 @@
       list.splice(Number(d.rvpdel), 1); save(); audit('Deleted', `RVP ${x.name}`); rerender(); return;
     }
     if (el.id === 'rr-reset' && isAdmin()) { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { remRules: C.normalizeRules(null) })); save(); audit('Changed', 'Reminder rules reset to the original schedule'); rerender(); return; }
+    if (el.id === 'diag-dl') {
+      const a = document.createElement('a'), url = URL.createObjectURL(new Blob([diagText()], { type: 'text/plain' }));
+      a.href = url; a.download = `delivery-desk-diagnostics-${today}.txt`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); return;
+    }
+    if (el.id === 'diag-copy') { copyText(diagText(), 'Diagnostics log copied.'); return; }
+    if (el.id === 'diag-clear') { if (!confirmed(el, 'Click again to clear')) return; try { localStorage.removeItem(DIAG_KEY); } catch (e) { /* blocked */ } rerender(); return; }
     if (el.id === 'set-fyreset') {
       S.settings = C.normalizeSettings(Object.assign({}, S.settings, C.DEFAULT_FY));
       save(); audit('Changed', 'Settings: fiscal quarters reset to the default'); rerender(); return;
