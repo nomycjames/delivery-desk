@@ -891,3 +891,33 @@ test('settings, users, custViewOf and periodColumns handle security and overlapp
   assert.deepEqual(cols.map((c) => [c.h, c.role]), [["Jan'27", 'f'], ["Q4'26", '']]);
 });
 
+
+test('revenue year to date restarts each fiscal year; inception to date keeps adding; months without an actual are unknown', () => {
+  const rows = [{ period: '2027-01', actual: 5 }, { period: '2026-12', actual: 10 }, { period: '2027-02', actual: 3 }, { period: '2027-03', actual: '' }];
+  const m = C.revenueToDate(rows, { fyStart: 2, fyName: 'end' });
+  assert.deepEqual(m.get('2027-01'), { ytd: 15, itd: 15 });
+  assert.deepEqual(m.get('2027-02'), { ytd: 3, itd: 18 });
+  assert.deepEqual(m.get('2027-03'), { ytd: null, itd: null });
+  assert.equal(C.revenueITD(rows), 18);
+});
+
+test('full dates carry the year', () => {
+  assert.equal(C.fmtDateFull('2026-12-11'), '11 Dec 2026');
+  assert.equal(C.fmtDateFull(''), '');
+});
+
+test('invoice templates gain task and event numbers and lose the evidence line', () => {
+  const old = 'Hello,\n\nBilling milestone: {milestone}\nAmount: {amount}\n\nMilestone evidence (acceptance / sign-off) is attached.\n\nThank you,\n{me}';
+  const s = C.normalizeSettings({ invoiceBody: old });
+  assert.ok(s.invoiceBody.includes('Task number: {task}\nEvent number: {event}'));
+  assert.ok(!/evidence/i.test(s.invoiceBody));
+  assert.ok(!/evidence/i.test(C.blankSettings ? C.blankSettings().invoiceBody : C.normalizeSettings({}).invoiceBody));
+  // A template that already uses the placeholders is left as it is.
+  assert.equal(C.updateInvoiceBody('Task {task}'), 'Task {task}');
+});
+
+test('project manager and delivery manager become one operations project manager', () => {
+  const st = C.normalizeState({ projects: [{ id: 1, name: 'A', pm: 'Pat', pmEmail: 'pat@x.com', dm: '', dmEmail: '' }, { id: 2, name: 'B', pm: 'Old', dm: 'Dana', dmEmail: 'dana@x.com' }] });
+  assert.equal(st.projects[0].dm, 'Pat'); assert.equal(st.projects[0].dmEmail, 'pat@x.com');
+  assert.equal(st.projects[1].dm, 'Dana'); assert.equal(st.projects[1].pm, 'Dana'); assert.equal(st.projects[1].pmEmail, 'dana@x.com');
+});
