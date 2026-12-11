@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-QN0kzeYz2QYEdlM8PdmdTZMiZmLziEyfgbOU6DNgmDY=' 'sha256-dE2lfxZXyS6jbOC/ft6iptv3/M7mF1Phj3teVXediKE='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-6Yg5oCKsxYNaAnfLe4rFMG40EtLHJNDztVcTyfS6ykI=' 'sha256-QN0kzeYz2QYEdlM8PdmdTZMiZmLziEyfgbOU6DNgmDY=' 'sha256-3psv6Ikar4/qP/mvv6wBpL3m8YScyD8LcumDoinimc8='; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Delivery Desk</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233b6d96'/%3E%3Cpath d='M8 9h7a6 6 0 0 1 0 12H8zm4 3.2v5.6h3a2.8 2.8 0 0 0 0-5.6z' fill='%23fff'/%3E%3Ccircle cx='23.5' cy='21.5' r='2.5' fill='%2386efac'/%3E%3C/svg%3E">
 <style>
@@ -3089,7 +3089,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   const sysLabel = (pid, name) => { const ty = sysType(pid, name); return name ? name + (ty && ty !== name ? ` (${ty})` : '') : ''; };
   const systemOptions = (pid, cur) => { const l = sysNames(pid); if (cur && !l.includes(cur)) l.unshift(cur); return l.length ? l : ['']; };
   /** Components named in this project's upgrades and activities, offered while typing. */
-  const compList = (pid) => `<datalist id="complist">${[...new Set(S.upgrades.concat(S.activities).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
+  /* Component suggestions. In customer view only the shared activities on screen count: upgrades and internal activities stay off the shared screen. */
+  const compList = (pid) => `<datalist id="complist">${[...new Set((cust ? S.activities.filter((a) => visible('activities', a)) : S.upgrades.concat(S.activities)).filter((u) => u.pid === pid && u.component).map((u) => u.component))].sort().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
   const actLateOps = (a) => (a.status === 'Planned' || a.status === 'In progress' || a.status === 'On hold') && C.isDate(a.end) && a.end < today;
   const hoOpen = (h) => h.status !== 'Complete';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
