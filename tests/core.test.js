@@ -603,8 +603,11 @@ test('owner organization can be both the internal organization and the customer'
 test('customer view options default per customer and survive normalizing', () => {
   const s = C.normalizeSettings({ custView: { 'Acme': { invoicing: 1, delays: false, junk: true }, '': { runway: false } } });
   assert.deepEqual(Object.keys(s.custView), ['Acme']);
-  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false });
-  assert.deepEqual(C.custViewOf(s, 'Other'), C.CUST_VIEW_DEFAULT);
+  assert.deepEqual(C.custViewOf(s, 'Acme'), { runway: true, invoicing: true, risks: true, callout: true, delays: false, off: [] });
+  assert.deepEqual(C.custViewOf(s, 'Other'), Object.assign({ off: [] }, C.CUST_VIEW_DEFAULT));
+  assert.deepEqual(C.custViewOf(C.normalizeSettings({ custView: { Acme: { off: [3, 'x', 3.5, 7] } } }), 'Acme').off, [3, 7]);
+  const pg = C.normalizePrograms([{ id: 2, name: ' Prog ', pids: [1, 1, '2', 'z'], health: 'Purple' }, { id: 2, name: '' }]);
+  assert.deepEqual(pg.map((g) => [g.id, g.name, g.pids, g.health]), [[2, 'Prog', [1, 2], 'Green'], [1, 'Program 1', [], 'Green']]);
   const st = C.normalizeState({ projects: [{ id: 1, name: 'P' }], contacts: [{ id: 2, pid: 1, name: 'A', report: 'bcc' }, { id: 3, pid: 1, name: 'B', report: 'CC' }] });
   assert.deepEqual(st.contacts.map((c) => c.report), ['Not included', 'CC']);
 });

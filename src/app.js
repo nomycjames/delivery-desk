@@ -234,7 +234,7 @@
   const inType = (pid) => {
     const p = proj(pid);
     if (!p) return false;
-    if (cust) return p.customer === cust;
+    if (cust) return p.customer === cust && !(cvo().off || []).includes(p.id);
     return (ptype === 'All' || p.ptype === ptype) && matchesFilter(p);
   };
 
@@ -275,7 +275,7 @@
     const n = [...custHidden].filter((k) => { const [c, id] = k.split('|'); const r = (S[c] || []).find((x) => String(x.id) === id); return r && (pid == null || r.pid === pid); }).length;
     return n ? `<p class="cs noprint custhid">${plural(n, 'item')} hidden from this screen. <button class="tl" data-cshow="${pid == null ? '' : esc(pid)}">Show again</button></p>` : '';
   }
-  const custProjects = () => S.projects.filter((p) => p.customer === cust);
+  const custProjects = () => { const off = cvo().off || []; return S.projects.filter((p) => p.customer === cust && !off.includes(p.id)); };
   /* Action register filters per project: owner organization and responsible group ('-' = no group). This browser only. */
   const actF = {};
   const actPass = (r) => { const f = actF[r.pid] || {}; return (!f.org || r.org === f.org) && (!f.group || (f.group === '-' ? !r.group : r.group === f.group))
@@ -567,8 +567,10 @@
   const msLate = (m) => C.isOverdue(m, C.isOpenMilestone, today);
   const actLate = (a) => C.isActiveAction(a) && C.isDate(a.due) && a.due < today;
 
+  /** Rows of one project (id), several (an array of ids, a program) or the portfolio (null). */
+  const pidFilter = (pid) => (Array.isArray(pid) ? ((x) => pid.includes(x.pid)) : pid == null ? ((x) => inType(x.pid)) : ((x) => x.pid === pid));
   function stats(pid) {
-    const f = (x) => (pid == null ? inType(x.pid) : x.pid === pid);
+    const f = pidFilter(pid);
     const B = S.billing.filter(f), R = S.revenue.filter(f), A = S.actions.filter(f);
     const K = S.risks.filter(f), M = S.milestones.filter(f), D = S.delays.filter(f);
     const sum = (xs, fn) => xs.reduce((s, x) => s + fn(x), 0);
@@ -1428,10 +1430,15 @@
       return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a></td><td data-l="Project manager">${tx(p.pm)}</td>`
         + `<td data-l="Next milestone">${next ? esc(next.name) + cs(fd(next.forecast)) : '–'}</td><td class="n" data-l="Open actions">${A.filter(C.isOpenAction).length || '–'}</td><td class="n" data-l="Overdue actions">${A.filter(actLate).length || '–'}</td></tr>`;
     }).join('');
-    const o = cvo();
+    const o = cvo(), all = S.projects.filter((p) => p.customer === cust);
+    const pick = all.length > 1 ? `<details class="hhist noprint" id="cvpick"><summary>Projects in this view: ${ps.length} of ${all.length}</summary><div class="up" style="margin-top:6px">${all.map((p) => `<label class="fchip"><input type="checkbox" data-cvp="${esc(p.id)}" data-cname="${esc(cust)}"${ps.includes(p) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></details>` : '';
+    const A = S.actions.filter((a) => ps.some((p) => p.id === a.pid) && visible('actions', a) && C.isOpenAction(a));
+    const glance = A.length ? `<section class="pnl"><div class="ph"><h2>Open action items</h2>${chartSwitch('cust-actions')}</div>${chart('Open action items', ps.map((p, i) => [p.name, A.filter((a) => a.pid === p.id).length, null, `data-go="p-${esc(p.id)}"`]).filter((x) => x[1]), null)}</section>` : '';
+    const body = listMode.cust === 'table'
+      ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
+      : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('cust')}</div>${projectWidgets(ps)}</section>`;
     return `<div class="head"><div><h1>${esc(cust)}</h1><p class="sub">${plural(ps.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><div class="up noprint"><button data-crm="">Email this report</button></div></div>`
-      + custHiddenBar(null)
-      + `<section class="pnl"><h2>Projects</h2><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Project manager</th><th>Next milestone</th><th class="n">Open actions</th><th class="n">Overdue actions</th></tr></thead><tbody>${rows || '<tr><td class="empty" colspan="5">No projects.</td></tr>'}</tbody></table></div></section>`
+      + custHiddenBar(null) + pick + body + glance
       + (o.runway ? `<section class="pnl"><div class="ph"><h2>Delivery runway</h2>${legend}</div>${runway(null, true)}</section>` : '')
       + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section>` : '');
   }
@@ -1446,7 +1453,8 @@
       const o = C.custViewOf(S.settings, n);
       const opt = (k, l, hint) => `<label class="fchip" title="${esc(hint)}"><input type="checkbox" data-cvo="${k}" data-cname="${esc(n)}"${o[k] ? ' checked' : ''}${k === 'callout' && !o.risks ? ' disabled' : ''}> ${l}</label>`;
       const mails = S.contacts.filter((c) => ids.has(c.pid) && (c.report === 'To' || c.report === 'CC') && C.emailOrBlank(c.email)).length;
-      return `<div class="pnl ccard"><h2>${esc(n)}</h2><p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p>`
+      const projPick = `<fieldset class="cvo"><legend class="cs-i">Projects in the view</legend>${ps.map((p) => `<label class="fchip"><input type="checkbox" data-cvp="${esc(p.id)}" data-cname="${esc(n)}"${o.off.includes(p.id) ? '' : ' checked'}> ${esc(p.name)}</label>`).join('')}</fieldset>`;
+      return `<div class="pnl ccard"><h2>${esc(n)}</h2>${projPick}<p class="cs">${plural(ps.length, 'project')} · shared: ${plural(count('actions'), 'action')}, ${plural(count('risks'), 'risk')}, ${plural(count('delays'), 'delay')} · ${hidden} internal item${hidden === 1 ? '' : 's'} hidden</p>`
         + `<fieldset class="cvo"><legend class="cs-i">Also show</legend>${opt('runway', 'Delivery runway', 'Timeline of open delivery milestones')}${opt('invoicing', 'Invoicing details', 'Billing milestones with dates, amounts and invoice status, and the billing runway')}`
         + `${opt('risks', 'Shared risks', 'Risks marked Shared with customer')}${opt('callout', 'Call out risks on the overview', 'List every open shared risk at the top of the project overview')}${opt('delays', 'Delay tracker', 'Delays marked Shared with customer')}</fieldset>`
         + `<p class="cs">Report email: ${mails ? plural(mails, 'stakeholder') + ' set to To or CC' : 'no stakeholders set to To or CC yet (set it on each stakeholder)'}</p><button class="pri" data-cust="${esc(n)}">Start customer view</button></div>`;
@@ -1535,6 +1543,109 @@
   let expWhere = '';   // name of the export folder chosen on this laptop, if any
   const refreshExpWhere = () => kvGet(exportKey()).then((h) => { const n = h ? h.name : ''; if (n !== expWhere) { expWhere = n; if (location.hash === '#settings') rerender(); } });
 
+/* ---------- pie or list ---------- */
+
+  let chartMode = 'pie';
+  try { chartMode = localStorage.getItem('dd-chart') === 'list' ? 'list' : 'pie'; } catch (e) { /* storage blocked */ }
+  const PIE_COL = ['#3d6fa8', '#d9902b', '#5a9e6f', '#8a64b0', '#c4574b', '#2f9a99', '#a7865a', '#7b8794', '#c06c9a', '#6b8e23'];
+  const PIE_NAMED = { Green: '#3f9a5c', Amber: '#d9902b', Red: '#c4413b', Critical: '#c4413b', High: '#d9702b', Medium: '#d9b02b', Low: '#8a96a3', 'No type': '#8a96a3', Unassigned: '#8a96a3', 'Not set': '#8a96a3' };
+  const chartSwitch = (key) => `<div class="pmseg sm noprint" role="group" aria-label="Show as"><button data-chart="pie" aria-pressed="${chartMode === 'pie'}" class="${chartMode === 'pie' ? 'on' : ''}">Pie</button><button data-chart="list" aria-pressed="${chartMode === 'list'}" class="${chartMode === 'list' ? 'on' : ''}">List</button></div>`;
+  /** A pie with its legend, or the plain list. items: [[label, count, colour?, attributes for a clickable label?, label html?]]. */
+  function chart(title, items, listHtml) {
+    items = items.filter((x) => x[1] > 0);
+    const tot = items.reduce((a, x) => a + x[1], 0);
+    if (!tot) return '<p class="cs-i">Nothing to show.</p>';
+    const col = (x, i) => x[2] || PIE_NAMED[x[0]] || PIE_COL[i % PIE_COL.length];
+    const lab = (x) => x[3] ? `<button class="rowbtn" ${x[3]}>${x[4] || esc(x[0])}</button>` : (x[4] || esc(x[0]));
+    if (chartMode === 'list') return listHtml || `<ul class="mini">${items.map((x) => `<li><span>${lab(x)}</span><span class="n">${x[1]}</span></li>`).join('')}</ul>`;
+    let a = -Math.PI / 2, paths = '';
+    items.forEach((x, i) => {
+      const f = x[1] / tot;
+      if (f >= 0.9999) { paths += `<circle r="1" fill="${col(x, i)}"><title>${esc(x[0])}: ${x[1]}</title></circle>`; return; }
+      const b = a + f * 2 * Math.PI, big = f > 0.5 ? 1 : 0;
+      paths += `<path d="M0 0L${Math.cos(a).toFixed(4)} ${Math.sin(a).toFixed(4)}A1 1 0 ${big} 1 ${Math.cos(b).toFixed(4)} ${Math.sin(b).toFixed(4)}Z" fill="${col(x, i)}"><title>${esc(x[0])}: ${x[1]}</title></path>`;
+      a = b;
+    });
+    return `<div class="piew"><svg viewBox="-1.05 -1.05 2.1 2.1" class="pie" role="img" aria-label="${esc(title)}: ${esc(items.map((x) => x[0] + ' ' + x[1]).join(', '))}">${paths}</svg>`
+      + `<ul class="leg">${items.map((x, i) => `<li><i style="background:${col(x, i)}" aria-hidden="true"></i><span>${lab(x)}</span><span class="n">${x[1]} <span class="cs-i">${Math.round((x[1] / tot) * 100)}%</span></span></li>`).join('')}</ul></div>`;
+  }
+  /** At a glance: health of the projects, open action items by status, and billing by status, as pies or lists. */
+  function glancePanel(pids, key) {
+    if (!pids.length) return '';
+    const P = pids.map(proj).filter(Boolean);
+    const A = S.actions.filter((a) => pids.includes(a.pid) && C.isOpenAction(a));
+    const B = S.billing.filter((b) => pids.includes(b.pid));
+    const by = (xs, k, opts) => opts.map((v) => [v, xs.filter((x) => (x[k] || opts[0]) === v).length]);
+    const amt = O.billingStatus.map((v) => [v, Math.round(B.filter((b) => b.status === v).reduce((t, b) => t + (+b.amount || 0), 0))]);
+    const box = (h, inner) => `<div class="glb"><h3>${h}</h3>${inner}</div>`;
+    return `<section class="pnl glance"><div class="ph"><h2>At a glance</h2>${chartSwitch(key)}</div><div class="glg">`
+      + box('Project health', chart('Project health', by(P, 'health', O.health)))
+      + box('Open action items by status', chart('Open action items by status', by(A, 'status', O.actionStatus.filter((x) => C.isOpenAction({ status: x })))))
+      + box('Billing by status (amount)', chart('Billing by status', amt, `<ul class="mini">${amt.filter((x) => x[1]).map((x) => `<li><span>${esc(x[0])}</span><span class="n">${esc(money(x[1]))}</span></li>`).join('')}</ul>`).replace(/(<span class="n">)(\d+)( <span class="cs-i">)/g, (m0, a1, n, a3) => a1 + esc(moneyShort(+n)) + a3))
+      + '</div></section>';
+  }
+
+  /* ---------- widgets on lists (portfolio, customer view, programs) ---------- */
+
+  const listMode = { portfolio: 'table', cust: 'widgets', programs: 'widgets' };
+  try { Object.assign(listMode, JSON.parse(localStorage.getItem('dd-lmode') || '{}')); } catch (e) { /* storage blocked */ }
+  const lmodeSwitch = (page) => { const w = listMode[page] === 'widgets'; return `<div class="pmseg sm noprint" role="group" aria-label="Show as"><button data-lmode="${page}:table" aria-pressed="${!w}" class="${w ? '' : 'on'}">List</button><button data-lmode="${page}:widgets" aria-pressed="${w}" class="${w ? 'on' : ''}">Widgets</button></div>`; };
+  /** One card per project with a quick summary; selecting it opens the project. Customer view shows only shared, non-financial figures. */
+  function projectWidgets(ps) {
+    if (!ps.length) return '<p class="empty">No projects.</p>';
+    const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
+    return `<div class="wgrid">${ps.map((p) => {
+      const A = S.actions.filter((a) => a.pid === p.id && visible('actions', a)), st = stats(p.id);
+      const nm = S.milestones.filter((m) => m.pid === p.id && C.isOpenMilestone(m) && C.isDate(m.forecast)).sort((a, b) => a.forecast.localeCompare(b.forecast))[0];
+      const late = A.filter(actLate).length;
+      return `<button class="wcard" data-go="p-${esc(p.id)}"><span class="wh"><span>${esc(p.name)}</span>${cust ? '' : pill(healthClass(p.health), p.health || 'Green')}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span>`
+        + `<ul class="wl">${cust ? '' : line('Customer', esc(p.customer || '–'))}${line('Next milestone', nm ? esc(nm.name) + ' · ' + fd(nm.forecast) : '–')}${line('Open action items', A.filter(C.isOpenAction).length)}${line('Overdue', late ? pill('p-bad', late) : 0)}`
+        + (cust ? '' : line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('High risks', st.risk)) + '</ul></button>';
+    }).join('')}</div>`;
+  }
+  /** Portfolio filter test for the widgets (the table applies the same filters row by row). */
+  const rowsPass = (p) => { const q = lc(pf.q).trim(); return (!pf.pm || lc(p.pm).trim() === pf.pm) && (!pf.rvp || lc(p.rvp).trim() === pf.rvp) && (!q || [p.name, p.customer, p.pm, p.rvp, p.oracle].some((x) => lc(x).includes(q))); };
+
+  /* ---------- programs ---------- */
+
+  const programs = () => S.settings.programs || [];
+  const prog = (id) => programs().find((g) => g.id === Number(id));
+  const progPids = (g) => g.pids.filter((id) => proj(id));
+  const worstHealth = (ps) => (ps.some((p) => p.health === 'Red') ? 'Red' : ps.some((p) => p.health === 'Amber') ? 'Amber' : 'Green');
+  const progDraft = {}; // program id -> { health, note } typed but not saved
+  function programsView() {
+    const G = programs();
+    const card = (g) => {
+      const ids = progPids(g), st = stats(ids), ps = ids.map(proj);
+      const line = (k, v) => `<li><span>${k}</span><span class="n">${v}</span></li>`;
+      return `<button class="wcard" data-go="prog-${g.id}"><span class="wh"><span>${esc(g.name)}</span>${pill(healthClass(g.health), g.health)}<span class="cs-i wgo" aria-hidden="true">Open ⤢</span></span><ul class="wl">`
+        + line('Projects', ids.length) + line('Project health', ['Red', 'Amber', 'Green'].map((h) => ps.filter((p) => (p.health || 'Green') === h).length + ' ' + h.toLowerCase()).join(' · '))
+        + line('Billing slipped', st.slipAmt ? esc(moneyShort(st.slipAmt)) : 'On plan') + line('Overdue action items', st.actOver ? pill('p-bad', st.actOver) : 0) + line('High risks', st.risk) + '</ul></button>';
+    };
+    const rows = G.map((g) => { const ids = progPids(g), st = stats(ids); return `<tr class="click" data-go="prog-${g.id}"><td data-l="Program"><a class="rowlink" href="#prog-${g.id}">${esc(g.name)}</a></td><td data-l="Health">${pill(healthClass(g.health), g.health)}</td><td class="n" data-l="Projects">${ids.length}</td><td class="n" data-l="Billing slipped">${st.slipAmt ? esc(money(st.slipAmt)) : '–'}</td><td class="n" data-l="Overdue actions">${st.actOver || '–'}</td><td class="n" data-l="High risks">${st.risk || '–'}</td></tr>`; }).join('');
+    return `<div class="head"><div><h1>Programs</h1><p class="sub">Groups of projects with their own status. ${plural(G.length, 'program')}.</p></div><button class="pri" data-newprog="1">+ New program</button></div>`
+      + (G.length ? `<section class="pnl"><div class="ph"><h2>All programs</h2>${lmodeSwitch('programs')}</div>` + (listMode.programs === 'widgets' ? `<div class="wgrid">${G.map(card).join('')}</div>`
+        : `<div class="scroll"><table class="stack"><thead><tr><th>Program</th><th>Health</th><th class="n">Projects</th><th class="n">Billing slipped</th><th class="n">Overdue actions</th><th class="n">High risks</th></tr></thead><tbody>${rows}</tbody></table></div>`) + '</section>'
+        : '<p class="empty">No programs yet. Select + New program, then choose its projects.</p>');
+  }
+  function programView(g) {
+    const ids = progPids(g), ps = ids.map(proj), st = stats(ids), dr = progDraft[g.id] || {};
+    const log = g.healthLog.slice().reverse(), last = log[0];
+    const opts = O.health.map((h) => `<option${(dr.health || g.health) === h ? ' selected' : ''}>${h}</option>`).join('');
+    const members = ps.map((p) => { const s2 = stats(p.id); return `<tr class="click" data-go="p-${esc(p.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(p.id)}">${esc(p.name)}</a><span class="cs-i"> · ${esc(p.customer || '')}</span></td><td data-l="Health">${pill(healthClass(p.health), p.health || 'Green')}</td><td class="n" data-l="Billing slipped">${s2.slipAmt ? esc(money(s2.slipAmt)) : '–'}</td><td class="n" data-l="Overdue actions">${s2.actOver || '–'}</td><td class="n" data-l="High risks">${s2.risk || '–'}</td></tr>`; }).join('');
+    return `<a href="#programs" class="crumb">← Programs</a><div class="head"><div><h1>${esc(g.name)}</h1><p class="sub">${pill(healthClass(g.health), g.health)} ${plural(ids.length, 'project')}${g.owner ? ' · owner ' + esc(g.owner) : ''} · projects are ${worstHealth(ps).toLowerCase()} at worst</p></div><div class="up"><a class="btnlink pri" href="#summary-g${g.id}">Program status</a></div></div>`
+      + figs(st, ids)
+      + `<section class="pnl" id="s-pghealth"><div class="ph"><h2>Program health ${pill(healthClass(g.health), g.health)}</h2></div><p class="hnow">${last ? `${esc(last.note)} <span class="cs-i">· ${esc(when(last.at))}${last.by ? ' · ' + esc(last.by) : ''}</span>` : '<span class="cs-i">No program health updates yet.</span>'}</p>`
+      + `<div class="up"><label>Health <select id="pg-h" data-pg="${g.id}">${opts}</select></label><label style="flex:1 1 20em">Comment (required) <input id="pg-note" data-pg="${g.id}" value="${esc(dr.note || '')}" placeholder="What changed and why"></label><button class="pri" data-pghsave="${g.id}">Update program health</button></div>`
+      + `<details class="hhist"><summary>Health history (${log.length})</summary><ul class="hlog">${log.map((h) => `<li><div class="hl-top">${pill(healthClass(h.health), h.health)}<span class="cs-i">${esc(when(h.at))}${h.by ? ' · ' + esc(h.by) : ''}</span></div><div>${esc(h.note)}</div></li>`).join('') || '<li class="cs-i">None yet.</li>'}</ul></details></section>`
+      + glancePanel(ids, 'prog')
+      + `<section class="pnl"><div class="ph"><h2>Projects in this program</h2></div><div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Overdue actions</th><th class="n">High risks</th></tr></thead><tbody>${members || '<tr><td class="empty" colspan="5">No projects yet. Choose them below.</td></tr>'}</tbody></table></div>`
+      + `<details class="hhist"${ids.length ? '' : ' open'}><summary>Choose projects (${ids.length} of ${S.projects.length})</summary><div class="up" style="margin-top:6px">${S.projects.map((p) => `<label class="fchip"><input type="checkbox" data-pgp="${esc(p.id)}" data-pg="${g.id}"${ids.includes(p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}</div></details></section>`
+      + `<section class="pnl"><h2>Program details</h2><div class="grid2"><div><label for="pg-name">Program name</label><input id="pg-name" data-pgk="name" data-pg="${g.id}" value="${esc(g.name)}"></div><div><label for="pg-owner">Owner</label><input id="pg-owner" data-pgk="owner" data-pg="${g.id}" value="${esc(g.owner)}"></div></div>`
+      + `<div style="margin-top:10px"><label for="pg-notes">Notes</label><textarea id="pg-notes" data-pgk="notes" data-pg="${g.id}" rows="3">${esc(g.notes)}</textarea></div><p class="up"><button class="x" data-pgdel="${g.id}">Delete program</button><span class="cs-i">Deleting a program keeps its projects.</span></p></section>`;
+  }
+  const saveProgs = (list) => { S.settings = C.normalizeSettings(Object.assign({}, S.settings, { programs: list })); save(); };
+
   function portfolio() {
     if (cust) return customerHome();
     if (!S.projects.length) {
@@ -1572,7 +1683,9 @@
     const who = [pf.pm && people('pm').find(([v]) => v === pf.pm), pf.rvp && people('rvp').find(([v]) => v === pf.rvp)].filter(Boolean).map(([, n]) => n);
     return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${ptype === 'All' ? 'Portfolio' : esc(ptype) + ' projects'}${who.length ? ' for ' + esc(who.join(' and ')) : ''}: ${plural(shown.length, 'project')} · as of ${esc(fmtDate(today))}</p></div><button class="pri" id="addP">+ New project</button></div>`
       + `<div class="tabs" role="tablist" aria-label="Project type">${tabs}</div><div role="tabpanel">${figs(st, null)}`
-      + `<section class="pnl"><h2>Projects</h2>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`
+      + glancePanel(shown.map((p) => p.id), 'portfolio')
+      + (listMode.portfolio === 'widgets' ? `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}${projectWidgets(shown.filter((p) => !filtered || rowsPass(p)))}</section>` : '')
+      + (listMode.portfolio === 'widgets' ? '' : `<section class="pnl"><div class="ph"><h2>Projects</h2>${lmodeSwitch('portfolio')}</div>${filters}<div class="scroll"><table class="stack"><thead><tr><th>Project</th><th>Type</th><th>PM / RVP</th><th>Health</th><th class="n">Billing slipped</th><th class="n">Revenue gap</th><th class="n">Overdue actions</th><th class="n">High risks</th><th class="n">Billed / revenue</th></tr></thead><tbody>${rows || `<tr><td class="empty" colspan="9">${filtered ? 'No projects match these filters.' : 'No projects of this type.'}</td></tr>`}</tbody></table></div></section>`)
       + bvrPanel(null)
       + `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(null)}</section></div>`;
   }
@@ -1580,7 +1693,7 @@
   /* ---------- billing vs revenue ---------- */
 
   const bvrFor = (pid) => {
-    const f = (x) => (pid == null ? inType(x.pid) : x.pid === pid);
+    const f = pidFilter(pid);
     return C.billingVsRevenue(S.billing.filter(f), S.revenue.filter(f));
   };
   const pct = (x) => (x == null ? '–' : Math.round(x) + '%');
@@ -1686,11 +1799,15 @@
     const ownerCounts = [...open.reduce((m, a) => { for (const o of C.ownerList(a.owner).length ? C.ownerList(a.owner) : ['Unassigned']) { const k = o === 'Unassigned' && !C.ownerList(a.owner).length ? '~none' : lc(o); m.set(k, [o, (m.get(k) || [o, 0])[1] + 1]); } return m; }, new Map()).entries()]
       .sort((a, b) => b[1][1] - a[1][1] || a[1][0].localeCompare(b[1][0]));
     const sev = by('severity', O.severity), pri = by('urgency', O.urgency);
-    return `<details class="obk" id="obk"${obkOpen ? ' open' : ''}><summary>Open items: ${open.length} <span class="cs-i">by priority, severity and owner</span></summary><div class="obk-g">`
-      + `<div><h3>By priority</h3><ul class="mini">${pri.map(([v, n]) => cell('urgency', v, (v === 'High' ? pill('p-bad', v) : v === 'Medium' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
-      + `<div><h3>By severity</h3><ul class="mini">${sev.map(([v, n]) => cell('severity', v, (v === 'Critical' ? pill('p-bad', v) : v === 'High' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul></div>`
-      + `<div><h3>By owner</h3><ul class="mini">${ownerCounts.map(([k, [name, n]]) => cell('owner', k, esc(name), n)).join('')}</ul></div>`
-      + `</div><p class="cs">Select a count to list those open items in the action register; select it again to clear.</p></details>`;
+    const attrs = (k, v) => `data-aik="${k}" data-aiv="${esc(v)}" data-pid="${esc(p.id)}" aria-pressed="${f[k] === v && !!f.open}"${f[k] === v && f.open ? ' data-on="1"' : ''}`;
+    const priL = `<ul class="mini">${pri.map(([v, n]) => cell('urgency', v, (v === 'High' ? pill('p-bad', v) : v === 'Medium' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul>`;
+    const sevL = `<ul class="mini">${sev.map(([v, n]) => cell('severity', v, (v === 'Critical' ? pill('p-bad', v) : v === 'High' ? pill('p-amb', v) : pill('p-mut', v)), n)).join('')}</ul>`;
+    const ownL = `<ul class="mini">${ownerCounts.map(([k, [name, n]]) => cell('owner', k, esc(name), n)).join('')}</ul>`;
+    return `<details class="obk" id="obk"${obkOpen ? ' open' : ''}><summary>Open items: ${open.length} <span class="cs-i">by priority, severity and owner</span></summary><div class="ph" style="margin:4px 0 0">${chartSwitch('obk')}</div><div class="obk-g">`
+      + `<div><h3>By priority</h3>${chart('Open items by priority', pri.map(([v, n]) => [v, n, null, attrs('urgency', v)]), priL)}</div>`
+      + `<div><h3>By severity</h3>${chart('Open items by severity', sev.map(([v, n]) => [v, n, null, attrs('severity', v)]), sevL)}</div>`
+      + `<div><h3>By owner</h3>${chart('Open items by owner', ownerCounts.map(([k, [name, n]]) => [name, n, null, attrs('owner', k)]), ownL)}</div>`
+      + `</div><p class="cs">Select a count or a name to list those open items in the action register; select it again to clear.</p></details>`;
   }
   let obkOpen = true;
 
@@ -1863,7 +1980,7 @@
     const rv = D.reduce((s, d) => s + (+d.revAmt || 0), 0), bv = D.reduce((s, d) => s + (+d.billAmt || 0), 0);
     const qMoved = D.filter((d) => fq(d.from) && fq(d.to) && fq(d.from) !== fq(d.to)).length;
     return `<div class="head"><div><h1>${esc(title)}</h1><p class="sub">${plural(D.length, 'delay entry', 'delay entries')} across ${plural(new Set(D.map((d) => d.pid)).size, 'project')} · ${esc(money(rv))} revenue and ${esc(money(bv))} billing affected · ${plural(qMoved, 'entry', 'entries')} moved to another quarter</p></div><div class="up">${exportMenu('delays', 'all')}</div></div>`
-      + `<section class="pnl"><h2>Days of delay by root cause</h2><div class="bars">${bars || '<p class="empty">Nothing yet.</p>'}</div></section>`
+      + `<section class="pnl"><div class="ph"><h2>Days of delay by root cause</h2>${chartSwitch('delays')}</div>${rows.length ? chart('Days of delay by root cause', rows.map(([k, v]) => [k, v.days]), `<div class="bars">${bars}</div>`) : '<p class="empty">Nothing yet.</p>'}</section>`
       + `<section class="pnl"><h2>Delay log</h2><div class="scroll"><table class="stack"><thead><tr><th>Logged</th><th>Project</th><th>Area</th><th>What slipped</th><th>Delay</th><th>Root cause</th><th>Quarter</th><th>Revenue affected</th><th>Billing affected</th><th>Recovery action</th></tr></thead><tbody>${log || '<tr><td class="empty" colspan="10">Nothing yet.</td></tr>'}</tbody></table></div><p class="sub">Open a project to edit its delay entries.</p></section>`;
   }
 
@@ -1993,7 +2110,8 @@
   }).filter(Boolean).join(' · ');
   /** Email-friendly HTML (inline styles only) for the chosen projects and sections. */
   function summaryHtml() {
-    const ps = sumOpt.pid === 'all' ? S.projects.filter((p) => ptype === 'All' || p.ptype === ptype) : [proj(sumOpt.pid)].filter(Boolean);
+    const sg = /^g\d+$/.test(String(sumOpt.pid)) ? prog(String(sumOpt.pid).slice(1)) : null;
+    const ps = sg ? progPids(sg).map(proj) : sumOpt.pid === 'all' ? S.projects.filter((p) => ptype === 'All' || p.ptype === ptype) : [proj(sumOpt.pid)].filter(Boolean);
     const th = 'style="text-align:left;border-bottom:1px solid #999;padding:4px 8px;font-size:13px"';
     const td = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;vertical-align:top"';
     const tdr = 'style="border-bottom:1px solid #ddd;padding:4px 8px;font-size:13px;text-align:right;white-space:nowrap"';
@@ -2007,8 +2125,15 @@
     const d = (x) => esc(C.isDate(x) ? fmtDate(x) : x || '–');
     // Subtasks as a short list under the item's title, with owner, due date and status.
     const sumSubs = (r) => { const l = subsOf(r); return l.length ? `<ul style="margin:2px 0 0;padding-left:18px;font-size:12px;color:#333">${l.map((x) => `<li>${esc(x.title || 'Untitled')} · ${esc(x.owner || 'Unassigned')}${x.due ? ' · due ' + d(x.due) : ''} · ${subLate(x) ? red(esc(x.status) + ', late') : esc(x.status)}</li>`).join('')}</ul>` : ''; };
-    let out = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">Delivery summary${ps.length === 1 ? ': ' + esc(ps[0].name) : ''}</h2>`
+    let out = `<div style="font-family:Segoe UI,Arial,sans-serif;color:#111"><h2 style="margin:0 0 4px;font-size:18px">${sg ? 'Program status: ' + esc(sg.name) : 'Delivery summary' + (ps.length === 1 ? ': ' + esc(ps[0].name) : '')}</h2>`
       + `<p style="margin:0 0 10px;font-size:13px;color:#555">As of ${esc(fmtDate(today))}${me ? ' · prepared by ' + esc(me.name) : ''}</p>`;
+    if (sg) {
+      const st = stats(progPids(sg)), last = sg.healthLog[sg.healthLog.length - 1];
+      const hc = (h) => (h === 'Red' ? '#b00c4c' : h === 'Amber' ? '#a35b00' : '#1d7a3e');
+      out += `<p style="margin:4px 0;font-size:14px"><b>Program health: <span style="color:${hc(sg.health)}">${esc(sg.health)}</span></b>${last ? ' · ' + esc(last.note) + ` <span style="color:#555">(${esc(when(last.at))})</span>` : ''}</p>`
+        + `<p style="margin:4px 0 10px;font-size:13px">${plural(ps.length, 'project')}: ${['Red', 'Amber', 'Green'].map((h) => ps.filter((p) => (p.health || 'Green') === h).length + ' ' + h.toLowerCase()).join(', ')} · billing slipped ${esc(money(st.slipAmt))} · ${esc(money(st.ovAmt))} overdue · ${plural(st.actOver, 'overdue action item')} · ${plural(st.risk, 'high risk')} · ${st.msLate} of ${st.msOpen} milestones late</p>`
+        + (sg.notes ? `<p style="margin:0 0 10px;font-size:13px;color:#333">${esc(sg.notes)}</p>` : '');
+    }
     for (const p of ps) {
       const pid = p.id;
       out += ps.length > 1 ? `<h2 style="margin:16px 0 2px;font-size:16px;border-top:2px solid #0b1f4b;padding-top:8px">${esc(p.name)}</h2><p style="margin:0 0 6px;font-size:13px;color:#555">${esc(p.customer || '')} · ${esc(p.dm || '')} · Health ${esc(p.health || 'Green')}</p>` : '';
@@ -2066,7 +2191,7 @@
   }, true);
   function summaryView() {
     const chk = (k, l) => `<label class="chk"><input type="checkbox" data-sum="${k}"${sumOpt[k] ? ' checked' : ''}> ${l}</label>`;
-    const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+    const projOpts = `<option value="all">All ${ptype === 'All' ? '' : esc(ptype) + ' '}projects</option>` + (programs().length ? `<optgroup label="Programs">${programs().map((g) => `<option value="g${g.id}"${String(sumOpt.pid) === 'g' + g.id ? ' selected' : ''}>Program: ${esc(g.name)}</option>`).join('')}</optgroup><optgroup label="Projects">` : '') + S.projects.map((p) => `<option value="${esc(p.id)}"${String(sumOpt.pid) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('') + (programs().length ? '</optgroup>' : '');
     return `<div class="head noprint"><div><h1>Summary</h1><p class="sub">Pick the project and sections, then copy it into an email or print it.</p></div><div class="up"><button class="pri" id="sum-copy">Copy for email</button><button id="sum-print">Print</button></div></div>`
       + `<section class="pnl noprint"><div class="up auditf"><label>Project <select id="sum-pid">${projOpts}</select></label>`
       + `${chk('billing', 'Billing')}${chk('revenue', 'Revenue')}${chk('actions', 'Action item register')}${chk('risks', 'Risks')}${chk('delays', 'Delay tracker')}</div>`
@@ -2095,7 +2220,7 @@
       say('Could not copy automatically. Select the summary and press Ctrl+C.');
     }
   }
-  const summaryLabel = () => ['billing', 'revenue', 'actions', 'risks', 'delays'].filter((k) => sumOpt[k]).map((k) => k + (SUMF[k] && sumFilterText(k) ? ' (' + sumFilterText(k) + ')' : '')).join(', ') + ' for ' + (sumOpt.pid === 'all' ? 'all projects' : (proj(sumOpt.pid) || {}).name);
+  const summaryLabel = () => ['billing', 'revenue', 'actions', 'risks', 'delays'].filter((k) => sumOpt[k]).map((k) => k + (SUMF[k] && sumFilterText(k) ? ' (' + sumFilterText(k) + ')' : '')).join(', ') + ' for ' + (sumOpt.pid === 'all' ? 'all projects' : /^g\d+$/.test(String(sumOpt.pid)) ? 'program ' + ((prog(String(sumOpt.pid).slice(1)) || {}).name || '') : (proj(sumOpt.pid) || {}).name);
 
   /* ---------- search ---------- */
 
@@ -2266,6 +2391,7 @@
   const ICON = {
     portfolio: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
     delays: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    programs: svg('<rect x="3" y="4" width="18" height="5" rx="1.5"/><rect x="6" y="12" width="15" height="4" rx="1.5"/><rect x="6" y="18" width="15" height="3" rx="1"/><path d="M4 9v10.5h2M4 14h2"/>'),
     reminders: svg('<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     summary: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M10 12h5M10 16h5M14 3v4h4"/>'),
@@ -2300,21 +2426,23 @@
     if (h === 'signin') { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); }
     const p = h.startsWith('p-') ? proj(h.slice(2)) : null;
     if (h.startsWith('summary-')) {
-      sumOpt.pid = Number(h.slice(8)) || 'all'; h = 'summary';
+      const v = h.slice(8); sumOpt.pid = /^g\d+$/.test(v) && prog(v.slice(1)) ? v : Number(v) || 'all'; h = 'summary';
       history.replaceState(null, '', '#summary'); // so changing the project on the page sticks
     }
     if (!cust) purgeTrash();
-    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
+    const g = h.startsWith('prog-') ? prog(h.slice(5)) : null;
+    if (g) h = 'prog';
+    if (!p && !['reminders', 'delays', 'audit', 'summary', 'search', 'customer', 'settings', 'deleted', 'programs', 'prog'].includes(h)) h = 'portfolio'; // unknown or deleted project: show the portfolio
     // Customer view: only the customer's home and their own projects can be reached.
     if (cust && !custProjects().length) setCust('');
-    if (cust && (p ? p.customer !== cust : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
+    if (cust && (p ? p.customer !== cust || (cvo().off || []).includes(p.id) : h !== 'portfolio')) { h = 'portfolio'; history.replaceState(null, '', '#portfolio'); return render(); }
     const navLink = (id, l) => `<a href="#${id}" class="${h === id ? 'on' : ''}"${h === id ? ' aria-current="page"' : ''} title="${esc(l)}">${ICON[id] || ''}<span>${l}</span></a>`;
     const health = { Green: 'var(--s-green)', Amber: 'var(--s-orange)', Red: 'var(--s-red)' };
     const hname = { Green: 'healthy', Amber: 'amber', Red: 'red' };
     const navProjects = cust ? custProjects() : S.projects;
     nav.innerHTML = (cust
       ? `<div class="navh">${esc(cust)}</div>` + navLink('portfolio', 'Customer home')
-      : navLink('portfolio', 'Portfolio') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
+      : navLink('portfolio', 'Portfolio') + navLink('programs', 'Programs') + navLink('delays', 'Delays') + navLink('reminders', 'Reminders') + navLink('search', 'Search') + navLink('summary', 'Summary')
         + '<hr>' + navLink('customer', 'Customer view') + navLink('settings', 'Settings') + navLink('audit', isAdmin() ? 'Audit log' : 'My audit log')
         + ((S.trash || []).length ? navLink('deleted', `Deleted projects (${S.trash.length})`) : ''))
       + `<hr><div class="navh">Projects</div>`
@@ -2330,6 +2458,8 @@
     else if (h === 'search') app.innerHTML = searchView();
     else if (h === 'reminders') app.innerHTML = remindersView();
     else if (h === 'delays') app.innerHTML = delaysView();
+    else if (h === 'programs') app.innerHTML = programsView();
+    else if (h === 'prog') app.innerHTML = programView(g);
     else if (p) app.innerHTML = project(p);
     else app.innerHTML = portfolio();
     app.insertAdjacentHTML('beforeend', drawerHtml());
@@ -4323,6 +4453,28 @@
     if (el.dataset.bv) { bulkDraft[el.dataset.bv].v = el.value; return; }
     if (el.dataset.bn) { bulkDraft[el.dataset.bn].note = el.value; return; }
     if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
+    if (el.id === 'pg-h') { const g = el.dataset.pg; progDraft[g] = Object.assign(progDraft[g] || {}, { health: el.value }); return; }
+    if (el.dataset.pgp) {
+      const list = programs().map((g) => Object.assign({}, g)), g = list.find((x) => x.id === Number(el.dataset.pg)), pid = Number(el.dataset.pgp);
+      if (!g) return;
+      g.pids = el.checked ? g.pids.concat(pid) : g.pids.filter((x) => x !== pid);
+      saveProgs(list); audit('Changed', `Program “${g.name}”: ${el.checked ? 'added' : 'removed'} project`, pid); rerender(); return;
+    }
+    if (el.dataset.pgk) {
+      const list = programs().map((g) => Object.assign({}, g)), g = list.find((x) => x.id === Number(el.dataset.pg)), k = el.dataset.pgk;
+      if (!g) return;
+      if (k === 'name' && !el.value.trim()) { el.value = g.name; say('A program needs a name.'); return; }
+      const old = g[k]; g[k] = el.value; saveProgs(list); audit('Changed', `Program “${g.name}”: ${k} from “${old}” to “${el.value}”`); rerender(); return;
+    }
+    if (el.dataset.cvp) {
+      const n = el.dataset.cname, pid = Number(el.dataset.cvp), o = C.custViewOf(S.settings, n), cv = Object.assign({}, S.settings.custView);
+      const mine = S.projects.filter((p) => p.customer === n).map((p) => p.id);
+      const off = el.checked ? o.off.filter((x) => x !== pid) : o.off.concat(pid);
+      if (mine.every((x) => off.includes(x))) { el.checked = true; say('Keep at least one project in the view.'); return; }
+      cv[n] = Object.assign(o, { off });
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { custView: cv }));
+      save(); audit('Changed', `Customer view for ${n}: project ${el.checked ? 'shown' : 'left out'}`, pid); rerender(); return;
+    }
     if (el.dataset.cvo) {
       const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
       cv[n] = Object.assign(C.custViewOf(S.settings, n), { [k]: el.checked });
@@ -4364,7 +4516,7 @@
     if (el.id === 'af-text' || el.id === 's-q' || el.id === 's-kq') return;
     if (el.id === 's-late') { srch.late = el.checked; rerender(); return; }
     if (el.id === 's-owner' || el.id === 's-org' || el.id === 's-group' || el.id === 's-pid' || el.id === 's-status' || el.id === 's-kpid') { srch[el.id.slice(2)] = el.value; rerender(); return; }
-    if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : Number(el.value); rerender(); return; }
+    if (el.id === 'sum-pid') { sumOpt.pid = el.value === 'all' ? 'all' : /^g\d+$/.test(el.value) ? el.value : Number(el.value); rerender(); return; }
     if (el.dataset.sum) { sumOpt[el.dataset.sum] = el.checked; rerender(); return; }
     if (el.dataset.sumf) { const [sec, k] = el.dataset.sumf.split('.'); if (el.checked) sumF[sec][k].add(el.value); else sumF[sec][k].delete(el.value); rerender(); return; }
     if (el.dataset.subk) { onSubChange(el); return; }
@@ -4472,6 +4624,7 @@
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (id === 'au-name') { authDraft.name = e.target.value; return; }
+    if (id === 'pg-note') { const g = e.target.dataset.pg; progDraft[g] = Object.assign(progDraft[g] || {}, { note: e.target.value }); return; }
     if (e.target.dataset && e.target.dataset.bn && bulkDraft[e.target.dataset.bn]) { bulkDraft[e.target.dataset.bn].note = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.bv && bulkDraft[e.target.dataset.bv] && e.target.tagName === 'INPUT') { bulkDraft[e.target.dataset.bv].v = e.target.value; return; }
     if (id === 'au-email') { authDraft.email = e.target.value; return; }
@@ -4548,6 +4701,27 @@
     if (d.copy) { copyText(d.copy, `Copied ${d.copy.length > 60 ? d.copy.slice(0, 60) + '…' : d.copy}`); return; }
     if (d.copyfrom) { const f = document.getElementById(d.copyfrom), v = f ? f.value.trim() : ''; if (v) copyText(v, `Copied ${v.length > 60 ? v.slice(0, 60) + '…' : v}`); else say('Nothing to copy yet.'); return; }
     if (d.drclose) { closeDrawer(); return; }
+    if (d.go && el.tagName === 'BUTTON') { location.hash = d.go; return; }
+    if (d.chart) { chartMode = d.chart; try { localStorage.setItem('dd-chart', d.chart); } catch (e2) { /* storage blocked */ } rerender(); return; }
+    if (d.lmode) { const [pg, m] = d.lmode.split(':'); listMode[pg] = m; try { localStorage.setItem('dd-lmode', JSON.stringify(listMode)); } catch (e2) { /* storage blocked */ } rerender(); return; }
+    if (d.newprog) {
+      const list = programs().slice(); let id = 1; while (list.some((g) => g.id === id)) id++;
+      list.push({ id, name: 'New program', owner: me ? me.name : '', notes: '', pids: [], health: 'Green', healthLog: [] });
+      saveProgs(list); audit('Added', 'program'); location.hash = 'prog-' + id;
+      setTimeout(() => { const f = document.getElementById('pg-name'); if (f) { f.focus(); f.select(); } }, 50); return;
+    }
+    if (d.pghsave) {
+      const list = programs().map((g) => Object.assign({}, g)), g = list.find((x) => x.id === Number(d.pghsave)), dr = progDraft[d.pghsave] || {};
+      if (!g) return;
+      const note = String(dr.note || '').trim(), h = dr.health || g.health;
+      if (!note) { say('Add a comment to update the program health.'); const f = document.getElementById('pg-note'); if (f) f.focus(); return; }
+      g.healthLog = g.healthLog.concat({ at: new Date().toISOString(), health: h, from: g.health, note, by: byName() }); g.health = h;
+      delete progDraft[d.pghsave]; saveProgs(list); audit('Updated program health', `“${g.name}” ${h}: ${note}`); say('Program health updated.'); rerender(); return;
+    }
+    if (d.pgdel) {
+      if (!confirmed(el, 'Click again to delete the program')) return;
+      const g = prog(d.pgdel); saveProgs(programs().filter((x) => x.id !== Number(d.pgdel))); audit('Deleted', `program “${g ? g.name : ''}”`); location.hash = 'programs'; return;
+    }
     if (d.fold) { if (folded.has(d.fold)) folded.delete(d.fold); else folded.add(d.fold); saveFolded(); rerender(); return; }
     if (d.look) { setLook(d.look); rerender(); return; }
     if (d.theme) { setTheme(d.theme); rerender(); return; }

@@ -85,6 +85,15 @@ For a finance team's revenue file (one or more rows per project, with columns su
 - **Billed** = `*` marks the event Invoiced on its event date; anything else in Billed means not billed yet. Bill Hold Flag is not used.
 - Other columns (Revenue Amt, Organization, References…) are kept only when you choose "Keep my sheet's headers and layout".
 
+## Programs
+
+**Programs** (sidebar) group several projects. **+ New program** creates one; name it, then tick its projects under **Choose projects** (a project can be in several programs). A program has its own health, changed only with a comment and kept in its history, like a project's. Its page shows the four headline figures and the at-a-glance pies for its projects, and the project list. **Program status** opens the Summary for the program: program health and latest comment, a roll-up line (projects by health, billing slipped and overdue, overdue action items, high risks, late milestones), then each project's sections, ready to copy into an email or print. The Summary's project picker also lists programs.
+
+## Pies, lists and widgets
+
+- Summaries show as **pie charts** by default: the portfolio's and each program's **At a glance** (project health, open action items by status, billing by status by amount), the **Open items** breakdown on a project (by priority, severity and owner; select a slice's name to filter the register), the delay root causes, and the customer home. **Pie | List** next to each switches every chart at once; the choice is remembered in this browser.
+- **List | Widgets** on the Portfolio, Programs and the customer home shows one card per project or program with a quick summary; select a card to open it. The project page has its own Tabs | Widgets switch.
+
 ## Projects, people and health
 
 - Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
@@ -149,6 +158,8 @@ When an open billing milestone is due within the reminder window (7 days by defa
 The **Handover** tab holds each project's handover checklist, with a progress bar and a count of overdue items. **Start from the standard checklist** adds the items from **Settings → Standard handover checklist**, one item per line. You can edit that list to match your company's process. Each project can add, remove or adjust items, and the status of each item can be set directly in its row. **Add the missing standard items** brings in anything added to the standard list later. Each item has an owner, a due date, a status (Not started, In progress, Complete), a **Date closed** (filled in with today when set to Complete, and editable), comments, and **links to artifacts** (https links, one per line, such as the SOW in SharePoint). The tab header shows the handover status as a whole: Not started, In progress, or Complete once every item is complete. Older Done items become Complete; Not applicable becomes Complete with a note. The checklist can be exported to Excel.
 
 ## Customer view
+
+The customer home shows all of that customer's projects together, as widgets (or a list) with an open-actions pie. Untick a project under **Projects in the view** on the customer's card (or on the customer home) to leave it out; at least one stays. The choice is saved per customer.
 
 For screen sharing with a customer. Choose **Customer view** in the sidebar and pick the customer. Only that customer's projects show, and only the action items, risks, delays and activities marked **Shared with customer**, with only their shared subtasks. Financials (unless Invoicing details is on), health, internal IDs, revenue and billing amounts on delays, other customers and every cross-project page are hidden, and links to them go back to the customer's home. Anything added in customer view is shared with that customer. Customer view stays on after a reload in that tab until you select **Exit customer view**.
 

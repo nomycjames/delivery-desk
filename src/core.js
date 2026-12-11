@@ -1212,10 +1212,25 @@
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null, programs: [] });
   /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
   const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
-  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
+  /** Programs: named groups of projects with their own health (updated with a comment, like a project's). */
+  function normalizePrograms(v) {
+    const t = (x, n) => String(x == null ? '' : x).trim().slice(0, n);
+    const seen = new Set();
+    return (Array.isArray(v) ? v : []).filter((g) => g && typeof g === 'object').slice(0, 200).map((g) => {
+      let id = parseInt(g.id, 10); if (!(id > 0) || seen.has(id)) { id = 1; while (seen.has(id)) id++; } seen.add(id);
+      return {
+        id, name: t(g.name, 120) || 'Program ' + id, owner: t(g.owner, 120), notes: t(g.notes, 2000),
+        pids: [...new Set((Array.isArray(g.pids) ? g.pids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 500),
+        health: OPTIONS.health.includes(g.health) ? g.health : 'Green',
+        healthLog: (Array.isArray(g.healthLog) ? g.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string').slice(-300)
+          .map((h) => ({ at: h.at, health: OPTIONS.health.includes(h.health) ? h.health : 'Green', from: t(h.from, 10), note: t(h.note, 2000), by: t(h.by, 120) })),
+      };
+    });
+  }
+  const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, { off: [] }, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
     users: [], settings: blankSettings(), trash: [], next: 1, rev: 0 });
 
@@ -1255,8 +1270,11 @@
           if (!name || !o || typeof o !== 'object') continue;
           s.custView[name] = {};
           for (const k of Object.keys(CUST_VIEW_DEFAULT)) s.custView[name][k] = o[k] == null ? CUST_VIEW_DEFAULT[k] : !!o[k];
+          // Projects left out of this customer's view (all of the customer's projects show by default).
+          s.custView[name].off = (Array.isArray(o.off) ? o.off : []).map(Number).filter((x) => Number.isInteger(x) && x > 0).slice(0, 500);
         }
       }
+      s.programs = normalizePrograms(raw.programs);
       s.remRules = normalizeRules(raw.remRules);
       const td = parseInt(raw.trashDays, 10);
       if (td >= 1 && td <= 3650) s.trashDays = td;
@@ -1542,7 +1560,7 @@
     OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizePrograms, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv, diffRows, changeLogCsv, normalizeChangeLog,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, finReads, periodOfHeader, periodColumns, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
