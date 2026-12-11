@@ -324,7 +324,7 @@
   }
   /** Quick choices for status filters. */
   const OPEN_SETS = { actions: O.actionStatus.filter((s) => C.isOpenAction({ status: s })), risks: ['Open', 'Mitigating'], milestones: ['Not started', 'In progress', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
+    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['Planned', 'In progress', 'On hold'], handover: ['Not started', 'In progress'] };
   /** A drop-down of tick boxes, used by the column filters and the search page. */
   function msel(id, label, opts, picked, attrs, extra) {
     const on = opts.filter(([v]) => picked.includes(v));
@@ -588,7 +588,7 @@
 
   const pill = (cls, text) => `<span class="pill ${cls}">${esc(text)}</span>`;
   /** Status and risk columns render as soft tinted pills; descriptive fields (side, area, root cause) stay neutral. */
-  const ST_KEYS = new Set(['status', 'severity', 'urgency', 'prob', 'impact', 'health']);
+  const ST_KEYS = new Set(['status', 'severity', 'urgency', 'prob', 'impact', 'health', 'rag']);
   const ST_COLORS = {
     green: ['Done', 'Complete', 'Paid', 'Invoiced', 'Recognized', 'Closed', 'On track', 'Green'],
     orange: ['Amber', 'High', 'On hold'],
@@ -617,7 +617,7 @@
     billing: [
       { k: 'name', l: 'Milestone' }, { k: 'task', l: 'Task number' }, { k: 'event', l: 'Event number' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
       { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' },
-      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'notes', l: 'Comments' },
+      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'rag', l: 'RAG', o: O.health }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'notes', l: 'Comments' },
       { l: 'Slip', c: (b) => {
         if (!C.isOpenBilling(b)) return pill('p-mut', 'Done');
         if (billLate(b)) return pill('p-bad', `Overdue ${daysBetween(b.forecast, today)}d`);
@@ -696,7 +696,7 @@
   const CUST_HIDDEN = new Set(['share', 'impact', 'revAmt', 'billAmt']);
 
   const BLANK = {
-    billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
+    billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', rag: 'Green', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', created: today, closed: '', share: 'Internal only', subs: [] }),
@@ -763,7 +763,7 @@
   const isClosedRow = (e, r) => !!(CLOSED[e] && CLOSED[e](r));
   /** Statuses a closed item can go back to, the first one suggested. */
   const REOPEN_TO = { actions: ['Work in progress', 'New', 'On hold'], risks: ['Open', 'Mitigating'], milestones: ['In progress', 'Not started', 'Delayed'],
-    billing: ['Not started', 'Ready to bill', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
+    billing: ['Not started', 'Ready to bill', 'On hold', 'At risk'], activities: ['In progress', 'Planned', 'On hold'], handover: ['In progress', 'Not started'] };
   const reopenDraft = {};   // 'coll|id' -> { status, note }
   const cmDraft = {};       // 'coll|id' -> comment typed but not added yet
   const addHist = (r, h) => { historyOf(r).push(Object.assign({ at: new Date().toISOString(), by: byName() }, h)); };
@@ -860,7 +860,7 @@
     billing: [
       { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name, r.notes) + ((r.task || r.event) && r.name !== C.billingName({ task: r.task, event: r.event }) ? cs(esc(C.billingName({ task: r.task, event: r.event }))) : '') }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
       { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Invoiced on', h: (r) => fd(r.actual) },
-      { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
+      { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'RAG', h: (r) => pill(healthClass(r.rag), r.rag || 'Green') }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
     ],
     revenue: [
       { l: 'Month', h: (r) => `<span class="tt">${fmtMonth(r.period)}</span>` }, { l: 'Planned', n: 1, h: (r) => fm(r.planned) }, { l: 'Forecast', n: 1, h: (r) => fm(r.forecast) },

@@ -61,6 +61,15 @@ Customer view never shows your extra columns or title rows: an export in your fo
 
 Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes. To import subtasks too, add a second sheet named **Subtasks** with the columns Action (or Risk), Subtask, Owner, Due date, Status and Customer view: each row is added under the item with that title, from the same file or already on the project. Rows naming an item that doesn't exist are skipped and counted in the message.
 
+### Oracle billing event export (.xls)
+
+**Upload from Excel** on the Financials tab reads the Oracle Projects billing event export as it comes (`.xls`, including the web-page and tab-separated files Oracle saves with an `.xls` name), with no editing:
+
+- Task Number, Event Num, Date (planned and forecast date), Bill Amt and Description (milestone name) are picked automatically; rows are matched to existing ones by task and event number.
+- The comments column (titled with symbols only, such as `[ ]`) becomes Comments. A **G**, **A** or **R** in it, either as its own dot-separated part (`Software.Site, City.R.note`, `..G.note`) or as the first letter followed by a separator (`A - note`), sets the row's **RAG** to Green, Amber or Red; no letter means Green. RAG is internal and never shows in customer view.
+- **Billed** (`*`) marks the event Invoiced on its event date; **Bill Hold Flag** = Yes sets the status to **On hold**.
+- Other columns (Revenue Amt, Organization, References…) are kept only when you choose "Keep my sheet's headers and layout".
+
 ## Projects, people and health
 
 - Each project has a **project manager** and an **RVP** (with emails), next to the delivery manager. The portfolio filters by project manager, by RVP, or by any text (name, customer, PM, RVP, Oracle number), and the figures, runway and table follow the filter. Keyword search also finds projects by PM or RVP.
