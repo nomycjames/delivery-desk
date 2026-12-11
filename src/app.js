@@ -347,7 +347,8 @@
         : x.from || x.to ? (x.from ? (c.t === 'month' ? x.from : fmtDate(x.from)) : '…') + ' – ' + (x.to ? (c.t === 'month' ? x.to : fmtDate(x.to)) : '…') : (x.min || '…') + ' – ' + (x.max || '…');
       return `<span class="fchip on">${esc(c.l)}: ${esc(v)}<button class="cfx" data-cfclr="${esc(key)}" data-cfk="${esc(c.k)}" aria-label="Remove the ${esc(c.l)} filter">×</button></span>`;
     }).join('');
-    const ctl = cols.map((c) => {
+    const pinned = cols.filter((c) => c.k === 'status' && fKind(c) === 'set');
+    const ctlOf = (c) => {
       const kind = fKind(c), x = f[c.k] || {};
       if (kind === 'set') {
         const seen = new Map();
@@ -366,9 +367,11 @@
         return `<fieldset class="cfr"><legend>${esc(c.l)}</legend><input type="${ty}" ${a(c.k)} data-cfr="${lo}" value="${esc(x[lo] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at least' : 'from'}" placeholder="${kind === 'num' ? 'Min' : ''}"><span aria-hidden="true">–</span><input type="${ty}" ${a(c.k)} data-cfr="${hi}" value="${esc(x[hi] || '')}" aria-label="${esc(c.l)} ${kind === 'num' ? 'at most' : 'to'}" placeholder="${kind === 'num' ? 'Max' : ''}"></fieldset>`;
       }
       return `<label class="cft">${esc(c.l)} <input type="search" ${a(c.k)} data-cft="1" value="${esc(x.q || '')}" placeholder="Contains…"></label>`;
-    }).join('');
+    };
+    const ctl = cols.filter((c) => !pinned.includes(c)).map(ctlOf).join('');
     const pid0 = `cfp-${coll}-${pid}`;
-    return `<div class="cfbar">${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
+    // Status is always in view (tick several statuses); every other column is under Filter by column.
+    return `<div class="cfbar">${pinned.map(ctlOf).join('')}${chips}${chips ? `<span class="cs-i">Showing ${n} of ${all.length}</span><button class="x" data-cfall="${esc(key)}">Clear filters</button>` : ''}`
       + `<details class="cfp" id="${pid0}"${cfOpen.has(pid0) ? ' open' : ''}><summary>Filter by column</summary><div class="cfgrid">${ctl}</div><p class="cs">Tick one or more values in a list to show only those rows. Filters apply to this browser only.</p></details></div>`;
   }
   // A tick-box drop-down closes when you click anywhere else.
@@ -723,9 +726,9 @@
   };
 
   function inputCell(e, r, c) {
-    const a = `data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
+    const a = `id="g-${esc(e)}-${esc(r.id)}-${esc(c.k)}" data-e="${esc(e)}" data-id="${esc(r.id)}" data-k="${esc(c.k)}" aria-label="${esc(c.l)}"`;
     const v = r[c.k] == null ? '' : r[c.k];
-    if (c.o) {
+    if (c.o && !c.multi) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
       if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
       return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
@@ -868,7 +871,7 @@
       { l: 'Status', st: 1 },
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
       { l: 'Owner organization', h: (r) => orgChip(r.org, r.pid) },
-      { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
+      { l: 'Responsible group', ed: 'group' },
       { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) + (r.closed && !C.isOpenAction(r) ? cs('Closed ' + fd(r.closed)) : '') + lastCm(r) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
       { l: 'Severity / priority', cls: 'nw', h: prio },
@@ -1336,10 +1339,13 @@
     const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
     const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
-    const byGroup = e === 'actions' && rows.some((r) => r.group);  // the group header already names the group
-    const view = VIEW[e].filter((v) => !(v.grp && byGroup));
+    const grid = !ro && gridOn.has(e + '|' + pid);
+    // Grid mode: every field is a column you edit in place. Otherwise the compact read view, with status (and
+    // responsible group for action items) editable in the row.
+    const view = grid ? SCHEMA[e].filter((c) => c.k && !(cust && CUST_HIDDEN.has(c.k)) && !(e === 'delays' && c.k === 'logged')).map((c) => ({ l: withLabel(e, c, pid).l, ed: c.k, cls: LONG_K.has(c.k) ? 'gwide' : '' }))
+      : VIEW[e];
     const st = SCHEMA[e].find((c) => c.k === 'status');
-    const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.h(r));
+    const cell = (v, r) => (v.st ? (ro ? stPill(r.status) : inputCell(e, r, st)) : v.ed ? (ro || (cust && CUST_HIDDEN.has(v.ed)) ? readOnlyCell(r, SCHEMA[e].find((c) => c.k === v.ed)) : inputCell(e, r, SCHEMA[e].find((c) => c.k === v.ed))) : v.h(r));
     const cls = (v) => (v.n ? ' class="n"' : v.cls ? ` class="${v.cls}"` : '');
     const head = (pick ? selHead(e, rows) : '') + view.map((v) => `<th${v.n ? ' class="n"' : ''}>${esc(v.l)}</th>`).join('') + (ro ? '' : '<th><span class="vh">Edit</span></th>');
     const span = view.length + (ro ? 0 : 1) + (pick ? 1 : 0);
@@ -1349,8 +1355,8 @@
       || `<tr><td class="empty" colspan="${view.length + (ro ? 0 : 1) + (pick ? 1 : 0)}">${cust && SHARE_COLLS.has(e) ? 'Nothing shared yet.' : 'Nothing yet.'}</td></tr>`;
     const foot = ro
       ? `<p class="sub">Read from the linked Excel file. ${WS ? 'Edit the file and the tool picks up the change, or select Read now.' : 'Edit the file, then select Refresh from file.'}</p>`
-      : `<p><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${cust && SHARE_COLLS.has(e) ? 'shared ' : ''}${esc(ADD_LABEL[e])}</button></p>`;
-    return `<div class="scroll"><table class="stack ed${pick ? ' sel' : ''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
+      : `<p class="up"><button data-add="${esc(e)}" data-pid="${esc(pid)}">+ Add ${cust && SHARE_COLLS.has(e) ? 'shared ' : ''}${esc(ADD_LABEL[e])}</button>${rows.length ? `<button class="x" data-grid="${esc(e + '|' + pid)}" aria-pressed="${grid}">${grid ? 'Back to the compact table' : 'Edit all columns in the table'}</button>` : ''}</p>`;
+    return bulkBar(e, pid) + `<div class="scroll${grid ? ' gridw' : ''}"><table class="stack ed${pick ? ' sel' : ''}${grid ? ' grid' : ''}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${foot}`;
   }
 
   /* ---------- timeline ---------- */
@@ -3028,6 +3034,59 @@
       + `<div class="up"><button class="pri" id="undo-imp" data-pid="${esc(p.id)}">Undo</button><button class="x" id="undo-keep" data-pid="${esc(p.id)}">Keep it</button></div></div></section>`;
   }
   /** "Delete selected" for registers with ticked rows. */
+  /* ---------- edit in the table, and change many rows at once ---------- */
+  const gridOn = new Set();   // "coll|pid" registers shown with every column editable (this browser only)
+  const bulkDraft = {};       // "coll|pid" -> { k, v, note }
+  const BULK_SKIP = new Set(['title', 'name', 'item', 'mitigation', 'detail', 'recovery', 'notes', 'links', 'logged']);
+  const bulkFields = (coll) => SCHEMA[coll].filter((c) => c.k && !BULK_SKIP.has(c.k) && !c.multi && !(cust && CUST_HIDDEN.has(c.k)));
+  const selRows = (coll, pid) => (sel[coll] ? S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)) : []);
+  function bulkBar(coll, pid) {
+    const rows = selRows(coll, pid);
+    if (!rows.length || cust && !SHARE_COLLS.has(coll)) return '';
+    const key = coll + '|' + pid, fs = bulkFields(coll), b = bulkDraft[key] || (bulkDraft[key] = { k: fs.some((c) => c.k === 'status') ? 'status' : fs[0].k, v: '', note: '' });
+    const c = fs.find((x) => x.k === b.k) || fs[0], r0 = rows[0];
+    const opts = c.o ? optsOf(c, r0) : null;
+    const val = opts ? `<select id="bk-v" data-bv="${esc(key)}" aria-label="New value"><option value="">Choose…</option>${opts.map((o) => `<option value="${esc(o)}"${o === b.v ? ' selected' : ''}>${esc(c.lab ? c.lab(o, r0) : o === '' ? (c.blank || 'Not set') : o)}</option>`).join('')}</select>`
+      : `<input id="bk-v" data-bv="${esc(key)}" type="${c.t === 'date' ? 'date' : 'text'}"${c.t === 'num' ? ' inputmode="decimal"' : ''} value="${esc(b.v)}" aria-label="New value">`;
+    return `<div class="bulk" role="group" aria-label="Change the selected rows"><span>${plural(rows.length, 'row')} selected · Set</span>`
+      + `<select id="bk-k" data-bk="${esc(key)}" aria-label="Field to change">${fs.map((x) => `<option value="${esc(x.k)}"${x.k === c.k ? ' selected' : ''}>${esc(withLabel(coll, x, pid).l)}</option>`).join('')}</select><span>to</span>${val}`
+      + `<input id="bk-n" data-bn="${esc(key)}" value="${esc(b.note)}" placeholder="Comment (needed to reopen closed items)" aria-label="Comment added to each row">`
+      + `<button class="pri" data-bapply="${esc(key)}">Apply to ${rows.length}</button><button class="x" data-bclear="${esc(coll)}">Clear selection</button></div>`;
+  }
+  function bulkApply(key) {
+    const [coll, pidS] = key.split('|'), pid = Number(pidS), b = bulkDraft[key], rows = selRows(coll, pid);
+    const c = bulkFields(coll).find((x) => x.k === b.k);
+    if (!c || !rows.length) return;
+    if (c.o && !b.v && !(optsOf(c, rows[0]) || []).includes('')) { say('Choose the new value first.'); return; }
+    const note = (b.note || '').trim();
+    const reopening = c.k === 'status' && CLOSED[coll] ? rows.filter((r) => isClosedRow(coll, r) && !isClosedRow(coll, Object.assign({}, r, { status: b.v, actual: '' }))) : [];
+    if (reopening.length && note.length < 3) { say(`${plural(reopening.length, 'selected row is', 'selected rows are')} closed. Add a comment that says why ${reopening.length === 1 ? 'it is' : 'they are'} being reopened.`); const n = document.getElementById('bk-n'); if (n) n.focus(); return; }
+    const snap = snapRows(pid, [coll]);
+    let n = 0;
+    for (const r of rows) {
+      const isRe = reopening.includes(r);
+      if (isRe) {
+        // Same as Reopen in the drawer: the comment goes into the history.
+        const from = r.status; r.status = b.v;
+        if ((coll === 'milestones' || coll === 'billing') && r.actual) r.actual = '';
+        if (coll === 'handover') r.completed = '';
+        if ('closed' in r) r.closed = '';
+        addHist(r, { what: 'Reopened', from, to: b.v, note });
+        audit('Reopened', `${ADD_LABEL[coll]} “${rowLabel(coll, r)}”: ${from} → ${b.v}. ${note}`, r.pid);
+        n++; continue;
+      }
+      const before = JSON.stringify(r);
+      const fake = { dataset: { e: coll, k: c.k, id: String(r.id) }, value: c.t === 'num' ? String(b.v) : b.v, type: '', id: '', classList: { contains: (x) => x === 'money' && c.t === 'num' }, setAttribute() {}, removeAttribute() {}, getAttribute() { return null; } };
+      onFieldChange(fake);
+      if (note && HIST_COLLS.has(coll)) addHist(r, { what: 'Comment', note });
+      if (JSON.stringify(r) !== before) n++;
+    }
+    recordUndo(pid, snap, `Changed ${plural(n, 'row')}: ${c.l}`, '');
+    b.note = '';
+    save();
+    pendingToast = `${c.l} set on ${plural(n, 'row')}.`;
+    rerender();
+  }
   function delSelBtn(coll, pid) {
     if (cust || !sel[coll]) return '';
     const n = S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).length;
@@ -4066,6 +4125,9 @@
       S.settings = C.normalizeSettings(Object.assign({}, S.settings, { spSub: sub })); save(); audit('Changed', `Settings: ${EXPORT_NAMES[el.dataset.spsub]} export folder → ${S.settings.spSub[el.dataset.spsub] || EXPORT_NAMES[el.dataset.spsub]}`); rerender(); return;
     }
     if (el.dataset.rr) { remRuleChange(el); return; }
+    if (el.dataset.bk) { bulkDraft[el.dataset.bk] = Object.assign(bulkDraft[el.dataset.bk] || {}, { k: el.value, v: '' }); rerender(); return; }
+    if (el.dataset.bv) { bulkDraft[el.dataset.bv].v = el.value; return; }
+    if (el.dataset.bn) { bulkDraft[el.dataset.bn].note = el.value; return; }
     if (el.dataset.rorev) { const i = document.getElementById('ro-date-' + el.dataset.rorev); if (i && el.value) i.value = el.value; return; }
     if (el.dataset.cvo) {
       const n = el.dataset.cname, k = el.dataset.cvo, cv = Object.assign({}, S.settings.custView);
@@ -4209,6 +4271,8 @@
   app.addEventListener('input', (e) => {
     const id = e.target.id;
     if (id === 'au-name') { authDraft.name = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.bn && bulkDraft[e.target.dataset.bn]) { bulkDraft[e.target.dataset.bn].note = e.target.value; return; }
+    if (e.target.dataset && e.target.dataset.bv && bulkDraft[e.target.dataset.bv] && e.target.tagName === 'INPUT') { bulkDraft[e.target.dataset.bv].v = e.target.value; return; }
     if (id === 'au-email') { authDraft.email = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.subc) { subCmDraft[e.target.dataset.subc] = e.target.value; return; }
     if (e.target.dataset && e.target.dataset.cmkey) { cmDraft[e.target.dataset.cmkey] = e.target.value; return; }
@@ -4258,6 +4322,9 @@
       return;
     }
     if (d.reopen) { reopenItem(d.reopen); return; }
+    if (d.grid) { if (gridOn.has(d.grid)) gridOn.delete(d.grid); else gridOn.add(d.grid); rerender(); return; }
+    if (d.bapply) { bulkApply(d.bapply); return; }
+    if (d.bclear) { sel[d.bclear].clear(); rerender(); return; }
     if (d.cmadd) { addComment(d.cmadd); return; }
     if (el.id === 'undo-imp') { if (confirmed(el, 'Click again to undo')) undoImport(Number(d.pid)); return; }
     if (el.id === 'undo-keep') { const p = proj(d.pid); if (p) { p.lastImport = null; save(); rerender(); } return; }
