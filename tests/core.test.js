@@ -69,7 +69,7 @@ test('parseFinancials parses both sheets before changing anything, and rejects b
     billing: [{ Milestone: 'A', Amount: '$1,000', 'Planned date': 46343, 'Forecast date': '2026-12-01', 'Invoiced on': '', Status: '' }],
     revenue: [{ Month: '2026-11', Planned: 100, Forecast: 80, Actual: '' }, { Month: 46343, Planned: 50, Forecast: 50, Actual: 50 }],
   });
-  assert.deepEqual(res.billing[0], { name: 'A', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
+  assert.deepEqual(res.billing[0], { name: 'A', task: '', event: '', notes: '', amount: 1000, planned: '2026-11-17', forecast: '2026-12-01', actual: '', owner: '', ownerEmail: '', status: 'Not started' });
   assert.equal(res.revenue[0].period, '2026-11');
   assert.equal(res.revenue[0].status, 'At risk');
   assert.equal(res.revenue[1].status, 'Recognized');
@@ -574,3 +574,28 @@ test('normalizeUsers caps PBKDF2 iterations and audit helpers defuse formulas an
   assert.notEqual(C.auditFile('a+b@co.com'), C.auditFile('a_b@co.com'));
 });
 
+
+test('billing sheets with Oracle headers: Task Number, Event Number, Date, Bill Amt, Comments', () => {
+  const t = C.sheetTable([['Task Number', 'Event Number', 'Date', 'Bill Amt', 'Comments'], ['1.1', '3', 46343, '$12,500', 'PO pending'], ['1.2', '', '2027-01-31', 800, '']], 0);
+  const cols = C.guessColumns('billing', t.headers, null);
+  assert.deepEqual(cols, { task: 'Task Number', event: 'Event Number', planned: 'Date', amount: 'Bill Amt', notes: 'Comments' });
+  const a = C.applyColumns('billing', t, cols);
+  assert.equal(a.rows.length, 2);
+  const res = C.parseFinancials({ billing: a.rows, revenue: null }).billing;
+  assert.equal(res[0].name, 'Task 1.1 · Event 3');
+  assert.equal(res[0].amount, 12500);
+  assert.equal(res[0].planned, '2026-11-17');
+  assert.equal(res[0].forecast, '2026-11-17');
+  assert.equal(res[0].notes, 'PO pending');
+  assert.equal(res[1].name, 'Task 1.2');
+  // A later upload matches by task and event, even when the name was edited in the tool.
+  const old = [{ id: 7, name: 'Renamed', task: '1.1', event: '3', forecast: '2026-11-17', status: 'Not started' }];
+  const m = C.mergeBilling(old, [Object.assign({}, res[0], { forecast: '2026-12-01' })], ['task', 'event', 'planned', 'amount', 'notes', 'forecast']);
+  assert.equal(m[0].prev, old[0]);
+  assert.equal(C.billingDelays(old, [Object.assign({}, res[0], { forecast: '2026-12-01' })]).length, 1);
+});
+
+test('owner organization can be both the internal organization and the customer', () => {
+  const r = C.parseActions([{ Action: 'A', 'Owner organization': 'Both' }, { Action: 'B', 'Owner organization': 'Mavenir & Acme' }, { Action: 'C', 'Owner organization': 'Acme' }], { orgName: 'Mavenir', customer: 'Acme' }).items;
+  assert.deepEqual(r.map((x) => [x.org, x.side]), [['Both', 'Customer'], ['Both', 'Customer'], ['Acme', 'Customer']]);
+});

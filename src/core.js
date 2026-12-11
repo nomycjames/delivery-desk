@@ -300,14 +300,26 @@
 
   const BILLING_HEADERS = {
     name: ['milestone', 'billingmilestone', 'name', 'description', 'item'],
-    amount: ['amount', 'value', 'billingamount', 'invoiceamount'],
-    planned: ['planned', 'planneddate', 'plannedbilldate', 'baseline', 'baselinedate', 'plan'],
+    task: ['tasknumber', 'taskno', 'tasknum', 'task', 'projecttask', 'tasknbr'],
+    event: ['eventnumber', 'eventno', 'eventnum', 'event', 'billingevent', 'eventnbr'],
+    amount: ['amount', 'billamt', 'billamount', 'billingamt', 'value', 'billingamount', 'invoiceamount'],
+    planned: ['planned', 'planneddate', 'plannedbilldate', 'baseline', 'baselinedate', 'plan', 'date', 'billdate', 'eventdate'],
     forecast: ['forecast', 'forecastdate', 'forecastbilldate'],
     actual: ['actual', 'actualdate', 'invoiced', 'invoicedate', 'invoicedon', 'actualbilldate', 'billedon'],
     status: ['status', 'state'],
     owner: ['owner', 'billingowner'],
     ownerEmail: ['owneremail', 'billingowneremail', 'email', 'emailaddress'],
+    notes: ['comments', 'comment', 'notes', 'remarks'],
   };
+  /** A billing line's name: its milestone name, or built from its Oracle task and event numbers. */
+  function billingName(o) {
+    const n = String(o.name == null ? '' : o.name).trim();
+    if (n) return n;
+    const t = String(o.task == null ? '' : o.task).trim(), e = String(o.event == null ? '' : o.event).trim();
+    return [t ? 'Task ' + t : '', e ? 'Event ' + e : ''].filter(Boolean).join(' · ');
+  }
+  /** Key that matches a billing line between uploads: task and event numbers when the sheet has them, else the name. */
+  const billingKey = (r) => (String(r.task || '').trim() || String(r.event || '').trim() ? 'te:' + norm(r.task) + '|' + norm(r.event) : 'n:' + norm(r.name));
   const REVENUE_HEADERS = {
     period: ['month', 'period'],
     planned: ['planned', 'plannedrevenue', 'plan', 'budget'],
@@ -581,14 +593,17 @@
     if (!sheets.billing && !sheets.revenue) throw new Error('No sheet named Billing or Revenue was found');
     if (sheets.billing) {
       const m = mapRows(sheets.billing, BILLING_HEADERS);
-      if (sheets.billing.length && !m.fields.has('name')) throw new Error('The Billing sheet needs a Milestone column');
+      if (sheets.billing.length && !m.fields.has('name') && !m.fields.has('task') && !m.fields.has('event')) throw new Error('The Billing sheet needs a Milestone column, or Task Number and Event Number columns');
       result.billing = m.rows
-        .filter((o) => String(o.name == null ? '' : o.name).trim())
+        .filter((o) => billingName(o))
         .map((o) => {
           const planned = toISODate(o.planned, dateOpts);
           const actual = toISODate(o.actual, dateOpts);
           return {
-            name: String(o.name).trim(),
+            name: billingName(o),
+            task: String(o.task == null ? '' : o.task).trim(),
+            event: String(o.event == null ? '' : o.event).trim(),
+            notes: String(o.notes == null ? '' : o.notes).trim(),
             amount: parseNumber(o.amount),
             planned,
             forecast: toISODate(o.forecast, dateOpts) || planned,
@@ -632,7 +647,9 @@
       .filter((o) => str(o.title))
       .map((o) => {
         let org = str(o.org);
-        if (org && norm(org) === norm(orgName)) org = orgName;
+        const no = norm(org);
+        if (org && (no === 'both' || (customer && no.includes(norm(orgName)) && no.includes(norm(customer))))) org = BOTH;
+        else if (org && no === norm(orgName)) org = orgName;
         else if (org && customer && norm(org) === norm(customer)) org = customer;
         else if (!org) org = pick(o.side, OPTIONS.side, 'Internal') === 'Customer' && customer ? customer : orgName;
         const groups = opts.groups || [];
@@ -713,7 +730,8 @@
       { k: 'status', l: 'Status', o: 'riskStatus' }, { k: 'share', l: 'Customer view', o: 'share' },
     ],
     billing: [
-      { k: 'name', l: 'Milestone', req: true }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned date', t: 'date' },
+      { k: 'task', l: 'Task Number', req: true }, { k: 'event', l: 'Event Number', req: true }, { k: 'name', l: 'Milestone', req: true },
+      { k: 'planned', l: 'Date', t: 'date' }, { k: 'amount', l: 'Bill Amt', t: 'num' }, { k: 'notes', l: 'Comments' },
       { k: 'forecast', l: 'Forecast date', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' }, { k: 'status', l: 'Status', o: 'billingStatus' },
       { k: 'owner', l: 'Owner' }, { k: 'ownerEmail', l: 'Owner email' },
     ],
@@ -750,14 +768,14 @@
    * uses, keyed by their header, so they can be written back in the same layout.
    */
   function applyColumns(coll, table, cols) {
-    const req = IMPORT_FIELDS[coll].find((f) => f.req);
+    const reqs = IMPORT_FIELDS[coll].filter((f) => f.req && cols && cols[f.k]);
     const used = new Set(Object.values(cols || {}).filter(Boolean));
     const other = table.headers.filter((h) => !used.has(h));
     const rows = [], extras = [];
-    if (!cols || !cols[req.k]) return { rows, extras, other };
+    if (!reqs.length) return { rows, extras, other };
     for (const r of table.rows) {
-      const reqVal = hasOwn(r, cols[req.k]) ? r[cols[req.k]] : '';
-      if (!cellText(reqVal)) continue;
+      // A row is kept when any identifying field (title; or milestone, task or event number) has a value.
+      if (!reqs.some((f) => hasOwn(r, cols[f.k]) && cellText(r[cols[f.k]]))) continue;
       const o = {};
       for (const f of IMPORT_FIELDS[coll]) if (cols[f.k]) setProp(o, f.l, hasOwn(r, cols[f.k]) ? r[cols[f.k]] : '');
       const x = {};
@@ -876,23 +894,34 @@
   const subProgress = (subs) => ({ total: (subs || []).length, done: (subs || []).filter((x) => !isOpenSub(x)).length });
 
   /**
+   * Find the existing billing row for each uploaded one: by task and event numbers when present, else by name. Rows
+   * with the same key are matched in order, so two rows with the same name pair up first with first.
+   */
+  function billingMatcher(oldRows) {
+    const by = new Map(), seen = new Map();
+    const put = (k, r) => { if (!by.has(k)) by.set(k, []); by.get(k).push(r); };
+    for (const r of oldRows) { put(billingKey(r), r); if (billingKey(r).startsWith('te:')) put('n:' + norm(r.name), r); }
+    const taken = new Set();
+    return (r) => {
+      for (const k of [billingKey(r), 'n:' + norm(r.name)]) {
+        const list = by.get(k) || [];
+        let i = seen.get(k) || 0;
+        while (i < list.length && taken.has(list[i])) i++;
+        if (i < list.length) { seen.set(k, i + 1); taken.add(list[i]); return list[i]; }
+      }
+      return undefined;
+    };
+  }
+
+  /**
    * Compare old and new billing rows and return delay entries for forecasts that moved later.
    * Rows are matched by name and by occurrence, so two rows with the same name are compared in order.
    */
   function billingDelays(oldRows, newRows, info) {
-    const seen = new Map();
-    const byName = new Map();
-    for (const r of oldRows) {
-      const k = norm(r.name);
-      if (!byName.has(k)) byName.set(k, []);
-      byName.get(k).push(r);
-    }
+    const match = billingMatcher(oldRows);
     const out = [];
     for (const r of newRows) {
-      const k = norm(r.name);
-      const i = seen.get(k) || 0;
-      seen.set(k, i + 1);
-      const prev = (byName.get(k) || [])[i];
+      const prev = match(r);
       if (!prev || !isDate(prev.forecast) || !isDate(r.forecast)) continue;
       if (!isOpenBilling(r) || !isOpenBilling(prev)) continue; // invoiced or paid: not a delay
       if (daysBetween(prev.forecast, r.forecast) > 0) {
@@ -912,18 +941,10 @@
   function mergeBilling(oldRows, newRows, fields) {
     const has = new Set(fields || []);
     if (has.has('actual')) has.add('status'); // status is derived from the invoice date when there is no Status column
-    const seen = new Map();
-    const byName = new Map();
-    for (const r of oldRows) {
-      const k = norm(r.name);
-      if (!byName.has(k)) byName.set(k, []);
-      byName.get(k).push(r);
-    }
+    if (has.has('task') || has.has('event')) has.add('name'); // the name is built from the task and event numbers
+    const match = billingMatcher(oldRows);
     return newRows.map((r) => {
-      const k = norm(r.name);
-      const i = seen.get(k) || 0;
-      seen.set(k, i + 1);
-      const prev = (byName.get(k) || [])[i] || null;
+      const prev = match(r) || null;
       if (!prev) return { prev: null, row: r };
       const row = {};
       for (const f of Object.keys(r)) if (has.has(f)) row[f] = r[f];
@@ -1026,6 +1047,8 @@
   const COLLECTIONS = ['projects', 'billing', 'revenue', 'actions', 'risks', 'milestones', 'delays', 'contacts', 'activities', 'upgrades', 'handover'];
 
   const DEFAULT_ORG = 'Mavenir';
+  /** Owner organization value for items owned jointly by the internal organization and the customer. */
+  const BOTH = 'Both';
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
     invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER });
   const blankState = () => ({ projects: [], billing: [], revenue: [], actions: [], risks: [], milestones: [], delays: [], contacts: [], activities: [], upgrades: [], handover: [],
@@ -1127,6 +1150,9 @@
       for (const k of ['po', 'invTo', 'invCc', 'createdBy']) if (p[k] == null) p[k] = '';
       p.finMap = normalizeFinMap(p.finMap);
       p.layouts = normalizeLayouts(p.layouts);
+      // The last import or bulk delete, kept so it can be undone: { at, by, what, file, colls: { coll: { added: [ids], prev: [rows] } } }.
+      if (p.lastImport && (typeof p.lastImport !== 'object' || !p.lastImport.colls || typeof p.lastImport.colls !== 'object')) p.lastImport = null;
+      if (p.lastImport) for (const c of Object.keys(p.lastImport.colls)) if (!COLLECTIONS.includes(c) || c === 'projects') delete p.lastImport.colls[c];
       p.groups = (Array.isArray(p.groups) ? p.groups : String(p.groups || '').split(/[\n;,]/)).map((g) => String(g).trim()).filter(Boolean)
         .filter((g, i, a) => a.indexOf(g) === i);
       p.healthLog = (Array.isArray(p.healthLog) ? p.healthLog : []).filter((h) => h && typeof h === 'object' && typeof h.at === 'string')
@@ -1243,10 +1269,10 @@
     OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
-    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
+    isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
     actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
     monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
-    emailList, ownerList, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
+    emailList, ownerList, billingName, billingKey, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });

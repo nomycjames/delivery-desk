@@ -458,9 +458,9 @@
       } },
     ],
     billing: [
-      { k: 'name', l: 'Milestone' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
+      { k: 'name', l: 'Milestone' }, { k: 'task', l: 'Task number' }, { k: 'event', l: 'Event number' }, { k: 'amount', l: 'Amount', t: 'num' }, { k: 'planned', l: 'Planned', t: 'date' },
       { k: 'forecast', l: 'Forecast', t: 'date' }, { k: 'actual', l: 'Invoiced on', t: 'date' },
-      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' },
+      { k: 'status', l: 'Status', o: O.billingStatus }, { k: 'owner', l: 'Billing owner' }, { k: 'ownerEmail', l: 'Owner email', t: 'email' }, { k: 'notes', l: 'Comments' },
       { l: 'Slip', c: (b) => {
         if (!C.isOpenBilling(b)) return pill('p-mut', 'Done');
         if (billLate(b)) return pill('p-bad', `Overdue ${daysBetween(b.forecast, today)}d`);
@@ -476,7 +476,7 @@
     actions: [
       { k: 'title', l: 'Action' }, { k: 'type', l: 'Type', o: O.actionType }, { k: 'severity', l: 'Severity', o: O.severity },
       { k: 'urgency', l: 'Priority', o: O.urgency },
-      { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
+      { k: 'org', l: 'Owner organization', o: (r) => orgOptions(r.pid), lab: (o, r) => orgText(o, r.pid) }, { k: 'group', l: 'Responsible group', o: (r) => groupOptions(r.pid), blank: 'Not set' },
       { k: 'owner', l: 'Owner(s)' }, { k: 'ownerEmail', l: 'Owner email(s)' },
       { k: 'created', l: 'Opened', t: 'date' }, { k: 'due', l: 'Due', t: 'date' }, { k: 'status', l: 'Status', o: O.actionStatus },
       { k: 'share', l: 'Customer view', o: O.share },
@@ -525,16 +525,18 @@
   const hoOpen = (h) => h.status !== 'Done' && h.status !== 'Not applicable';
   const hoLate = (h) => hoOpen(h) && C.isDate(h.due) && h.due < today;
   /** Owner organization: the internal organization or the project's customer. */
-  const orgOptions = (pid) => [orgName(), (proj(pid) || {}).customer].filter((x, i, a) => x && a.indexOf(x) === i);
+  const orgOptions = (pid) => { const c = (proj(pid) || {}).customer; return [orgName(), c, c ? C.BOTH : ''].filter((x, i, a) => x && a.indexOf(x) === i); };
+  /** Display text of an owner organization; "Both" names the two organizations. */
+  const orgText = (v, pid) => (v === C.BOTH ? `${orgName()} and ${(proj(pid) || {}).customer || 'customer'}` : String(v == null ? '' : v));
   /** Responsible groups are defined per project, under Details & setup. */
   const groupOptions = (pid) => [''].concat((proj(pid) || {}).groups || []);
   const optsOf = (c, r) => (typeof c.o === 'function' ? c.o(r) : c.o);
-  const optTag = (o, v, c) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(o)}</option>`;
+  const optTag = (o, v, c, r) => `<option value="${esc(o)}"${o === v ? ' selected' : ''}>${o === '' ? esc(c.blank || '–') : esc(c.lab && r ? c.lab(o, r) : o)}</option>`;
   /** Columns that never show in customer view. */
   const CUST_HIDDEN = new Set(['share', 'impact']);
 
   const BLANK = {
-    billing: () => ({ name: 'New billing milestone', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
+    billing: () => ({ name: 'New billing milestone', task: '', event: '', notes: '', amount: 0, planned: t(30), forecast: t(30), actual: '', status: 'Not started', owner: '', ownerEmail: '' }),
     revenue: () => ({ period: C.monthFromNow(0), planned: 0, forecast: 0, actual: '', status: 'On track' }),
     actions: () => ({ title: 'New action', type: 'Action', severity: 'Medium', urgency: 'Medium', created: today, org: orgName(), group: '', owner: '', ownerEmail: '', side: 'Internal', due: t(7), status: 'New', share: 'Internal only', subs: [] }),
     risks: () => ({ title: 'New risk', area: 'Billing', prob: 'Medium', impact: 'Medium', mitigation: '', owner: '', status: 'Open', share: 'Internal only', subs: [] }),
@@ -568,8 +570,8 @@
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
-      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
-      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
+      if (ST_KEYS.has(c.k)) return `<select ${a} class="st st-${stColor(v)}">${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     return `<input ${a} type="${c.t || 'text'}" value="${esc(v)}"${c.list ? ` list="${c.list}"` : ''}>`;
@@ -604,7 +606,8 @@
   /** A person's name; the email shows on hover and in the edit drawer. */
   const person = (n, email) => (n ? `<span${email ? ` title="${esc(email)}"` : ''}>${esc(n)}</span>` : '<span class="cs-i">Unassigned</span>');
   /** Quiet chip for the owner organization: internal vs customer. */
-  const orgChip = (o) => (o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
+  const orgChip = (o, pid) => (o === C.BOTH ? `<span class="oc">${esc(orgName())}</span> <span class="oc ext">${esc((proj(pid) || {}).customer || 'Customer')}</span>`
+    : o ? `<span class="oc${lc(o).trim() === lc(orgName()).trim() ? '' : ' ext'}">${esc(o)}</span>` : '–');
   /** One compact badge: only Critical/High severity and High/Critical urgency are called out. */
   const prio = (r) => [r.severity === 'Critical' ? pill('p-bad', 'Critical') : r.severity === 'High' ? pill('p-amb', 'High') : '',
     r.urgency === 'High' ? pill('p-mut', 'High priority') : ''].filter(Boolean).join(' ') || '<span class="cs-i">–</span>';
@@ -619,7 +622,7 @@
       { l: 'Variance', h: (r) => calcCol('milestones', 'Variance')(r) },
     ],
     billing: [
-      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name) }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
+      { l: 'Milestone', cls: 'wide', h: (r) => tt(r.name, r.notes) + ((r.task || r.event) && r.name !== C.billingName({ task: r.task, event: r.event }) ? cs(esc(C.billingName({ task: r.task, event: r.event }))) : '') }, { l: 'Amount', n: 1, h: (r) => fm(r.amount) },
       { l: 'Planned', h: (r) => fd(r.planned) }, { l: 'Forecast', h: (r) => fd(r.forecast) }, { l: 'Invoiced on', h: (r) => fd(r.actual) },
       { l: 'Billing owner', h: ownerCell }, { l: 'Status', st: 1 }, { l: 'Slip', h: (r) => calcCol('billing', 'Slip')(r) },
     ],
@@ -631,7 +634,7 @@
       { l: 'Action', cls: 'wide', h: (r) => tt(r.title, r.type) + shareTag(r) + subBadge(r) },
       { l: 'Status', st: 1 },
       { l: 'Owner(s)', h: (r) => person(C.ownerList(r.owner).join(', '), r.ownerEmail) },
-      { l: 'Owner organization', h: (r) => orgChip(r.org) },
+      { l: 'Owner organization', h: (r) => orgChip(r.org, r.pid) },
       { l: 'Responsible group', grp: 1, h: (r) => (r.group ? esc(r.group) : '<span class="cs-i">Not set</span>') },
       { l: 'Opened', cls: 'nw', h: (r) => fd(r.created) },
       { l: 'Due', cls: 'nw', h: (r) => fd(r.due) + (actLate(r) ? ' ' + pill('p-bad', daysBetween(r.due, today) + 'd late') : C.isOpenAction(r) && r.due === today ? ' ' + pill('p-amb', 'Due today') : '') },
@@ -656,7 +659,7 @@
     ],
     contacts: [
       { l: 'Name', cls: 'mid', h: (r) => tt(r.name) + cs(esc(r.designation || '')) },
-      { l: 'Email', h: (r) => { const e = C.emailOrBlank(r.email); return e ? `<a href="mailto:${esc(encodeURIComponent(e).replace(/%40/g, '@'))}">${esc(e)}</a>` : tx(r.email); } },
+      { l: 'Email', h: (r) => { const e = C.emailOrBlank(r.email); return e ? `<span class="nw"><a href="mailto:${esc(encodeURIComponent(e).replace(/%40/g, '@'))}">${esc(e)}</a> ${cpy(e)}</span>` : tx(r.email); } },
       { l: 'Contact number', h: (r) => tx(r.phone) }, { l: 'Time zone', h: (r) => tx(r.tz) }, { l: 'Local time now', h: (r) => esc(localTime(r.tz)) },
     ],
   };
@@ -690,6 +693,14 @@
         + (open ? rs.map(rowHtml).join('') : '');
     }).join('');
   }
+
+  /** Small copy button for an email address (or a list of them). */
+  const ICON_COPY = '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>';
+  const cpy = (v, what) => { const e = String(v == null ? '' : v).trim(); return e ? `<button type="button" class="cpy" data-copy="${esc(e)}" title="Copy ${esc(what || 'email')}" aria-label="Copy ${esc(what || 'email')} ${esc(e)}">${ICON_COPY}</button>` : ''; };
+  /** Copy button that copies whatever is typed in a field. */
+  const cpyFrom = (id, what) => `<button type="button" class="cpy" data-copyfrom="${esc(id)}" title="Copy ${esc(what || 'email')}" aria-label="Copy ${esc(what || 'email')}">${ICON_COPY}</button>`;
+  /** Fields that hold email addresses. */
+  const EMAIL_KEYS = new Set(['email', 'ownerEmail', 'pmEmail', 'dmEmail', 'rvpEmail', 'stake', 'invTo', 'invCc']);
 
   /** Outside customer view, a small tag marks rows the customer can see. */
   const shareTag = (r) => (!cust && C.isShared(r) ? ' <span class="shtag" title="Shown in customer view">Shared</span>' : '');
@@ -769,7 +780,7 @@
     const v = r[c.k] == null ? '' : r[c.k];
     if (c.o) {
       const o0 = optsOf(c, r), opts = o0.includes(v) ? o0 : [v, ...o0].filter((x) => x !== '');
-      return `<select ${a}>${opts.map((o) => optTag(o, v, c)).join('')}</select>`;
+      return `<select ${a}>${opts.map((o) => optTag(o, v, c, r)).join('')}</select>`;
     }
     if (c.t === 'num') return `<input ${a} type="text" inputmode="decimal" class="money" value="${v === '' ? '' : esc(money(v))}">`;
     if (LONG_K.has(c.k)) return `<textarea ${a} rows="2">${esc(v)}</textarea>`;
@@ -782,7 +793,8 @@
     const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k)));
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
-    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) ? ' full' : ''}"><label for="dr-${esc(c.k)}">${esc(c.l)}</label>${drawerInput(e, r, c)}${hint(c)}</div>`).join('');
+    const inp = (c) => (EMAIL_KEYS.has(c.k) ? `<div class="cpw">${drawerInput(e, r, c)}${cpyFrom('dr-' + c.k, c.l.toLowerCase())}</div>` : drawerInput(e, r, c));
+    const fields = cols.map((c) => `<div class="df${LONG_K.has(c.k) ? ' full' : ''}"><label for="dr-${esc(c.k)}">${esc(c.l)}</label>${inp(c)}${hint(c)}</div>`).join('');
     let extra = '';
     if (e === 'delays') {
       const n = C.isDate(r.from) && C.isDate(r.to) ? daysBetween(r.from, r.to) : NaN;
@@ -1174,8 +1186,8 @@
       + `<p class="cs">Action items are owned either by this organization or by the project's customer.</p></section>`
       + rvpSettings()
       + `<section class="pnl" id="s-invtpl"><h2>Invoice email</h2><p class="cs" style="margin-top:0">When a billing milestone is due, its project page shows a reminder with <b>Create invoice email</b>, filled from this template. Projects can override the recipients and set their PO number under Details &amp; setup.</p>`
-      + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com"></div>`
-      + `<div><label for="set-invoiceCc">CC (default)</label><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}"></div>`
+      + `<div class="grid2"><div><label for="set-invoiceTo">Send to (default)</label><div class="cpw"><input id="set-invoiceTo" data-set="invoiceTo" value="${esc(st.invoiceTo)}" placeholder="billing@company.com">${cpyFrom('set-invoiceTo')}</div></div>`
+      + `<div><label for="set-invoiceCc">CC (default)</label><div class="cpw"><input id="set-invoiceCc" data-set="invoiceCc" value="${esc(st.invoiceCc)}">${cpyFrom('set-invoiceCc')}</div></div>`
       + `<div><label for="set-invoiceLead">Remind this many days before the milestone date</label><input id="set-invoiceLead" data-set="invoiceLead" type="number" min="0" max="90" value="${esc(st.invoiceLead)}"></div></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceSubject">Subject</label><input id="set-invoiceSubject" data-set="invoiceSubject" value="${esc(st.invoiceSubject)}"></div>`
       + `<div style="margin-top:10px"><label for="set-invoiceBody">Message</label><textarea id="set-invoiceBody" data-set="invoiceBody" rows="12">${esc(st.invoiceBody)}</textarea></div>`
@@ -1372,6 +1384,7 @@
     const tab = tabsList.some(([k]) => k === projTab[p.id]) ? projTab[p.id] : 'overview';
     const field = (k, l, type) => `<div><label for="pf-${k}">${esc(l)}</label>${type === 'money'
       ? `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="text" inputmode="decimal" class="money" value="${p[k] === '' || p[k] == null ? '' : esc(money(p[k]))}">`
+      : EMAIL_KEYS.has(k) ? `<div class="cpw"><input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">${cpyFrom('pf-' + k, l.toLowerCase())}</div>`
       : `<input id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}" type="${type || 'text'}" value="${esc(p[k] == null ? '' : p[k])}">`}</div>`;
     const select = (k, l, opts, blankLabel) => `<div><label for="pf-${k}">${esc(l)}</label><select id="pf-${k}" data-e="projects" data-id="${esc(p.id)}" data-k="${k}">${(blankLabel ? [''] : []).concat(opts).map((o) => `<option value="${esc(o)}"${o === (p[k] || '') ? ' selected' : ''}>${o ? esc(o) : esc(blankLabel)}</option>`).join('')}</select></div>`;
     const badge = cust ? {} : { financials: st.ovN, delivery: st.msLate, actions: st.actOver + st.risk,
@@ -1384,7 +1397,7 @@
         : `<p class="sub">${healthBtn(p)} ${esc(p.customer || 'No customer')} · ${esc(p.ptype || 'No type')}${people ? ' · ' + people : ''}</p>`
           + `<p class="cs">Oracle ${esc(p.oracle || '–')} · Dynamics ${esc(p.dyn || '–')} · Delivery funding ${p.funding ? esc(money(p.funding)) : '–'}</p></div>`
           + `<div class="up"><a href="#summary-${esc(p.id)}" class="btnlink">Summary</a><a href="#search" class="btnlink" data-ksearch="${esc(p.id)}">Search this project</a></div></div>`
-          + attnBar(p) + invoiceBar(p) + figs(st, p.id))
+          + undoBar(p) + attnBar(p) + invoiceBar(p) + figs(st, p.id))
       + `<div class="tabs" role="tablist" aria-label="Project sections">${tabs}</div>`;
     let body = '';
     if (tab === 'overview') {
@@ -1403,21 +1416,22 @@
     } else if (tab === 'delivery') {
       body = `<section class="pnl" id="s-milestones"><div class="ph"><h2>Delivery milestones</h2>${cust ? '' : `<div class="up"><label class="upb sec" title="A Microsoft Project plan saved as Excel">Update from project plan<input type="file" class="vh" id="xlp" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label></div>`}</div>`
         + (cust ? '' : '<p id="xlpmsg" class="sub" role="status"></p>') + `${editTable('milestones', p.id)}</section>`
-        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${exportMenu('delays', p.id)}</div></div>`
+        + `<section class="pnl" id="s-delays"><div class="ph"><h2>Delay tracker</h2><div class="up">${delSelBtn('delays', p.id)}${exportMenu('delays', p.id)}</div></div>`
         + (cust ? '' : '<p class="cs" style="margin:0 0 10px">Moving an open milestone or billing forecast later adds an entry here. + Add delay logs one today: enter the original forecast and the delay is worked out. Use Reset forecast when the date moves again; every change is kept in History. Tick rows to export only those.</p>')
         + `${delayFilters(p.id)}${delayTable(p.id)}</section>`;
     } else if (tab === 'actions') {
-      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
-        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`;
+      body = `<section class="pnl" id="s-actions"><div class="ph"><h2>Action items</h2><div class="up">${delSelBtn('actions', p.id)}${exportMenu('actions', p.id)}</div></div>${actionFilters(p)}${editTable('actions', p.id)}${lowImport('xl', p.id, 'actions')}</section>`
+        + `<section class="pnl" id="s-risks"><div class="ph"><h2>Risks</h2><div class="up">${delSelBtn('risks', p.id)}${exportMenu('risks', p.id)}</div></div>${editTable('risks', p.id)}${lowImport('xlr', p.id, 'risks')}</section>`;
     } else if (tab === 'ops') {
-      body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${exportMenu('activities', p.id)}</div></div>`
+      body = `<section class="pnl" id="s-activities"><div class="ph"><h2>Activity tracker</h2><div class="up">${delSelBtn('activities', p.id)}${exportMenu('activities', p.id)}</div></div>`
         + (cust ? '' : `<p class="cs" style="margin:0 0 10px">Work on each environment, grouped by environment. This project's environments (${esc((p.systems || []).map((x) => sysLabel(p.id, x.name)).join(', ') || 'none yet')}) are set under Details &amp; setup.</p><p class="lowp" style="margin:-6px 0 10px"><button class="tl" data-ptab="people" data-pid="${esc(p.id)}" data-go-sys="1">Edit environments</button></p>`)
         + `${editTable('activities', p.id)}</section>`
         + (cust ? '' : upgradesPanel(p));
     } else if (tab === 'handover') {
       body = handoverPanel(p);
     } else {
-      const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
+      const mails = S.contacts.filter((c) => c.pid === p.id && visible('contacts', c)).map((c) => C.emailOrBlank(c.email)).filter(Boolean);
+      const contacts = `<section class="pnl" id="s-contacts"><div class="ph"><h2>Customer stakeholders</h2><div class="up">${mails.length ? `<button data-copy="${esc(mails.join('; '))}">Copy all emails (${mails.length})</button>` : ''}${delSelBtn('contacts', p.id)}${exportMenu('contacts', p.id)}</div></div><p class="cs" style="margin:0 0 10px">People on the customer side. Type a time zone such as America/Toronto or Asia/Kolkata to see their local time.</p>${editTable('contacts', p.id)}</section>`;
       body = cust ? contacts
         : `<section class="pnl" id="s-details"><h2>Project details</h2><div class="grid2">${field('name', 'Project name')}${field('customer', 'Customer')}${select('ptype', 'Project type', O.projectType, 'Choose…')}`
         + `${field('pm', 'Project manager')}${field('pmEmail', 'Project manager email', 'email')}${rvpField(p)}`
@@ -1618,7 +1632,7 @@
         const A = S.actions.filter((a) => a.pid === pid && sumPass('actions', a))
           .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
         out += h3(`Action items${sumFilterText('actions') ? ' (' + sumFilterText('actions') + ')' : ''}: ${A.length}`)
-          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(a.org || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
+          + table(['Action', 'Owner organization', 'Responsible group', 'Owner(s)', 'Opened', 'Due', 'Status', 'Severity'], A.map((a) => [esc(a.title) + sumSubs(a), esc(orgText(a.org, a.pid) || '–'), esc(a.group || '–'), esc(C.ownerList(a.owner).join(', ') || '–'), fd(a.created),
             actLate(a) ? red(d(a.due) + ` (${daysBetween(a.due, today)}d late)`) : d(a.due), esc(a.status), a.severity === 'Critical' ? red(esc(a.severity)) : esc(a.severity || '')]));
       }
       if (sumOpt.risks) {
@@ -1747,7 +1761,7 @@
       const ownerName = (o) => ownerMap.get(o) || o;
       const st = [['open', 'Open (new, in progress, on hold)'], ['late', 'Overdue'], ['all', 'All']].concat(O.actionStatus.map((x) => [x, x]));
       const rows = actionResults(), q = lc(srch.q).trim();
-      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(a.org || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Owner(s)">${hl(C.ownerList(a.owner).join(', ') || '–', q)}</td>`
+      const tr = rows.map((a) => `<tr class="click${progRow(a) ? ' rp' : ''}" data-edit="actions" data-id="${esc(a.id)}"><td data-l="Project"><a class="rowlink" href="#p-${esc(a.pid)}" data-goto-sec="s-actions" data-pid="${esc(a.pid)}">${esc(proj(a.pid).name)}</a></td><td data-l="Action" class="wide"><span class="tt" title="${esc(a.type || '')}">${hl(a.title, q)}</span>${shareTag(a)}</td><td data-l="Owner organization">${hl(orgText(a.org, a.pid) || '–', q)}</td><td data-l="Responsible group">${hl(a.group || '–', q)}</td><td data-l="Owner(s)">${hl(C.ownerList(a.owner).join(', ') || '–', q)}</td>`
         + `<td data-l="Due" class="nw">${fd(a.due)}${actLate(a) ? ' ' + pill('p-bad', daysBetween(a.due, today) + 'd late') : ''}</td><td data-l="Status">${stPill(a.status)}</td><td data-l="Severity">${stPill(a.severity)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No action items match.</td></tr>';
       body = `<section class="pnl"><div class="up auditf"><label>Owner <select id="s-owner"><option value="">Everyone</option>${owners.map((o) => `<option value="${esc(o)}"${o === srch.owner ? ' selected' : ''}>${esc(ownerName(o))}</option>`).join('')}</select></label>`
@@ -1802,7 +1816,7 @@
       || `<tr><td class="empty" colspan="5">${auditCache ? 'No entries match.' : 'Loading…'}</td></tr>`;
     const lastIn = (email) => { const e = all.find((x) => x.user === email && x.action === 'Signed in'); return e ? when(e.at) : '–'; };
     const admins = (S.users || []).filter((u) => u.admin).length;
-    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
+    const userRows = (S.users || []).map((u) => `<tr><td data-l="Name">${esc(u.name)}</td><td data-l="Email">${esc(u.email)} ${cpy(u.email)}</td><td data-l="Role">${u.admin ? pill('p-ok', 'Admin') : pill('p-mut', 'Member')}</td><td data-l="Account created">${esc(u.created ? fmtDate(u.created.slice(0, 10)) : '–')}</td><td data-l="Last sign-in">${esc(lastIn(u.email))}</td>`
       + `<td data-l=""><div class="up">${u.admin && admins < 2 ? '<span class="cs-i">Only admin</span>' : `<button class="x" data-role="${esc(u.email)}">${u.admin ? 'Remove admin' : 'Make admin'}</button>`}`
       + `${me && u.email === me.email ? '<span class="cs-i">· You</span>' : `<button class="x" data-rmuser="${esc(u.email)}">Remove</button>`}</div></td></tr>`).join('');
     return `<div class="head"><div><h1>Audit log</h1><p class="sub">Every sign-in and change, newest first${WS ? `, from the audit folder in ${esc(wsName)}` : ', kept in this browser (sample mode)'}.</p></div><div class="up"><button id="au-refresh">Refresh</button><button id="au-csv">Download CSV</button></div></div>`
@@ -2281,6 +2295,7 @@
       const res = C.parsePlan(data, opts);
       if (!res.milestones.length) throw new Error('No milestones were found. In Microsoft Project, include the Milestone column (or zero-duration tasks) in the export');
       const { updates, adds } = C.mergePlan(S.milestones.filter((m) => m.pid === pid), res.milestones);
+      const snap = snapRows(pid, ['milestones', 'delays']);
       let moved = 0;
       for (const { row, changes } of updates) {
         const old = row.forecast;
@@ -2288,6 +2303,7 @@
         if (changes.forecast && logForecastMove('Milestone', row, old, changes.forecast)) moved++;
       }
       for (const m of adds) S.milestones.push(Object.assign({ id: nextId(), pid, owner: p.dm || '', ownerEmail: p.dmEmail || '' }, m));
+      recordUndo(pid, snap, `Updated milestones from the project plan: ${adds.length} added, ${updates.length} updated`, file.name);
       save();
       audit('Uploaded plan', `${file.name}: ${adds.length} milestones added, ${updates.length} updated`, pid);
       pendingToast = `Project plan ${file.name}: ${adds.length} milestone${adds.length === 1 ? '' : 's'} added, ${updates.length} updated`
@@ -2373,10 +2389,10 @@
   function importerParse() {
     const im = importer, p = proj(im.pid);
     const t = C.sheetTable(sheetArrays(im.wb, im.sheet), im.headerRow);
-    const req = C.IMPORT_FIELDS[im.coll].find((f) => f.req);
-    if (!im.cols[req.k]) throw new Error(`Choose the column that holds the ${req.l.toLowerCase()}`);
+    const reqs = C.IMPORT_FIELDS[im.coll].filter((f) => f.req);
+    if (!reqs.some((f) => im.cols[f.k])) throw new Error(`Choose the column that holds the ${reqs.map((f) => f.l).join(' or the ')}`);
     const a = C.applyColumns(im.coll, t, im.cols);
-    if (!a.rows.length) throw new Error(`No rows have a value in “${im.cols[req.k]}”`);
+    if (!a.rows.length) throw new Error(`No rows have a value in “${reqs.filter((f) => im.cols[f.k]).map((f) => im.cols[f.k]).join('” or “')}”`);
     let items;
     if (im.coll === 'actions') items = C.parseActions(a.rows, Object.assign({ today, orgName: orgName(), customer: p.customer || '', groups: p.groups || [] }, im.opts)).items;
     else if (im.coll === 'risks') items = C.parseRisks(a.rows, im.opts).items;
@@ -2394,7 +2410,7 @@
     const ex = (h) => { const r = t.rows.find((x) => String(x[h]).trim() !== ''); const v = r ? String(r[h]).trim() : ''; return v ? ` (e.g. ${v.length > 24 ? v.slice(0, 24) + '…' : v})` : ''; };
     const opt = (v, cur, label) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label == null ? v : label)}</option>`;
     const taken = new Set(Object.values(im.cols));
-    const fields = C.IMPORT_FIELDS[im.coll].map((f) => `<div><label for="im-c-${f.k}">${esc(f.l)}${f.req ? ' (required)' : ''}</label><select id="im-c-${f.k}" data-imcol="${f.k}">`
+    const fields = C.IMPORT_FIELDS[im.coll].map((f) => `<div><label for="im-c-${f.k}">${esc(f.l)}${f.req ? (C.IMPORT_FIELDS[im.coll].filter((x) => x.req).length > 1 ? ' (this or another starred field) *' : ' (required)') : ''}</label><select id="im-c-${f.k}" data-imcol="${f.k}">`
       + opt('', im.cols[f.k] || '', 'Not in this sheet')
       + t.headers.map((h) => opt(h, im.cols[f.k] || '', h + (taken.has(h) && im.cols[f.k] !== h ? ' (used)' : '') + ex(h))).join('') + '</select></div>').join('');
     let preview = '', ok = false, other = [];
@@ -2471,7 +2487,8 @@
     const layout = await captureLayout(im, r.table);
     const xc = (i) => (im.keep && Object.keys(r.extras[i] || {}).length ? r.extras[i] : null);
     const cols = Object.entries(im.cols).map(([k, h]) => h + ' → ' + (C.IMPORT_FIELDS[im.coll].find((f) => f.k === k) || {}).l).join(', ');
-    let note;
+    const snap = snapRows(p.id, [im.coll, 'delays']);
+    let note, what;
     if (im.coll === 'billing') {
       if (linked(p)) { importer = null; dialogBack = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
       const old = S.billing.filter((b) => b.pid === p.id);
@@ -2483,6 +2500,7 @@
       }
       for (const d of delays) addDelay(p.id, d, 'Logged automatically', 'Forecast moved in ' + im.file.name);
       audit('Uploaded billing', `${im.file.name}: ${added} added, ${updated} updated`, p.id);
+      what = `Imported billing: ${added} added, ${updated} updated`;
       note = `Billing from ${im.file.name}: ${added} added, ${updated} updated`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '') + '.';
     } else {
@@ -2491,13 +2509,75 @@
       for (const it of added) S[im.coll].push(it);
       audit(im.coll === 'actions' ? 'Uploaded actions' : 'Uploaded risks', `${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.audit}`, p.id);
       note = `Imported ${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))} from ${im.file.name}${subNote.text}.`;
+      what = `Imported ${plural(added.length, IMPORT_NAME[im.coll].replace(/s$/, ''))}`;
     }
+    recordUndo(p.id, snap, what, im.file.name);
     p.layouts = Object.assign({}, p.layouts, { [im.coll]: layout });
     S.settings.lastLayouts = Object.assign({}, S.settings.lastLayouts, { [im.coll]: layout });
     pendingToast = `${note} Columns: ${cols}.${im.keep ? ' Exports and the template now use your sheet’s format.' : ''}`;
     importer = null; dialogBack = null;
     save();
     queueRender();
+  }
+
+  /* ---------- undo the last import or bulk delete ----------
+   * Before an import (or a delete of several rows) the project's rows in the registers it touches are noted. After it,
+   * the project keeps what changed: the ids it added and the rows as they were before. Undo puts them back in one step,
+   * instead of deleting imported rows one by one. Kept in the data file until the next import, Undo or Keep. */
+  function snapRows(pid, colls) {
+    const m = {};
+    for (const c of colls) m[c] = new Map(S[c].filter((x) => x.pid === pid).map((x) => [x.id, JSON.stringify(x)]));
+    return m;
+  }
+  function recordUndo(pid, snap, what, file) {
+    const p = proj(pid);
+    if (!p) return;
+    const colls = {};
+    for (const [c, before] of Object.entries(snap)) {
+      const now = new Map(S[c].filter((x) => x.pid === pid).map((x) => [x.id, x]));
+      const added = [...now.keys()].filter((id) => !before.has(id));
+      const prev = [];
+      for (const [id, js] of before) if (!now.has(id) || JSON.stringify(now.get(id)) !== js) prev.push(JSON.parse(js));
+      if (added.length || prev.length) colls[c] = { added, prev };
+    }
+    p.lastImport = Object.keys(colls).length ? { at: new Date().toISOString(), by: byName(), what, file: file || '', colls } : null;
+  }
+  function undoImport(pid) {
+    const p = proj(pid), u = p && p.lastImport;
+    if (!u) return;
+    let n = 0;
+    for (const [c, ch] of Object.entries(u.colls || {})) {
+      if (!C.COLLECTIONS.includes(c) || c === 'projects') continue;
+      const gone = new Set(ch.added || []);
+      n += S[c].filter((x) => x.pid === pid && gone.has(x.id)).length;
+      S[c] = S[c].filter((x) => !(x.pid === pid && gone.has(x.id)));
+      for (const row of ch.prev || []) {
+        if (!row || row.pid !== pid) continue;
+        const i = S[c].findIndex((x) => x.id === row.id);
+        if (i >= 0) S[c][i] = row; else { S[c].push(row); S.next = Math.max(S.next, row.id + 1); }
+        n++;
+      }
+    }
+    p.lastImport = null;
+    for (const s of Object.values(sel)) s.clear();
+    save();
+    audit('Undid import', `${u.what}${u.file ? ' from ' + u.file : ''}`, pid);
+    pendingToast = `Undone: ${u.what}. ${plural(n, 'row')} put back as they were.`;
+    rerender();
+  }
+  /** Bar on the project page offering to undo the last import or bulk delete. */
+  function undoBar(p) {
+    const u = p.lastImport;
+    if (cust || !u || !u.colls) return '';
+    return `<section class="attn imp noprint" id="undobar"><div class="attn-t"><div><h2>${esc(u.what)}${u.file ? ' from ' + esc(u.file) : ''}</h2>`
+      + `<p class="cs-i">${esc(when(u.at))}${u.by ? ' · ' + esc(u.by) : ''}. Undo removes the rows it added and puts back the rows it changed or deleted. Edits made since then to those rows are lost.</p></div>`
+      + `<div class="up"><button class="pri" id="undo-imp" data-pid="${esc(p.id)}">Undo</button><button class="x" id="undo-keep" data-pid="${esc(p.id)}">Keep it</button></div></div></section>`;
+  }
+  /** "Delete selected" for registers with ticked rows. */
+  function delSelBtn(coll, pid) {
+    if (cust || !sel[coll]) return '';
+    const n = S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).length;
+    return n ? `<button class="x" data-delsel="${coll}" data-pid="${esc(pid)}">Delete ${n} selected</button>` : '';
   }
 
   /** Write items into a sheet in the saved layout of the user's own file. */
@@ -2642,13 +2722,13 @@
     const opts = [''].concat(known || !p.rvp ? [] : [p.rvp], list.map((x) => x.name));
     const rvpMail = C.emailOrBlank(p.rvpEmail);
     return `<div><label for="pf-rvpsel">RVP</label><select id="pf-rvpsel" data-pid="${esc(p.id)}">${opts.map((n) => `<option value="${esc(n)}"${n === (p.rvp || '') ? ' selected' : ''}>${n ? esc(n) + (n === p.rvp && !known ? ' (not in the RVP list)' : '') : 'Choose…'}</option>`).join('')}</select></div>`
-      + `<div><label>RVP email</label><div class="dval">${rvpMail ? `<a href="mailto:${esc(encodeURIComponent(rvpMail))}">${esc(rvpMail)}</a>` : p.rvpEmail ? esc(p.rvpEmail) : '<span class="cs-i">Filled in from the RVP list</span>'}</div></div>`;
+      + `<div><label>RVP email</label><div class="dval">${rvpMail ? `<a href="mailto:${esc(encodeURIComponent(rvpMail))}">${esc(rvpMail)}</a> ${cpy(rvpMail)}` : p.rvpEmail ? esc(p.rvpEmail) : '<span class="cs-i">Filled in from the RVP list</span>'}</div></div>`;
   }
   function rvpSettings() {
     const list = S.settings.rvps || [], admin = isAdmin();
     const rows = list.map((x, i) => admin
-      ? `<tr><td data-l="Name"><input data-rvpname="${i}" value="${esc(x.name)}" aria-label="RVP name"></td><td data-l="Email"><input data-rvpemail="${i}" type="email" value="${esc(x.email)}" aria-label="RVP email"></td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td data-l=""><button class="ic" data-rvpdel="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`
-      : `<tr><td data-l="Name">${esc(x.name)}</td><td data-l="Email">${esc(x.email || '–')}</td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td></td></tr>`).join('')
+      ? `<tr><td data-l="Name"><input data-rvpname="${i}" value="${esc(x.name)}" aria-label="RVP name"></td><td data-l="Email"><div class="cpw"><input data-rvpemail="${i}" type="email" value="${esc(x.email)}" aria-label="RVP email">${cpy(x.email)}</div></td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td data-l=""><button class="ic" data-rvpdel="${i}" aria-label="Remove ${esc(x.name)}" title="Remove">×</button></td></tr>`
+      : `<tr><td data-l="Name">${esc(x.name)}</td><td data-l="Email">${esc(x.email || '–')} ${cpy(x.email)}</td><td data-l="Projects" class="n">${S.projects.filter((p) => p.rvp === x.name).length || '–'}</td><td></td></tr>`).join('')
       || '<tr><td class="empty" colspan="4">No RVPs yet.</td></tr>';
     return `<section class="pnl" id="s-rvps"><h2>RVPs</h2><p class="cs" style="margin-top:0">${admin ? 'Names and emails of the RVPs. On each project the RVP is picked from this list and the email fills in. Renaming an RVP here updates their projects.' : 'Kept by admins. On each project the RVP is picked from this list.'}</p>`
       + `<div class="scroll"><table class="stack systbl"><thead><tr><th>Name</th><th>Email</th><th class="n">Projects</th><th><span class="vh">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
@@ -2818,8 +2898,8 @@
     return `<div class="scrim" data-invclose="1"></div><div class="hmodal invm" id="invm" role="dialog" aria-modal="true" aria-labelledby="inv-title">`
       + `<div class="ph"><h2 id="inv-title">Invoice email: ${esc(b.name)}</h2><button class="ic" data-invclose="1" aria-label="Close">×</button></div>`
       + `<p class="cs-i" style="margin:2px 0 10px">${esc(p.name)} · ${esc(money(b.amount))} · ${dueText(b)} · from the template in Settings; edit anything before sending.</p>`
-      + `<div class="grid2"><div><label for="inv-to">To</label><input id="inv-to" data-bid="${esc(b.id)}" value="${esc(m.to)}" placeholder="billing@company.com"></div>`
-      + `<div><label for="inv-cc">CC</label><input id="inv-cc" data-bid="${esc(b.id)}" value="${esc(m.cc)}"></div></div>`
+      + `<div class="grid2"><div><label for="inv-to">To</label><div class="cpw"><input id="inv-to" data-bid="${esc(b.id)}" value="${esc(m.to)}" placeholder="billing@company.com">${cpyFrom('inv-to')}</div></div>`
+      + `<div><label for="inv-cc">CC</label><div class="cpw"><input id="inv-cc" data-bid="${esc(b.id)}" value="${esc(m.cc)}">${cpyFrom('inv-cc')}</div></div></div>`
       + `<div style="margin-top:10px"><label for="inv-subject">Subject</label><input id="inv-subject" data-bid="${esc(b.id)}" value="${esc(m.subject)}"></div>`
       + `<div style="margin-top:10px"><label for="inv-body">Message</label><textarea id="inv-body" data-bid="${esc(b.id)}" rows="12">${esc(m.body)}</textarea></div>`
       + `<p id="inv-len-warn" class="cs err" role="status"${mailto.length > 1900 ? '' : ' hidden'}>This message is long (${mailto.length} characters) and may be cut off by Outlook when opened via mailto. Use Copy email instead.</p>`
@@ -3471,6 +3551,21 @@
       if (d.go) location.hash = d.go; else openDrawer(d.edit, Number(d.id));
       return;
     }
+    if (el.id === 'undo-imp') { if (confirmed(el, 'Click again to undo')) undoImport(Number(d.pid)); return; }
+    if (el.id === 'undo-keep') { const p = proj(d.pid); if (p) { p.lastImport = null; save(); rerender(); } return; }
+    if (d.delsel) {
+      const coll = d.delsel, pid = Number(d.pid), ids = new Set(S[coll].filter((x) => x.pid === pid && sel[coll].has(x.id) && shownRow(coll, x)).map((x) => x.id));
+      if (!ids.size || !confirmed(el, `Click again to delete ${ids.size}`)) return;
+      const snap = snapRows(pid, [coll]);
+      S[coll] = S[coll].filter((x) => !ids.has(x.id));
+      sel[coll].clear();
+      if (drawer && drawer.e === coll && ids.has(drawer.id)) drawer = null;
+      const what = `Deleted ${plural(ids.size, ADD_LABEL[coll], coll === 'activities' ? 'activities' : coll === 'delays' ? 'delay entries' : undefined)}`;
+      recordUndo(pid, snap, what, '');
+      save(); audit('Deleted', what, pid); rerender(); return;
+    }
+    if (d.copy) { copyText(d.copy, `Copied ${d.copy.length > 60 ? d.copy.slice(0, 60) + '…' : d.copy}`); return; }
+    if (d.copyfrom) { const f = document.getElementById(d.copyfrom), v = f ? f.value.trim() : ''; if (v) copyText(v, `Copied ${v.length > 60 ? v.slice(0, 60) + '…' : v}`); else say('Nothing to copy yet.'); return; }
     if (d.drclose) { closeDrawer(); return; }
     if (d.fold) { if (folded.has(d.fold)) folded.delete(d.fold); else folded.add(d.fold); saveFolded(); rerender(); return; }
     if (d.look) { setLook(d.look); rerender(); return; }
@@ -3728,7 +3823,7 @@
       pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
     }
     if (el.id === 'fintpl') {
-      const h = 'Billing sheet: Milestone, Amount, Planned date, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
+      const h = 'Billing sheet: Task Number, Event Number, Milestone, Date, Bill Amt, Comments, Forecast date, Invoiced on, Status, Owner, Owner email\nRevenue sheet: Month, Planned, Forecast, Actual, Status';
       copyText(h, 'Sheet headers copied.'); return;
     }
     if (el.id === 'loadSample') { S = Object.assign(sample(!!WS), { wsId: S.wsId, rev: S.rev, users: S.users, settings: S.settings }); save(); audit('Loaded sample projects', ''); rerender(); return; }
