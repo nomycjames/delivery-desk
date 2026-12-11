@@ -296,6 +296,12 @@
     return prefix || def;
   }
 
+  /** Several values typed in one cell ("Revenue; Schedule", "Billing, Scope"), each mapped onto opts, joined with "; ". */
+  function pickMany(v, opts, def) {
+    const out = String(v == null ? '' : v).split(/\s*[;,\/\n]\s*|\s+and\s+|\s*&\s*/i).map((x) => pick(x, opts, '')).filter((x, i, a) => x && a.indexOf(x) === i);
+    return out.length ? out.join('; ') : def;
+  }
+
   /* ---------- workbook parsing ---------- */
 
   const BILLING_HEADERS = {
@@ -680,7 +686,7 @@
     const str = (v) => String(v == null ? '' : v).trim();
     const items = m.rows.filter((o) => str(o.title)).map((o) => ({
       title: str(o.title),
-      area: pick(o.area, OPTIONS.riskArea, 'Schedule'),
+      area: pickMany(o.area, OPTIONS.riskArea, 'Schedule'),
       prob: pick(o.prob, OPTIONS.level, 'Medium'),
       impact: pick(o.impact, OPTIONS.level, 'Medium'),
       mitigation: str(o.mitigation),
@@ -1266,7 +1272,7 @@
   return {
     pad, iso, todayDate, todayISO, addDays, monthFromNow, parseDate, isDate, daysBetween, fmtDate,
     excelSerialToISO, toISODate, toMonth, esc, norm, mergeBilling, safeUrl, safeSharePointUrl, emailOrBlank, parseNumber, money, moneyShort,
-    OPTIONS, pick, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
+    OPTIONS, pick, pickMany, mapRows, parseFinancials, parseActions, parseRisks, billingDelays,
     IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
