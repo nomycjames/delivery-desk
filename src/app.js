@@ -387,6 +387,8 @@
   }
   const orgName = () => (S.settings && S.settings.orgName) || C.DEFAULT_ORG;
   const linked = (p) => !!(p && (p.src || p.srcRel || p.srcLocal));
+  /** Billing or revenue comes from the linked workbook (a mapping may read only revenue, leaving billing editable here). */
+  const linkedColl = (p, coll) => linked(p) && (!p.finMap || C.finReads(p.finMap)[coll]);
   const nextId = () => S.next++;
   const stamp = () => today + ' ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
@@ -770,7 +772,7 @@
   /** Comments and change history of an item, newest first, with a box to add a comment and, when closed, to reopen it. */
   function histBlock(e, r) {
     const key = e + '|' + r.id, h = historyOf(r);
-    const ro = e === 'billing' && linked(proj(r.pid));
+    const ro = e === 'billing' && linkedColl(proj(r.pid), 'billing');
     let reopen = '';
     if (isClosedRow(e, r) && !ro) {
       const dr = reopenDraft[key] || { status: REOPEN_TO[e][0], note: '' };
@@ -1043,7 +1045,7 @@
   function drawerHtml() {
     if (!drawer) return '';
     const e = drawer.e, r = (S[e] || []).find((x) => x.id === drawer.id), p = r && proj(r.pid);
-    if (!r || !p || !visible(e, r) || ((e === 'billing' || e === 'revenue') && linked(p))) { drawer = null; return ''; }
+    if (!r || !p || !visible(e, r) || ((e === 'billing' || e === 'revenue') && linkedColl(p, e))) { drawer = null; return ''; }
     const cols = SCHEMA[e].filter((c) => c.k && !(e === 'delays' && (c.k === 'to' || c.k === 'logged')) && !(cust && CUST_HIDDEN.has(c.k))).map((c) => withLabel(e, c, r.pid));
     const hint = (c) => (c.k === 'group' && !(p.groups || []).length ? '<span class="cs">No groups yet. Add them under Details &amp; setup.</span>'
       : c.k === 'share' ? '<span class="cs">Shared rows show in customer view; internal ones never do.</span>' : '');
@@ -1249,7 +1251,7 @@
     historyOf(d).push({ at: stamp(), what: 'Forecast reset', from: d.to, to, note: note || '', by: byName() });
     d.to = to;
     const src = d.srcId && (d.kind === 'Milestone' ? S.milestones : d.kind === 'Billing' ? S.billing : []).find((x) => x.id === d.srcId && x.pid === d.pid);
-    if (src && !(d.kind === 'Billing' && linked(proj(d.pid)))) {
+    if (src && !(d.kind === 'Billing' && linkedColl(proj(d.pid), 'billing'))) {
       src.forecast = to;
       return `Forecast reset. “${src.name}” now shows ${fmtDate(to)} too.`;
     }
@@ -1338,7 +1340,7 @@
   function editTable(e, pid) {
     const rows = S[e].filter((r) => r.pid === pid && shownRow(e, r));
     const pick = !!sel[e];
-    const ro = (e === 'billing' || e === 'revenue') && linked(proj(pid));
+    const ro = (e === 'billing' || e === 'revenue') && linkedColl(proj(pid), e);
     const grid = !ro && gridOn.has(e + '|' + pid);
     // Grid mode: every field is a column you edit in place. Otherwise the compact read view, with status (and
     // responsible group for action items) editable in the row.
@@ -1485,7 +1487,7 @@
       + `<p class="cs">To find the synced folder: in SharePoint open the folder, select <b>Sync</b> (or <b>Add shortcut to My files</b>), and it appears under your company's OneDrive in File Explorer.</p>`
       + `<p><label class="fchip"><input type="checkbox" id="set-spSplit"${st.spSplit ? ' checked' : ''}> Put each kind of export in its own subfolder</label></p>`
       + (st.spSplit ? `<div class="grid2">${Object.entries(EXPORT_NAMES).map(([k, l]) => `<div><label for="sp-sub-${k}">${esc(l)} folder</label><input id="sp-sub-${k}" data-spsub="${k}" value="${esc(st.spSub[k] || l)}"></div>`).join('')}</div><p class="cs">Folders are created inside the export folder the first time something is saved there.</p>` : '')
-      + '</section>' + remRulesSettings() + diagSettings();
+      + '</section>' + finSrcSettings() + remRulesSettings() + diagSettings();
   }
   /** Fiscal quarters: the month Q1 starts and how the fiscal year is named. Default: Mavenir (Q1 Feb-Apr, FY named by the year it ends). */
   function fiscalSettings() {
@@ -1497,6 +1499,17 @@
       + `<div><label for="set-fyName">Fiscal year is named by</label><select id="set-fyName" data-set="fyName"><option value="end"${st.fyName === 'end' ? ' selected' : ''}>The calendar year it ends in</option><option value="start"${st.fyName === 'start' ? ' selected' : ''}>The calendar year it starts in</option></select></div></div>`
       + `<p class="cs">${C.quarterMonths(st).map((m, i) => `Q${i + 1} ${m.replace('-', '–')}`).join(' · ')} · today is ${esc(q.label)}</p>`
       + (isDef ? '' : '<p><button class="x" id="set-fyreset">Reset to the Mavenir default</button></p>') + '</section>';
+  }
+  /** The default finance workbook: change its location, refresh every project that uses it, or read an uploaded copy. */
+  function finSrcSettings() {
+    const f = defFin(), users = S.projects.filter((p) => p.srcDefault || (p.finMap && !linked(p)));
+    const list = users.length ? `<p class="cs">Used by ${users.map((p) => `<a href="#p-${esc(p.id)}">${esc(p.name)}</a>${srcErr[p.id] ? ' ' + pill('p-bad', 'Problem') : ''}`).join(', ')}.</p>` : '<p class="cs">No project uses it yet. On a project’s Financials tab, choose Use the finance workbook.</p>';
+    const where = WS
+      ? (f ? `<p><b style="overflow-wrap:anywhere">${esc(f.rel || f.file)}</b>${f.rel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}</p>` : '<p class="cs-i">Not set. The first workbook a project links becomes the default.</p>')
+        + `<div class="up"><button data-findefpick="1">${f ? 'Change file location' : 'Choose the finance workbook'}</button>${f ? `<button class="pri" data-findefread="1">Refresh all projects now</button>` : ''}<label class="upb sec">Upload a copy for all projects<input type="file" class="vh" id="findefup" accept=".xlsx,.xlsm,.xls"></label></div>`
+      : `<div class="up"><input id="set-finpath" type="url" aria-label="Link to the finance workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/revenue.xlsx" value="${esc((S.settings.finSrc && S.settings.finSrc.path) || '')}" style="flex:1 1 22em"><button data-finpathsave="1">Save link</button><label class="upb sec">Upload the file to refresh all projects<input type="file" class="vh" id="findefup" accept=".xlsx,.xlsm,.xls"></label></div>`;
+    return `<section class="pnl" id="s-finsrc"><h2>Finance workbook (default)</h2><p class="cs" style="margin-top:0">One workbook that covers many projects, such as the finance team’s revenue file. Each project picks its own row and columns once (Map columns); after that, changing the file here or refreshing reads it for every project that uses it. It is read on this PC only.</p>`
+      + where + list + '<p id="findefmsg" class="sub" role="status"></p></section>';
   }
   function diagSettings() {
     const l = diagRead(), errs = l.filter((e) => e.kind === 'error' || e.kind === 'busy').length;
@@ -1591,6 +1604,10 @@
   function finTemplateButton() { return '<button class="x" id="fintpl">Copy sheet headers</button>'; }
 
   /** Billing and revenue source panel, sample mode (SharePoint URL plus a picked copy of the file). */
+  /** The default finance workbook, when one is set for this workspace (a synced path) or this browser (sample mode link). */
+  const defFin = () => { const f = S.settings.finSrc; return f && (WS ? f.rel || f.local : f.path) ? f : null; };
+  const uploadCopy = (p) => `<label class="upb sec" title="Read a downloaded copy once; the link, if any, stays as it is">Upload a file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label>`;
+  const chgLine = (p) => (p.chgLog || []).length ? `<p class="lowp"><button class="tl" data-chglog="${esc(p.id)}">Download the change log (${plural(p.chgLog.length, 'change')})</button><span class="cs-i"> · every value an upload or refresh changed, with old and new values</span></p>` : '';
   function srcPanelDemo(p) {
     const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
     const head = '<h2>Billing and revenue source</h2>';
@@ -1600,10 +1617,10 @@
       return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${pill('p-ok', 'Linked')}</h2><div class="cs" style="overflow-wrap:anywhere">${link}</div>`
         + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)} from ${esc(p.srcFile || 'the file')}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · sample mode asks you to pick the downloaded file</div>${mapSummary(p)}</div>`
         + `<div class="up"><label class="upb">Refresh from file<input type="file" class="vh" id="fin" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><label class="upb sec">Map columns<input type="file" class="vh" id="finmapf" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls"></label><button data-srcedit="${esc(p.id)}">Change path</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
-        + '<p id="finmsg" class="sub" role="status"></p></section>';
+        + `<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
     }
     return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Paste the SharePoint link to this project's billing and revenue workbook. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only.</p>`
-      + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || '')}" style="flex:1 1 22em"><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}</div><p id="srcmsg" class="sub" role="status"></p></section>`;
+      + `<div class="up"><input id="srcpath" type="url" aria-label="SharePoint link to the workbook" placeholder="https://yourcompany.sharepoint.com/sites/…/Project financials.xlsx" value="${esc(p.src || (S.settings.finSrc && S.settings.finSrc.path) || '')}" style="flex:1 1 22em"><button class="pri" data-srcsave="${esc(p.id)}">Link file</button>${p.src ? `<button class="x" data-srccancel="${esc(p.id)}">Cancel</button>` : ''}${uploadCopy(p)}</div><p id="srcmsg" class="sub" role="status"></p><p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
   }
 
   /** Billing and revenue source panel, workspace mode (a synced file inside the shared folder). */
@@ -1612,12 +1629,12 @@
     const nb = S.billing.filter((b) => b.pid === p.id).length, nr = S.revenue.filter((r) => r.pid === p.id).length;
     if (!p.srcRel && !p.srcLocal) {
       return `<section class="pnl" id="s-fin">${head}<p class="sub" style="margin-top:0">Choose this project's billing and revenue workbook from your synced SharePoint folder. Sheets named Billing and Revenue are read as they are; for any other layout, such as a finance sheet covering many projects, you pick the columns. The file is read on this PC only and re-read whenever it changes.</p>`
-        + `<div class="up"><button class="pri" data-pickfin="${esc(p.id)}">Choose Excel file</button>${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p></section>`;
+        + `<div class="up">${defFin() ? `<button class="pri" data-usedef="${esc(p.id)}">Use the finance workbook (${esc(defFin().file)})</button><button data-pickfin="${esc(p.id)}">Choose another file</button>` : `<button class="pri" data-pickfin="${esc(p.id)}">Choose Excel file</button>`}${uploadCopy(p)}${finTemplateButton()}</div><p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
     }
-    return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${err ? pill('p-bad', 'Problem') : pill('p-ok', 'Linked')}</h2><div class="cs"><b style="overflow-wrap:anywhere">${esc(p.srcRel || p.srcFile)}</b>${p.srcRel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}</div>`
+    return `<section class="pnl" id="s-fin"><div class="srcstrip"><div><h2>Workbook ${err ? pill('p-bad', 'Problem') : pill('p-ok', 'Linked')}</h2><div class="cs"><b style="overflow-wrap:anywhere">${esc(p.srcRel || p.srcFile)}</b>${p.srcRel ? ` in ${esc(wsName)}` : ' (outside the workspace folder, so each laptop chooses it once)'}${p.srcDefault ? ' · the default finance workbook (change it in <a href="#settings">Settings</a>)' : ''}</div>`
       + `<div class="cs">${p.srcRead ? `Last read ${esc(p.srcRead)}` : 'Not read yet'} · ${nb} billing milestones · ${nr} revenue months · checked every 20 seconds</div>${mapSummary(p)}</div>`
-      + `<div class="up"><button data-readfin="${esc(p.id)}">Read now</button><button data-finmap="${esc(p.id)}">Map columns</button><button data-pickfin="${esc(p.id)}">Change file</button><button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
-      + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p></section>`;
+      + `<div class="up"><button data-readfin="${esc(p.id)}">Refresh now</button><button data-finmap="${esc(p.id)}">Map columns</button><button data-pickfin="${esc(p.id)}">Change file</button>${uploadCopy(p)}<button class="x" data-unlink="${esc(p.id)}">Unlink</button>${finTemplateButton()}</div></div>`
+      + (err ? `<p class="sub err" role="alert">${esc(err)}</p>` : '') + `<p id="finmsg" class="sub" role="status"></p>${chgLine(p)}</section>`;
   }
 
   const PTABS = [['overview', 'Overview'], ['financials', 'Financials'], ['delivery', 'Delivery'], ['actions', 'Actions & risks'], ['ops', 'Activities & versions'], ['handover', 'Handover'], ['people', 'Details & setup']];
@@ -1719,7 +1736,7 @@
         + (o.invoicing ? `<section class="pnl"><div class="ph"><h2>Billing runway</h2>${legend}</div>${runway(p.id)}</section>` : '');
     } else if (tab === 'financials') {
       body = (WS ? srcPanelWS(p) : srcPanelDemo(p))
-        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linked(p) ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${colFilterBar('billing', p.id)}${editTable('billing', p.id)}</section>`
+        + `<section class="pnl" id="s-billing"><div class="ph"><h2>Billing milestones</h2>${linkedColl(p, 'billing') ? '' : `<div class="up"><label class="upb">Upload from Excel<input type="file" class="vh" id="xlb" data-pid="${esc(p.id)}" accept=".xlsx,.xlsm,.xls,.csv"></label>${tplLinks('billing', p.id, 'x')}${exportMenu('billing', p.id)}</div>`}</div><p id="xlbmsg" class="sub" role="status"></p>${colFilterBar('billing', p.id)}${editTable('billing', p.id)}</section>`
         + `<section class="pnl" id="s-revenue"><h2>Revenue by month</h2>${editTable('revenue', p.id)}</section>`;
     } else if (tab === 'delivery') {
       const po = p.planOpts;
@@ -2413,7 +2430,7 @@
     if (coll === 'projects' && k === 'name' && !el.value.trim()) { el.value = r.name; return; } // a project always has a name
     const wasClosed = isClosedRow(coll, r);
     if (k === 'status' && wasClosed && CLOSED[coll] && !isClosedRow(coll, Object.assign({}, r, { status: el.value, actual: '' }))
-      && !(coll === 'billing' && linked(proj(r.pid)))) {
+      && !(coll === 'billing' && linkedColl(proj(r.pid), 'billing'))) {
       // Reopening a closed item asks why: put the status back and open the reopen box in its drawer.
       reopenDraft[coll + '|' + r.id] = { status: REOPEN_TO[coll].includes(el.value) ? el.value : REOPEN_TO[coll][0], note: '' };
       el.value = r.status;
@@ -2514,7 +2531,16 @@
    * the range is trimmed to the cells that hold something before any sheet is read. */
   const MAX_FILE_MB = 30, MAX_SHEET_CELLS = 1500000;
   const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
+  /* The last workbook read, kept for two minutes: refreshing several projects from one finance file parses it once. */
+  let wbCache = null;
   async function readWorkbook(file, why) {
+    const key = [file.name, file.size, file.lastModified].join('|');
+    if (wbCache && wbCache.key === key && Date.now() - wbCache.t < 120000) { diag('step', `Reused the workbook read ${Math.round((Date.now() - wbCache.t) / 1000)} s ago for ${why || 'import'}`); return wbCache.out; }
+    const out = await readWorkbookFresh(file, why);
+    wbCache = { key, t: Date.now(), out };
+    return out;
+  }
+  async function readWorkbookFresh(file, why) {
     await loadSheetJS();
     const what = why || 'import';
     diag('step', `Read workbook for ${what}: ${mb(file.size)}, ${(file.name.match(/\.\w+$/) || [''])[0]}`);
@@ -2578,9 +2604,10 @@
    * contents never leave the PC. The mapping is saved on the project and reused on every re-read. */
   let mapper = null; // { pid, ctx: {file, wb, opts}, map, onDone }
   const MAP_LABELS = { billF: 'Billing forecast', billA: 'Billing actual (invoiced)', revF: 'Revenue forecast', revA: 'Revenue actual (recognized)', nameCol: 'Billing milestone name (optional)' };
-  function guessMap(p, wb, opts) {
-    const last = S.settings.lastFinMap || {};
-    const sheet = wb.SheetNames.includes(last.sheet) ? last.sheet : wb.SheetNames[0];
+  function guessMap(p, wb, opts, pickSheet) {
+    let last = S.settings.lastFinMap || {};
+    if (pickSheet && pickSheet !== last.sheet) last = {}; // another sheet chosen in the window: guess afresh for it
+    const sheet = pickSheet || (wb.SheetNames.includes(last.sheet) ? last.sheet : wb.SheetNames[0]);
     const aoa = sheetArrays(wb, sheet);
     const m = Object.assign({ layout: 'rows', headerRow: C.guessHeaderRow(aoa) }, last, { sheet, projVal: '' });
     if (last.sheet !== sheet) m.headerRow = C.guessHeaderRow(aoa);
@@ -2588,7 +2615,7 @@
     const find = (re, not) => H.find((h) => re.test(h) && !(not && not.test(h))) || '';
     if (!has(m.projCol)) m.projCol = find(/oracle|project\s*(no|num|#|id|code)/i) || find(/project/i);
     if (!last.sheet) {
-      m.layout = C.monthColumns(t, opts).length >= 2 ? 'columns' : 'rows';
+      m.layout = C.periodColumns(t, S.settings).filter((c) => c.kind === 'q').length >= 2 ? 'periods' : C.monthColumns(t, opts).length >= 2 ? 'columns' : 'rows';
       m.monthCol = find(/month|period/i);
       m.billF = find(/bill|invoic/i, /actual|invoiced/i); m.billA = find(/(bill|invoic).*actual|actual.*(bill|invoic)|invoiced/i);
       m.revF = find(/rev/i, /actual|recogni/i); m.revA = find(/rev.*(actual|recogni)|(actual|recogni).*rev/i);
@@ -2644,10 +2671,9 @@
     const valSel = (k, col, label) => `<div><label for="mp-${k}">${esc(label)}</label><select id="mp-${k}" data-mp="${k}">${opt('', m[k], 'Choose…')}${C.distinctValues(t.rows, col, 2000).map((v) => opt(v, m[k])).join('')}</select></div>`;
     let preview = '', ok = false;
     try {
-      const r = C.readMapped(aoa, m, opts);
+      const r = C.readMapped(aoa, m, Object.assign({}, opts, { fy: S.settings }));
       const sum = (a, f) => a.reduce((n, x) => n + (Number(f(x)) || 0), 0);
-      const wantB = m.layout === 'columns' ? !!(m.labelCol && m.billLabel) : !!(m.billF || m.billA);
-      const wantR = m.layout === 'columns' ? !m.labelCol || !!m.revLabel : !!(m.revF || m.revA);
+      const { billing: wantB, revenue: wantR } = C.finReads(m);
       const parts = [];
       if (wantB) parts.push(`${r.billing.length} billing month${r.billing.length === 1 ? '' : 's'} (${money(sum(r.billing, (x) => x.amount))})`);
       if (wantR) parts.push(`${r.revenue.length} revenue month${r.revenue.length === 1 ? '' : 's'} (${money(sum(r.revenue, (x) => x.forecast))} forecast)`);
@@ -2664,8 +2690,9 @@
       + `<div class="grid2"><div><label for="mp-sheet">Sheet</label><select id="mp-sheet" data-mp="sheet">${wb.SheetNames.map((n) => opt(n, m.sheet)).join('')}</select></div>`
       + `<div><label for="mp-headerRow">Header row</label><select id="mp-headerRow" data-mp="headerRow">${aoa.slice(0, 30).map((r, i) => opt(String(i), String(m.headerRow), `Row ${i + 1}: ${(r || []).map((v) => String(v).trim()).filter(Boolean).slice(0, 4).join(' | ').slice(0, 60) || '(blank)'}`)).join('')}</select></div>`
       + colSel('projCol', 'Project column', 'The whole sheet is this project') + (m.projCol ? valSel('projVal', m.projCol, 'This project’s value in that column') : '<div></div>') + '</div>'
-      + `<fieldset class="mpl"><legend>Layout</legend><label><input type="radio" name="mp-layout" data-mp="layout" value="rows"${m.layout === 'rows' ? ' checked' : ''}> One row per month</label><label><input type="radio" name="mp-layout" data-mp="layout" value="columns"${m.layout === 'columns' ? ' checked' : ''}> Months across the columns</label></fieldset>`
-      + (m.layout === 'rows'
+      + `<fieldset class="mpl"><legend>Layout</legend><label><input type="radio" name="mp-layout" data-mp="layout" value="rows"${m.layout === 'rows' ? ' checked' : ''}> One row per month</label><label><input type="radio" name="mp-layout" data-mp="layout" value="columns"${m.layout === 'columns' ? ' checked' : ''}> Months across the columns</label><label><input type="radio" name="mp-layout" data-mp="layout" value="periods"${m.layout === 'periods' ? ' checked' : ''}> One row per project, months or quarters across the columns (finance revenue sheets)</label></fieldset>`
+      + (m.layout === 'periods' ? periodPicker(t, m)
+        : m.layout === 'rows'
         ? `<div class="grid2">${colSel('monthCol', 'Month column', 'Choose…')}${colSel('nameCol', MAP_LABELS.nameCol)}${colSel('billF', MAP_LABELS.billF)}${colSel('billA', MAP_LABELS.billA)}${colSel('revF', MAP_LABELS.revF)}${colSel('revA', MAP_LABELS.revA)}</div>`
         : `<p class="cs">${months.length ? `${months.length} month columns found: ${esc(monthLabel(months[0].period))} to ${esc(monthLabel(months[months.length - 1].period))}.` : 'No month columns in this header row. Try another header row.'} Amounts are read as forecasts.</p>`
           + `<div class="grid2">${colSel('labelCol', 'Row label column (Billing / Revenue)', 'None: every row is revenue')}<div></div>`
@@ -2674,11 +2701,25 @@
       + `<div class="hmf"><button class="pri" id="mp-save"${ok ? '' : ' disabled'}>Save and read</button><button class="x" data-mpclose="1">Cancel</button></div>`
       + `<p class="cs">Billing becomes one billing line per month, due on the month’s last day; a month with an actual amount counts as invoiced. Revenue keeps your planned figures and takes the forecast and actuals from the sheet.</p></div>`;
   }
+  /** Period columns of a finance sheet, each read as a forecast, an actual or not at all. */
+  function periodPicker(t, m) {
+    const cols = C.periodColumns(t, S.settings);
+    if (!cols.length) return '<p class="cs">No month or quarter columns in this header row. Try another header row.</p>';
+    const span = (c) => c.kind === 'q' ? `${monthLabel(c.from)} to ${monthLabel(c.to)} (${fq(c.to + '-01')}), shown on ${monthLabel(c.to)}` : monthLabel(c.period);
+    const others = t.headers.filter((h) => !C.periodOfHeader(h, S.settings) && /^\d{4}\+$|unforecast/i.test(h.trim()));
+    const rows = cols.map((c) => {
+      const role = m.qCols && Object.prototype.hasOwnProperty.call(m.qCols, c.h) ? m.qCols[c.h] : c.role;
+      return `<tr><td>${esc(c.h)}</td><td class="cs-i">${esc(span(c))}</td><td><select data-mpq="${esc(c.h)}" aria-label="Read ${esc(c.h)} as"><option value="f"${role === 'f' ? ' selected' : ''}>Forecast</option><option value="a"${role === 'a' ? ' selected' : ''}>Actual</option><option value=""${role === '' ? ' selected' : ''}>Don't read</option></select></td></tr>`;
+    }).join('');
+    return `<p class="cs">Each project row is summed (several rows with the same project number are added up). Quarter labels such as Q4'26 are read as the quarter starting in 2026, using the fiscal quarters in Settings; a quarter's amount goes on its last month. Columns about hours, backlog, budget, POC %, variance or inception to date are not read unless you choose them.</p>`
+      + `<div class="scroll" style="max-height:260px"><table class="stack"><thead><tr><th>Column</th><th>Period</th><th>Read as</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      + (others.length ? `<p class="cs">Not read (no single period): ${esc(others.join(', '))}.</p>` : '');
+  }
   const monthLabel = (period) => { const [y, mo] = period.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }); };
   function mapperChange(el) {
     const k = el.dataset.mp, m = mapper.map;
     m[k] = el.value;
-    if (k === 'sheet') { const aoa = sheetArrays(mapper.ctx.wb, m.sheet); m.headerRow = C.guessHeaderRow(aoa); }
+    if (k === 'sheet') { mapper.map = C.normalizeFinMap(guessMap(proj(mapper.pid), mapper.ctx.wb, mapper.ctx.opts, el.value)); rerender(); const f = document.getElementById('mp-sheet'); if (f) f.focus(); return; }
     if (k === 'sheet' || k === 'headerRow') {
       const t = C.sheetTable(sheetArrays(mapper.ctx.wb, m.sheet), Number(m.headerRow));
       for (const c of ['projCol', 'monthCol', 'billF', 'billA', 'revF', 'revA', 'nameCol', 'labelCol']) if (!t.headers.includes(m[c])) m[c] = '';
@@ -2733,6 +2774,21 @@
     return `<div class="cs">Columns: sheet “${esc(m.sheet)}”${m.projCol ? `, ${esc(m.projCol)} = ${esc(m.projVal)}` : ''}, ${m.layout === 'columns' ? 'months across the columns' : 'one row per month'} · <button class="btnlink" data-finunmap="${esc(p.id)}">Stop using the mapping</button></div>`;
   }
 
+  /** Keep what an import or refresh changed, so it can be downloaded from the Financials tab. Added rows are kept only when existing data also changed. */
+  function logChanges(p, entries, file) {
+    if (!p || !entries.length || !entries.some((x) => x.what !== 'Added' || S[x.coll === 'Revenue' ? 'revenue' : 'billing'].some((r) => r.pid === p.id))) return;
+    const at = new Date().toISOString(), by = byName();
+    p.chgLog = C.normalizeChangeLog((p.chgLog || []).concat(entries.map((x) => Object.assign({ at, by, file }, x))));
+  }
+  function downloadChangeLog(pid) {
+    const p = proj(pid); if (!p) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + C.changeLogCsv(p.chgLog || [], p.name)], { type: 'text/csv' }));
+    a.download = `${p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'project'} change log ${today}.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    audit('Downloaded', 'billing and revenue change log', pid);
+  }
   /** Read a project's financials workbook and apply it in one step. Throws on any problem, changing nothing. */
   async function importFin(file, pid) {
     const p = proj(pid);
@@ -2745,11 +2801,11 @@
     if (p.finMap) {
       // Read through the columns the user picked (any layout, e.g. a finance team's sheet that covers many projects).
       if (!wb.SheetNames.includes(p.finMap.sheet)) throw needMap(`The sheet “${p.finMap.sheet}” is no longer in ${file.name}. Select Map columns to pick it again`);
-      const r = C.readMapped(sheetArrays(wb, p.finMap.sheet), p.finMap, Object.assign(own, opts));
+      const r = C.readMapped(sheetArrays(wb, p.finMap.sheet), p.finMap, Object.assign(own, opts, { fy: S.settings }));
       const plannedOf = new Map(S.revenue.filter((x) => x.pid === pid).map((x) => [x.period, x.planned]));
       parsed = {
-        billing: p.finMap.billF || p.finMap.billA || p.finMap.billLabel ? r.billing : null,
-        revenue: p.finMap.revF || p.finMap.revA || p.finMap.revLabel || (p.finMap.layout === 'columns' && !p.finMap.labelCol) ? r.revenue.map((x) => {
+        billing: C.finReads(p.finMap).billing ? r.billing : null,
+        revenue: C.finReads(p.finMap).revenue ? r.revenue.map((x) => {
           const planned = plannedOf.has(x.period) && plannedOf.get(x.period) !== '' ? plannedOf.get(x.period) : x.forecast;
           return Object.assign(x, { planned, status: x.actual !== '' ? 'Recognized' : x.forecast < planned ? 'At risk' : 'On track' });
         }) : null,
@@ -2759,14 +2815,24 @@
       const billingName = wb.SheetNames.find((n) => /bill/i.test(n));
       const revenueName = wb.SheetNames.find((n) => /rev/i.test(n));
       if (!billingName && !revenueName) throw needMap('Choose which columns hold this project’s billing and revenue');
-      parsed = C.parseFinancials(
-        { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
-        Object.assign(own, opts),
-      );
+      try {
+        parsed = C.parseFinancials(
+          { billing: billingName ? rows(billingName) : null, revenue: revenueName ? rows(revenueName) : null },
+          Object.assign(own, opts),
+        );
+      } catch (e) {
+        // Sheets that only look like Billing or Revenue by name (e.g. a finance team's revenue file): pick the columns instead.
+        if (/needs a|No sheet/.test(e.message)) throw needMap(e.message + '. Choose which columns hold this project’s figures');
+        throw e;
+      }
     }
     // Everything parsed: now commit in one go.
     const notes = [];
     let delays = [];
+    const chg = [];
+    if (parsed.billing) chg.push(...C.diffRows('billing', S.billing.filter((b) => b.pid === pid), parsed.billing).map((x) => Object.assign(x, { coll: 'Billing' })));
+    if (parsed.revenue) chg.push(...C.diffRows('revenue', S.revenue.filter((r) => r.pid === pid), parsed.revenue).map((x) => Object.assign(x, { coll: 'Revenue' })));
+    logChanges(p, chg, file.name);
     if (parsed.billing) {
       const old = S.billing.filter((b) => b.pid === pid);
       delays = C.billingDelays(old, parsed.billing, { file: file.name });
@@ -2782,7 +2848,8 @@
     p.srcRead = fmtDate(today) + ', ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     save();
     audit('Workbook read', `${notes.join(' and ')} from ${file.name}` + (delays.length ? `, ${delays.length} delay${delays.length > 1 ? 's' : ''} logged` : ''), pid);
-    return `Read ${notes.join(' and ')} from ${file.name}.` + (delays.length ? ` Logged ${delays.length} new billing delay${delays.length > 1 ? 's' : ''}.` : '');
+    const nChg = chg.filter((x) => x.what !== 'Added').length;
+    return `Read ${notes.join(' and ')} from ${file.name}.` + (nChg ? ` ${plural(nChg, 'existing value')} changed (see the change log).` : '') + (delays.length ? ` Logged ${delays.length} new billing delay${delays.length > 1 ? 's' : ''}.` : '');
   }
 
   /**
@@ -2828,7 +2895,7 @@
     try {
       const p = proj(pid);
       if (!p) throw new Error('That project no longer exists');
-      if (coll === 'billing' && linked(p)) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
+      if (coll === 'billing' && linkedColl(p, 'billing')) throw new Error('Billing for this project comes from its linked workbook. Edit that file instead');
       const { wb, opts, rows } = await readWorkbook(file, IMPORT_NAME[coll] + ' import');
       const saved = layoutOf(p, coll) || (S.settings.lastLayouts || {})[coll] || null;
       const sheet = (saved && wb.SheetNames.includes(saved.sheetName) && saved.sheetName)
@@ -3012,18 +3079,23 @@
       what = `Updated milestones from the project plan: ${summary}`;
       note = `Project plan ${im.file.name}: ${summary}` + (moved ? `, ${moved} forecast move${moved === 1 ? '' : 's'} logged in the delay tracker` : '') + '.';
     } else if (im.coll === 'billing') {
-      if (linked(p)) { importer = null; dialogBack = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
+      if (linkedColl(p, 'billing')) { importer = null; dialogBack = null; say('Billing for this project comes from its linked workbook.'); rerender(); return; }
       const old = S.billing.filter((b) => b.pid === p.id);
       r.items.forEach((b, i) => { const x = xc(i); if (x) b.xc = x; });
       const delays = C.billingDelays(old, r.items, { file: im.file.name });
       let added = 0, updated = 0;
+      const chg = [];
       for (const { prev, row } of C.mergeBilling(old, r.items, r.items.fields.concat(im.keep ? ['xc'] : []))) {
-        if (prev) { Object.assign(prev, row); updated++; } else { S.billing.push(Object.assign({ id: nextId(), pid: p.id }, row)); added++; }
+        if (prev) {
+          chg.push(...C.diffRows('billing', [prev], [Object.assign({}, prev, row)]).filter((x) => x.what === 'Changed').map((x) => Object.assign(x, { coll: 'Billing' })));
+          Object.assign(prev, row); updated++;
+        } else { S.billing.push(Object.assign({ id: nextId(), pid: p.id }, row)); added++; }
       }
+      logChanges(p, chg, im.file.name);
       for (const d of delays) addDelay(p.id, d, 'Logged automatically', 'Forecast moved in ' + im.file.name);
       audit('Uploaded billing', `${im.file.name}: ${added} added, ${updated} updated`, p.id);
       what = `Imported billing: ${added} added, ${updated} updated`;
-      note = `Billing from ${im.file.name}: ${added} added, ${updated} updated`
+      note = `Billing from ${im.file.name}: ${added} added, ${updated} updated${chg.length ? ` (${plural(chg.length, 'value')} changed, in the change log)` : ''}`
         + (delays.length ? `, ${delays.length} forecast move${delays.length > 1 ? 's' : ''} logged in the delay tracker` : '') + '.';
     } else {
       const added = r.items.map((it, i) => { const o = Object.assign({ id: nextId(), pid: p.id, subs: [] }, it); const x = xc(i); if (x) o.xc = x; return o; });
@@ -3529,7 +3601,7 @@
     if (cust) return '';
     const due = invDue(p.id);
     if (!due.length) return '';
-    const ro = linked(p);
+    const ro = linkedColl(p, 'billing');
     if (due.length === 1) {
       const b = due[0];
       return `<section class="attn inv noprint" id="invbar" aria-labelledby="inv-h"><div class="attn-t"><div><h2 id="inv-h">1 invoice to raise</h2>`
@@ -3574,14 +3646,14 @@
       + `<div style="margin-top:10px"><label for="inv-body">Message</label><textarea id="inv-body" data-bid="${esc(b.id)}" rows="12">${esc(m.body)}</textarea></div>`
       + `<p id="inv-len-warn" class="cs err" role="status"${mailto.length > 1900 ? '' : ' hidden'}>This message is long (${mailto.length} characters) and may be cut off by Outlook when opened via mailto. Use Copy email instead.</p>`
       + `<div class="hmf"><a class="btnlink pri" id="inv-open" href="${esc(mailto)}">Open in Outlook</a><button id="inv-copy" data-bid="${esc(b.id)}">Copy email</button>`
-      + (linked(p) ? '' : `<button data-invdone="${esc(b.id)}">Mark invoiced</button>`) + `<button class="x" data-invclose="1">Close</button></div>`
-      + `<p class="cs">Open in Outlook starts a new email in your mail app with this text; attach the sign-off evidence there. ${linked(p) ? 'This project’s billing comes from its Excel file, so mark it invoiced there.' : ''}</p></div>`;
+      + (linkedColl(p, 'billing') ? '' : `<button data-invdone="${esc(b.id)}">Mark invoiced</button>`) + `<button class="x" data-invclose="1">Close</button></div>`
+      + `<p class="cs">Open in Outlook starts a new email in your mail app with this text; attach the sign-off evidence there. ${linkedColl(p, 'billing') ? 'This project’s billing comes from its Excel file, so mark it invoiced there.' : ''}</p></div>`;
   }
   function openInvoice(bid) { rememberDialogBack(); invm = { bid: Number(bid) }; drawer = null; hmodal = null; rerender(); const f = document.getElementById('inv-to'); if (f) f.focus(); }
   function closeInvoice() { if (!invm) return; invm = null; rerender(); restoreDialogBack(); }
   function markInvoiced(bid) {
     const b = S.billing.find((x) => x.id === Number(bid));
-    if (!b || linked(proj(b.pid))) return;
+    if (!b || linkedColl(proj(b.pid), 'billing')) return;
     b.status = 'Invoiced'; if (!b.actual) b.actual = today;
     const wasModal = !!(invm && invm.bid === b.id);
     delete invDraft[b.id]; if (wasModal) invm = null;
@@ -3914,6 +3986,59 @@
     if (changed && !typing()) queueRender();
   }
 
+  const defKey = () => 'findef-' + (S.wsId || 'local');
+  /** A project starts using the default finance workbook: link it, then read it (the column window opens the first time). */
+  async function useDefault(pid) {
+    const p = proj(pid), f = defFin(), msg = document.getElementById('finmsg');
+    if (!p || !f) return;
+    if (f.rel) Object.assign(p, { srcRel: f.rel, srcLocal: false });
+    else {
+      const fh = await kvGet(defKey());
+      if (!fh) { if (msg) msg.textContent = 'The finance workbook was chosen on another laptop. Choose it here once with Choose another file, or set it again in Settings.'; return; }
+      await kvSet(handleKey(pid), fh); Object.assign(p, { srcRel: '', srcLocal: true });
+    }
+    Object.assign(p, { src: '', srcFile: f.file, srcMod: 0, srcDefault: true });
+    delete srcFailed[pid]; save(); audit('Linked workbook', `default finance workbook ${f.rel || f.file}`, pid);
+    readFin(pid);
+  }
+  /** Change where the default finance workbook is; every project using it follows and is read again. */
+  async function pickDefault() {
+    const msg = document.getElementById('findefmsg');
+    let fh;
+    try { [fh] = await window.showOpenFilePicker({ startIn: WS, types: [{ description: 'Excel workbook', accept: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'], 'application/vnd.ms-excel.sheet.macroEnabled.12': ['.xlsm'], 'application/vnd.ms-excel': ['.xls'] } }] }); }
+    catch (e) { if (e.name !== 'AbortError' && msg) msg.textContent = 'Could not open the file picker: ' + e.message; return; }
+    const rel = WS ? await WS.resolve(fh) : null;
+    S.settings.finSrc = Object.assign({}, S.settings.finSrc || {}, { rel: rel ? rel.join('/') : '', file: fh.name, local: !rel });
+    if (!rel) await kvSet(defKey(), fh);
+    for (const p of S.projects.filter((x) => x.srcDefault)) {
+      if (rel) Object.assign(p, { srcRel: rel.join('/'), srcLocal: false }); else { await kvSet(handleKey(p.id), fh); Object.assign(p, { srcRel: '', srcLocal: true }); }
+      Object.assign(p, { srcFile: fh.name, srcMod: 0 }); delete srcFailed[p.id];
+    }
+    save(); audit('Changed', `Settings: default finance workbook ${rel ? rel.join('/') : fh.name}`);
+    await refreshDefault();
+  }
+  /** Read the default finance workbook again for every project that uses it. */
+  async function refreshDefault() {
+    const users = S.projects.filter((x) => x.srcDefault);
+    for (const p of users) { p.srcMod = 0; delete srcFailed[p.id]; }
+    await locked(syncSources);
+    const bad = users.filter((p) => srcErr[p.id]).length;
+    pendingToast = `Refreshed ${plural(users.length - bad, 'project')} from the finance workbook` + (bad ? `; ${plural(bad, 'project')} need attention (see their Financials tab).` : '.');
+    queueRender();
+  }
+  /** Read an uploaded copy for every project that uses the default workbook and has its columns mapped. */
+  async function uploadDefault(file) {
+    const msg = document.getElementById('findefmsg'), users = S.projects.filter((x) => x.srcDefault || (x.finMap && !linked(x)) || (!WS && x.finMap && x.src && S.settings.finSrc && x.src === S.settings.finSrc.path));
+    if (!users.length) { if (msg) msg.textContent = 'No project uses the finance workbook yet. On a project’s Financials tab, use Upload a file and pick its columns first.'; return; }
+    if (msg) msg.textContent = 'Reading ' + file.name + '…';
+    let ok = 0; const need = [];
+    for (const p of users) {
+      if (!p.finMap) { need.push(p.name); continue; }
+      try { await importFin(file, p.id); ok++; } catch (e) { diagErr('Upload finance workbook', e); need.push(p.name); }
+    }
+    pendingToast = `Read ${file.name} for ${plural(ok, 'project')}.` + (need.length ? ` Not read for ${need.join(', ')}: open the project and use Map columns.` : '');
+    save(); queueRender();
+  }
   async function pickFin(pid) {
     const msg = document.getElementById('finmsg');
     let fh;
@@ -3942,6 +4067,10 @@
           q.src = ''; q.srcFile = fh.name;
           q.srcMod = f.lastModified;
           delete srcErr[pid];
+          // The first workbook linked becomes the default finance workbook; linking the default file again marks the project as using it.
+          const def = S.settings.finSrc;
+          if (!def || !(def.rel || def.local)) { S.settings.finSrc = Object.assign({}, def || {}, { rel: q.srcRel, file: fh.name, local: !q.srcRel }); if (!q.srcRel) await kvSet(defKey(), fh); q.srcDefault = true; }
+          else q.srcDefault = !!(q.srcRel && def.rel === q.srcRel);
         };
         // Read the workbook first, so a file that fails to parse never becomes the project's link.
         let note;
@@ -4209,9 +4338,16 @@
       if (old !== next[k]) { save(); audit('Changed', k === 'invoiceBody' || k === 'handoverItems' ? `Settings: ${k} updated` : `Settings: ${k} ${auditVal(old)} → ${auditVal(next[k])}`); }
       queueRender(); return;
     }
+    if (el.dataset.mpq != null && mapper) {
+      const m = mapper.map, t = C.sheetTable(sheetArrays(mapper.ctx.wb, m.sheet), Number(m.headerRow));
+      const roles = {}; for (const c of C.periodColumns(t, S.settings)) roles[c.h] = m.qCols && Object.prototype.hasOwnProperty.call(m.qCols, c.h) ? m.qCols[c.h] : c.role;
+      roles[el.dataset.mpq] = el.value; m.qCols = roles; mapper.map = C.normalizeFinMap(m); rerender();
+      const f = [...document.querySelectorAll('[data-mpq]')].find((x) => x.dataset.mpq === el.dataset.mpq); if (f) f.focus(); return;
+    }
     if (el.dataset.mp && mapper) { mapperChange(el); return; }
     if ((el.dataset.im || el.dataset.imcol) && importer) { importerChange(el); return; }
     if (el.id === 'finmapf' && el.files[0]) { const f = el.files[0]; el.value = ''; remapFin(Number(el.dataset.pid), f); return; }
+    if (el.id === 'findefup' && el.files[0]) { const f = el.files[0]; el.value = ''; uploadDefault(f); return; }
     if (el.id === 'fin' && el.files[0]) {
       const f = el.files[0], pid = Number(el.dataset.pid), msg = document.getElementById('finmsg');
       el.value = ''; // so picking the same file again after fixing it still works
@@ -4429,6 +4565,16 @@
     if (d.pt) { ptype = d.pt; rerender(); return; }
     if (d.pickfin) { pickFin(Number(d.pickfin)); return; }
     if (d.readfin) { readFin(Number(d.readfin)); return; }
+    if (d.usedef) { useDefault(Number(d.usedef)); return; }
+    if (d.findefpick) { pickDefault(); return; }
+    if (d.findefread) { refreshDefault(); return; }
+    if (d.chglog) { downloadChangeLog(Number(d.chglog)); return; }
+    if (d.finpathsave) {
+      const v = (document.getElementById('set-finpath') || {}).value || '', m = document.getElementById('findefmsg');
+      if (v.trim() && !C.safeSharePointUrl(v.trim())) { if (m) m.textContent = 'Paste a link that starts with https:// and points to a sharepoint.com site.'; return; }
+      S.settings = C.normalizeSettings(Object.assign({}, S.settings, { finSrc: Object.assign({}, S.settings.finSrc || {}, { path: v.trim() }) }));
+      save(); audit('Changed', 'Settings: default finance workbook link'); pendingToast = v.trim() ? 'Saved. New projects offer this link.' : 'Default link removed.'; rerender(); return;
+    }
     if (el.id === 'au-toreg') { authMode = 'register'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-tosignin') { authMode = 'signin'; authMsg = ''; rerender(); return; }
     if (el.id === 'au-toreset') { authMode = 'reset'; authMsg = ''; rerender(); return; }
@@ -4713,7 +4859,10 @@
       if (!C.safeSharePointUrl(v)) { m.textContent = 'Paste a link that starts with https:// and points to a sharepoint.com site.'; return; }
       if (!/\.(xlsx|xlsm|xls)(\?|$)/i.test(v) && !/:x:/i.test(v)) { m.textContent = 'That link does not look like an Excel file. Use the file’s link, not a folder.'; return; }
       if (p.src !== v) { p.srcRead = ''; p.srcFile = ''; }
-      p.src = v; p.srcEdit = false; save(); audit('Linked workbook', v, p.id);
+      p.src = v; p.srcEdit = false;
+      if (!S.settings.finSrc || !S.settings.finSrc.path) S.settings.finSrc = Object.assign({}, S.settings.finSrc || {}, { path: v });
+      p.srcDefault = S.settings.finSrc.path === v;
+      save(); audit('Linked workbook', v, p.id);
       pendingToast = 'Linked. Select Refresh from file to read it.'; rerender(); return;
     }
     if (d.srcedit) { proj(d.srcedit).srcEdit = true; rerender(); return; }
@@ -4721,7 +4870,7 @@
     if (d.unlink) {
       if (!confirmed(el, 'Click again to unlink')) return;
       const p = proj(d.unlink);
-      Object.assign(p, { src: '', srcRead: '', srcFile: '', srcRel: '', srcLocal: false, srcMod: 0 });
+      Object.assign(p, { src: '', srcRead: '', srcFile: '', srcRel: '', srcLocal: false, srcMod: 0, srcDefault: false });
       delete srcErr[p.id]; save(); audit('Unlinked workbook', '', p.id);
       pendingToast = 'Unlinked. Billing and revenue are editable here again.'; rerender(); return;
     }

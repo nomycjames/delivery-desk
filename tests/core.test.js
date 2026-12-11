@@ -684,3 +684,23 @@ test('Oracle billing event export: columns guessed, comment RAG, billed mark; Bi
   assert.equal(C.ragFromComment('A delay in software'), 'Green');
   assert.equal(C.ragFromComment('R: blocked'), 'Red');
 });
+
+test('finance revenue sheets: quarter and month columns, one row per project, summed', () => {
+  const st = { fyStart: 2, fyName: 'end' };
+  assert.deepEqual(C.periodOfHeader("Q4'26", st), { period: '2027-01', kind: 'q', from: '2026-11', to: '2027-01' });
+  assert.equal(C.periodOfHeader("Nov'26 Act'l", st).period, '2026-11');
+  assert.equal(C.periodOfHeader('Q1 FY27', st).from, '2026-02');
+  assert.equal(C.periodOfHeader('2030+', st), null);
+  const aoa = [['Project#', "Q3'26 Ending Backlog", "Nov'26 Act'l", "Q4'26", "Q1'27", '2030+'], ['P1', 9, 1, 3, 2, 7], ['P1', 9, 1, 3, '', 7], ['P2', 9, 9, 9, 9, 9]];
+  const r = C.readMapped(aoa, C.normalizeFinMap({ layout: 'periods', projCol: 'Project#', projVal: 'P1' }), { fy: st });
+  assert.deepEqual(r.revenue, [{ period: '2026-11', forecast: 2, actual: 2 }, { period: '2027-01', forecast: 6, actual: '' }, { period: '2027-04', forecast: 2, actual: '' }]);
+  assert.deepEqual(C.finReads(C.normalizeFinMap({ layout: 'periods' })), { billing: false, revenue: true });
+  const poc = { headers: ['Project #', "Q4'26 Budget Labor hours", "Nov'26", "Q4'26 Actual Revenue PO Currency", "Q4'26 Actual Revenue (USD)", "Q4'26 Forecasted Revenue (USD)", "Q4'26 ITD Actual Revenue PO Currency", "Q1'27"] };
+  assert.deepEqual(C.periodColumns(poc, st).filter((c) => c.role).map((c) => c.h + ':' + c.role), ["Q4'26 Actual Revenue (USD):a", "Q4'26 Forecasted Revenue (USD):f"]);
+});
+
+test('change log: changed fields, added and removed rows', () => {
+  const d = C.diffRows('revenue', [{ period: '2027-01', forecast: 5, actual: '' }, { period: '2027-02', forecast: 1 }], [{ period: '2027-01', forecast: 6, actual: '' }, { period: '2027-03', forecast: 2 }]);
+  assert.deepEqual(d.map((x) => [x.item, x.what, x.field, x.from, x.to]), [['2027-01', 'Changed', 'forecast', 5, 6], ['2027-03', 'Added', '', '', ''], ['2027-02', 'Removed', '', '', '']]);
+  assert.match(C.changeLogCsv([{ at: 'x', by: 'y', file: 'f', coll: 'Revenue', item: '=bad', what: 'Changed', field: 'forecast', from: 1, to: 2 }], 'P'), /'=bad/);
+});

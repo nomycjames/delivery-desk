@@ -569,9 +569,71 @@
   /** A saved column mapping, kept to plain short strings; null when there is none. */
   function normalizeFinMap(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const m = { headerRow: Math.max(0, Math.min(200, parseInt(raw.headerRow, 10) || 0)), layout: raw.layout === 'columns' ? 'columns' : 'rows' };
+    const m = { headerRow: Math.max(0, Math.min(200, parseInt(raw.headerRow, 10) || 0)), layout: ['columns', 'periods'].includes(raw.layout) ? raw.layout : 'rows' };
     for (const k of FINMAP_KEYS) m[k] = String(raw[k] == null ? '' : raw[k]).slice(0, 200);
+    // Periods across the columns: which column is a forecast ('f'), an actual ('a') or not read (''). null = the suggested choice.
+    m.qCols = null;
+    if (raw.qCols && typeof raw.qCols === 'object') {
+      m.qCols = {};
+      for (const [h, v] of Object.entries(raw.qCols).slice(0, 400)) if (!UNSAFE_KEYS.has(h) && h.length <= 200) m.qCols[h] = v === 'f' || v === 'a' ? v : '';
+    }
     return m;
+  }
+  /** Whether a mapping reads billing and/or revenue. */
+  function finReads(map) {
+    if (!map) return { billing: true, revenue: true };
+    return {
+      billing: map.layout === 'periods' ? false : map.layout === 'columns' ? !!(map.labelCol && map.billLabel) : !!(map.billF || map.billA),
+      revenue: map.layout === 'periods' ? true : map.layout === 'columns' ? !map.labelCol || !!map.revLabel : !!(map.revF || map.revA),
+    };
+  }
+
+  /**
+   * The period a column header names: a month ("Nov'26", "Nov'26 Act'l", "Dec 2026") or a quarter ("Q4'26",
+   * "Q4'26 Forecasted Revenue (USD)", "Q1 FY27"). A quarter written Qn'YY is read the way finance sheets write it:
+   * YY is the calendar year the quarter starts in (with Q1 starting in February, Q4'26 is Nov 2026 to Jan 2027).
+   * "Qn FYyy" follows the fiscal year naming in Settings. Quarter amounts belong to the quarter's last month.
+   * Returns {period: 'YYYY-MM', kind: 'm'|'q', from, to} or null.
+   */
+  function periodOfHeader(h, settings) {
+    const s = String(h == null ? '' : h).replace(/\s*\(\d+\)$/, '').toLowerCase();
+    const st = settings || DEFAULT_FY, start = st.fyStart >= 1 && st.fyStart <= 12 ? st.fyStart : DEFAULT_FY.fyStart;
+    let m = /\bq([1-4])\s*(?:['’`]\s*|\s+)?(fy\s*)?['’`]?\s*(\d{4}|\d{2})\b/.exec(s);
+    if (m) {
+      const q = +m[1], yy = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+      const mi = (start - 1) + (q - 1) * 3; // month index of the quarter's first month, counted from January of the fiscal start year
+      let first;
+      if (m[2]) {
+        // "Q1 FY27": the fiscal year's name follows Settings (named by the year it ends, unless set to the year it starts).
+        const fyStartYear = st.fyName === 'start' || start === 1 ? yy : yy - 1;
+        first = new Date(fyStartYear, mi, 1);
+      } else first = new Date(yy, mi % 12, 1); // "Q4'26": the quarter starts in 2026
+      const last = new Date(first.getFullYear(), first.getMonth() + 2, 1);
+      const per = (d) => d.getFullYear() + '-' + pad(d.getMonth() + 1);
+      return { period: per(last), kind: 'q', from: per(first), to: per(last) };
+    }
+    m = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*['’`\-\/ ]?\s*(\d{4}|\d{2})\b/.exec(s);
+    if (m) { const per = (m[2].length === 2 ? '20' + m[2] : m[2]) + '-' + pad(MONTHS.indexOf(m[1]) + 1); return { period: per, kind: 'm', from: per, to: per }; }
+    return null;
+  }
+  /**
+   * Columns of a one-row-per-project sheet that hold amounts by period, with a suggested role: forecast ('f'),
+   * actual ('a', the header says actual) or not read (''). Hours, backlog, budget, percent, variance and
+   * inception-to-date columns are not read by default. When some period columns say Revenue, only those are read,
+   * in USD when both USD and PO currency columns exist.
+   */
+  function periodColumns(table, settings) {
+    const cols = table.headers.map((h) => ({ h, p: periodOfHeader(h, settings) })).filter((x) => x.p);
+    const skip = /hour|hrs|backlog|budget|%|variance|\bitd\b|poc|qty|quantity|count/i;
+    const hasRev = cols.some((x) => /revenue|\brev\b/i.test(x.h) && !skip.test(x.h.replace(/poc/ig, '')));
+    const hasUsd = cols.some((x) => /revenue/i.test(x.h) && /usd/i.test(x.h));
+    return cols.map(({ h, p }) => {
+      let role = /\bact|actual/i.test(h) ? 'a' : 'f';
+      if (skip.test(h)) role = '';
+      if (hasRev && !/revenue|\brev\b/i.test(h)) role = '';
+      if (hasUsd && /po\s*currency/i.test(h)) role = '';
+      return Object.assign({ h, role }, p);
+    });
   }
   /**
    * Read billing and revenue for one project through a mapping:
@@ -593,7 +655,15 @@
       if (a != null) x.a = (x.a || 0) + a;
       m.set(key, x);
     };
-    if (map.layout === 'columns') {
+    if (map.layout === 'periods') {
+      const cols = periodColumns(t, opts.fy).map((c) => Object.assign(c, { role: map.qCols && hasOwn(map.qCols, c.h) ? map.qCols[c.h] : c.role })).filter((c) => c.role);
+      if (!cols.length) throw new Error('Choose at least one column to read as a forecast or an actual');
+      for (const r of mine) for (const c of cols) {
+        const v = num(r[c.h]);
+        if (v == null) continue;
+        addTo(rev, c.period, c.period, '', c.role === 'f' ? v : null, c.role === 'a' ? v : null);
+      }
+    } else if (map.layout === 'columns') {
       const months = monthColumns(t, opts);
       if (!months.length) throw new Error('No month columns were found in the header row');
       for (const r of mine) {
@@ -1142,7 +1212,7 @@
   /** The months in each quarter, e.g. ['Feb-Apr', 'May-Jul', 'Aug-Oct', 'Nov-Jan']. */
   const quarterMonths = (settings) => [0, 1, 2, 3].map((k) => { const a = ((settings || DEFAULT_FY).fyStart - 1 + k * 3) % 12; return MONTH_NAMES[a] + '-' + MONTH_NAMES[(a + 2) % 12]; });
   const blankSettings = () => ({ rvps: [], lastFinMap: null, lastLayouts: {}, orgName: DEFAULT_ORG, spUrl: '', exportDir: 'Exports', invoiceTo: '', invoiceCc: '', invoiceSubject: DEFAULT_INVOICE_SUBJECT,
-    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName });
+    invoiceBody: DEFAULT_INVOICE_BODY, invoiceLead: 7, handoverItems: DEFAULT_HANDOVER, custView: {}, remRules: normalizeRules(null), trashDays: 30, spSplit: true, spSub: {}, fyStart: DEFAULT_FY.fyStart, fyName: DEFAULT_FY.fyName, finSrc: null });
   /** What customer view shows for one customer, on top of the items marked "Shared with customer". */
   const CUST_VIEW_DEFAULT = { runway: true, invoicing: false, risks: true, callout: true, delays: true };
   const custViewOf = (settings, name) => Object.assign({}, CUST_VIEW_DEFAULT, ((settings && settings.custView) || {})[String(name || '').trim()] || {});
@@ -1198,6 +1268,8 @@
       const fs = parseInt(raw.fyStart, 10);
       if (fs >= 1 && fs <= 12) s.fyStart = fs;
       if (raw.fyName === 'start' || raw.fyName === 'end') s.fyName = raw.fyName;
+      // The default finance workbook: a path in the shared folder (rel), a file outside it (local, chosen once per laptop), or a link (path).
+      if (raw.finSrc && typeof raw.finSrc === 'object') s.finSrc = { rel: t(raw.finSrc.rel, 400), file: t(raw.finSrc.file, 200), local: !!raw.finSrc.local, path: t(raw.finSrc.path, 1000) };
       if (raw.handoverItems != null) s.handoverItems = String(raw.handoverItems).split(/\r?\n/).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, 80).join('\n');
     }
     return s;
@@ -1265,6 +1337,8 @@
       for (const k of ['po', 'invTo', 'invCc', 'createdBy', 'invSubject', 'invBody']) if (p[k] == null) p[k] = '';
       p.remRules = p.remRules && typeof p.remRules === 'object' ? normalizeRules(p.remRules, s.settings.remRules) : null;
       p.finMap = normalizeFinMap(p.finMap);
+      p.srcDefault = !!p.srcDefault;
+      p.chgLog = normalizeChangeLog(p.chgLog);
       p.layouts = normalizeLayouts(p.layouts);
       // Project plan import choices, kept so an updated plan re-syncs the same way.
       if (p.planOpts && typeof p.planOpts === 'object') {
@@ -1364,6 +1438,45 @@
   }
 
   /** Audit entries as CSV, with formula-looking cells defused for Excel. */
+  /**
+   * What an import or refresh changed in a project's billing or revenue rows: one entry per changed field, plus
+   * added and removed rows. Billing rows match by task and event number (else name and position), revenue by month.
+   */
+  const CHANGE_FIELDS = { billing: ['name', 'amount', 'planned', 'forecast', 'actual', 'status', 'rag', 'notes'], revenue: ['planned', 'forecast', 'actual', 'status'] };
+  function diffRows(coll, oldRows, newRows) {
+    const fields = CHANGE_FIELDS[coll] || [], out = [];
+    const label = (r) => (coll === 'revenue' ? String(r.period || '') : String(r.name || billingName(r) || ''));
+    const num = (v) => v !== '' && v != null && !isNaN(v);
+    const same = (a, b) => String(a == null ? '' : a) === String(b == null ? '' : b) || (num(a) && num(b) && Number(a) === Number(b));
+    let match;
+    if (coll === 'revenue') { const by = new Map(oldRows.map((r) => [r.period, r])); match = (r) => by.get(r.period); } else match = billingMatcher(oldRows);
+    const used = new Set();
+    for (const r of newRows) {
+      const o = match(r);
+      if (!o) { out.push({ item: label(r), field: '', from: '', to: '', what: 'Added' }); continue; }
+      used.add(o);
+      for (const f of fields) if (f in r && !same(o[f], r[f])) out.push({ item: label(r), field: f, from: o[f] == null ? '' : o[f], to: r[f], what: 'Changed' });
+    }
+    for (const o of oldRows) if (!used.has(o)) out.push({ item: label(o), field: '', from: '', to: '', what: 'Removed' });
+    return out;
+  }
+  /** The change log as CSV (formula-safe), newest first. */
+  function changeLogCsv(entries, projectName) {
+    const cell = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[\t\r\n ]*[=+\-@]/.test(s)) s = "'" + s;
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const rows = [['When (UTC)', 'By', 'Project', 'Source file', 'Area', 'Item', 'Change', 'Field', 'Old value', 'New value']]
+      .concat(entries.slice().reverse().map((e) => [e.at, e.by, projectName || '', e.file, e.coll, e.item, e.what, e.field, e.from, e.to]));
+    return rows.map((r) => r.map(cell).join(',')).join('\r\n');
+  }
+  /** A project's change log: plain entries, newest last, at most 3000. */
+  function normalizeChangeLog(v) {
+    const t = (x, n) => String(x == null ? '' : x).slice(0, n);
+    return (Array.isArray(v) ? v : []).filter((e) => e && typeof e === 'object').slice(-3000)
+      .map((e) => ({ at: t(e.at, 40), by: t(e.by, 120), file: t(e.file, 200), coll: t(e.coll, 20), item: t(e.item, 300), what: t(e.what, 20), field: t(e.field, 40), from: t(e.from, 500), to: t(e.to, 500) }));
+  }
   function auditCsv(entries) {
     const cell = (v) => {
       let s = String(v == null ? '' : v);
@@ -1430,9 +1543,9 @@
     ragFromComment, IMPORT_FIELDS, guessColumns, applyColumns, normalizeLayout, normalizeLayouts, layoutAoa,
     SUB_HEADERS, parseSubtasks, attachSubtasks, normalizeSubs, normalizeComments, newComment, nextSubId, isOpenSub, visibleSubs, subProgress,
     isOpenBilling, isOpenMilestone, isOpenAction, isActiveAction, isShared, SHARED, DEFAULT_ORG, BOTH, REM_DEFAULT, normalizeRules, ruleReminder, keptTrash, normalizeTrash, DEFAULT_FY, fiscalQuarter, quarterMonths, CUST_VIEW_DEFAULT, custViewOf, normalizeSettings, billingVsRevenue, slipDays, isOverdue, revenueGap, delayDays, runwayBounds,
-    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv,
+    actionReminder, dueReminder, recipients, COLLECTIONS, blankState, normalizeState, normalizeUsers, auditFile, parseAudit, auditCsv, diffRows, changeLogCsv, normalizeChangeLog,
     BILLING_HEADERS, REVENUE_HEADERS, ACTION_HEADERS, RISK_HEADERS,
-    monthOf, normalizeFinMap, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
+    monthOf, normalizeFinMap, finReads, periodOfHeader, periodColumns, guessHeaderRow, sheetTable, distinctValues, monthColumns, readMapped,
     emailList, ownerList, billingName, billingKey, parsePlan, mergePlan, PLAN_HEADERS, listOf, latestVersions, upgradeHistory, invoicesDue, fillTemplate, mailtoLink, DEFAULT_SYSTEMS, SYSTEM_TYPES, systemType, normalizeSystems, DEFAULT_HANDOVER, DEFAULT_INVOICE_SUBJECT, DEFAULT_INVOICE_BODY,
   };
 });

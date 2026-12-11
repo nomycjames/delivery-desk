@@ -61,6 +61,21 @@ Customer view never shows your extra columns or title rows: an export in your fo
 
 Action items and risks can each be imported once from an Excel or CSV sheet, through the small **One-time import from Excel** link under each table. Action item columns: Action, Type, Severity, Priority, Owner organization, Responsible group, Owner(s), Owner email(s), Opened, Due date, Status and Customer view (Yes/No). Risk columns: Risk, Impact area, Probability, Impact, Mitigation, Owner, Status and Customer view. Imported rows are internal unless the Customer view column says Yes. To import subtasks too, add a second sheet named **Subtasks** with the columns Action (or Risk), Subtask, Owner, Due date, Status and Customer view: each row is added under the item with that title, from the same file or already on the project. Rows naming an item that doesn't exist are skipped and counted in the message.
 
+### Finance revenue workbook (many projects, months or quarters across the columns)
+
+For a finance team's revenue file (one or more rows per project, with columns such as `Nov'26 Act'l`, `Q4'26`, `Q1'27`… or, on a POC sheet, `Q4'26 Actual Revenue (USD)` and `Q4'26 Forecasted Revenue (USD)`), choose **One row per project, months or quarters across the columns** in the column window (it is picked automatically when the sheet has quarter columns):
+
+- Pick the project column; the project's Oracle number is suggested. Several rows for the same project are added up.
+- Each month or quarter column is read as **Forecast**, **Actual** or **Don't read**. A header with "Act" is an actual. Hours, backlog, budget, POC %, variance and inception-to-date columns are not read by default; when some columns say Revenue, only those are read (USD over PO currency).
+- `Q4'26` means the quarter that starts in 2026, using the fiscal quarters in Settings (by default Nov 2026–Jan 2027, which Delivery Desk calls Q4 FY27). A quarter's amount goes on its last month. Columns without a single period (`2030+`, `Unforecasted`) are not read.
+- This layout reads revenue only, so billing stays editable and can still be uploaded from the Oracle export.
+
+**Upload or link:** on the Financials tab, **Upload a file** reads a downloaded copy once. **Choose Excel file** links the file in the synced folder; it is re-read whenever it changes, and **Refresh now** reads it on demand.
+
+**Default finance workbook:** the first workbook a project links becomes the default (Settings → Finance workbook). Other projects then offer **Use the finance workbook**. In Settings, **Change file location** moves every project that uses it to the new file and reads it; **Refresh all projects now** reads it again for all of them; **Upload a copy for all projects** reads a downloaded copy for every project whose columns are mapped. In sample mode the default is a saved link, and uploading the file refreshes all projects.
+
+**Change log:** whenever an upload or refresh changes existing billing or revenue values, each change is kept with the time, who, the file, the old value and the new value. **Download the change log** on the Financials tab saves it as a CSV file.
+
 ### Oracle billing event export (.xls)
 
 **Upload from Excel** on the Financials tab reads the Oracle Projects billing event export as it comes (`.xls`, including the web-page and tab-separated files Oracle saves with an `.xls` name), with no editing:
